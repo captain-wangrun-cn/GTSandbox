@@ -11,16 +11,26 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
 
 /**
- * 超大体型宏观粗网格寻路 + 宽肩躯干防穿山体 + 严格实心台沿攀爬校验 + 全深度重力引擎：
+ * 超大体型宏观粗网格 A* 寻路 + 方向性防穿山体（彻底消除贴山粘死）+ 重力地形引擎：
  *
- * 1. 攀爬防误触发（杜绝“小土坡虚空跳马”）：
- *    - 仅允许对高度超过正常迈步上限（>= maxClimb * 0.95，即高于膝盖的真峭壁/深坑壁）发起双手撑地攀爬；
- *    - 强制验证左右双掌下方均有真实实心方块且落点在手臂实际水平可达距离内，绝不虚空撑手！
- * 2. 防穿模山体升级：腰/胸/肩三层防穿山检测覆盖至肩外缘（scale * 0.30），防止双臂与肩膀顺主体插入山岩；
- * 3. 全深度重力地面搜寻：悬空时贯穿至世界底面，绝不滞空。
+ * 1. 真正的宏观粗网格 A* 寻路（Coarse-Grid A*）：
+ *    - 按体型自适应网格粒度（cellSize = clamp(scale * 0.28, 2, 12) 格，50x 巨人跨 240 格仅需约 20x20 粗网格）；
+ *    - 自动在“绕行平缓山脊路”与“大步跨下可承受高台（<= scale * 0.72）”之间按代价权衡决策，
+ *      彻底告别局部贪心死胡同与高台边缘卡死发呆；
+ * 2. 方向性躯干防穿山体 + 柔顺斥力滑离：
+ *    - 仅阻挡“继续撞向山壁”的方向，绝不阻挡“远离山壁”的脱困方向（根治贴山粘死 Velcro Bug）；
+ *    - 当胸肩外轮廓轻擦山壁时施加温和侧向滑离推力，防止身体和手臂随前进强行嵌入山体；
+ * 3. 全深度重力地面搜寻 + 严格实心双掌攀爬校验。
  */
 public class GiantessMacroLocomotion {
 
@@ -37,15 +47,34 @@ public class GiantessMacroLocomotion {
             { 0.707D,  0.707D}, { 0.707D, -0.707D}, {-0.707D,  0.707D}, {-0.707D, -0.707D}
     };
 
-    private float smoothedMoveYaw = 0.0F;
+    private static final int[][] ASTAR_DIRS = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+
+    private float targetMoveYaw = 0.0F;
     private boolean yawInitialized = false;
     private int stuckTicks = 0;
     private int avoidSign = 1;
     private double smoothedGroundY = Double.NaN;
     private float lastDesiredYaw = 0.0F;
-    private float smoothedForwardSlope = 0.0F; // 正值=上坡，负值=下坡
+    private float smoothedForwardSlope = 0.0F;
 
-    public record FootprintEval(boolean blocked, double groundY, double centerY, boolean hasRealGround) {
+    // 宏观 A* 路径缓存
+    private final List<Vec3> macroWaypoints = new ArrayList<>();
+    private int waypointIndex = 0;
+    @Nullable
+    private Vec3 plannedGoalPos = null;
+    private int replanCooldownTicks = 0;
+
+    public record FootprintEval(
+            boolean blocked,
+            double groundY,
+            double centerY,
+            boolean hasRealGround,
+            double wallPushX,
+            double wallPushZ
+    ) {
     }
 
     public record MantlePlan(
@@ -72,28 +101,37 @@ public class GiantessMacroLocomotion {
     public void resetStuckAndGround(double groundY) {
         this.stuckTicks = 0;
         this.smoothedGroundY = groundY;
+        this.clearMacroPath();
+    }
+
+    public void clearMacroPath() {
+        this.macroWaypoints.clear();
+        this.waypointIndex = 0;
+        this.plannedGoalPos = null;
+        this.replanCooldownTicks = 0;
     }
 
     public boolean stepToward(GiantessDummyEntity entity, Vec3 targetPos,
                               double stopDistance, double speedMultiplier) {
         Vec3 pos = entity.position();
-        double dx = targetPos.x - pos.x;
-        double dz = targetPos.z - pos.z;
-        double horizDist = Math.hypot(dx, dz);
+        double dxGoal = targetPos.x - pos.x;
+        double dzGoal = targetPos.z - pos.z;
+        double horizDist = Math.hypot(dxGoal, dzGoal);
 
         if (horizDist <= stopDistance) {
             this.stuckTicks = 0;
+            this.clearMacroPath();
             Vec3 cur = entity.getDeltaMovement();
             entity.setDeltaMovement(cur.x * 0.35D, Math.min(cur.y, 0.0D), cur.z * 0.35D);
             return false;
         }
 
-        // 仅在真正被障碍截停且几乎无位移时累计 stuckTicks（小坡慢行绝不误判为卡死）
         double movedHoriz = Math.hypot(pos.x - entity.xo, pos.z - entity.zo);
         if (entity.horizontalCollision && movedHoriz < 0.025D) {
             this.stuckTicks++;
-            if (this.stuckTicks % 32 == 0) {
+            if (this.stuckTicks % 28 == 0) {
                 this.avoidSign = -this.avoidSign;
+                this.replanCooldownTicks = 0; // 卡滞时立刻重算宏观 A* 路径
             }
         } else {
             this.stuckTicks = Math.max(0, this.stuckTicks - 3);
@@ -101,15 +139,50 @@ public class GiantessMacroLocomotion {
 
         float scale = entity.getGiantessScale();
         Level level = entity.level();
-
-        double lookAheadDist = Mth.clamp(scale * 0.44D, 3.0D, 25.0D);
         double maxClimb = getMaxClimb(scale);
-        double safeDrop = maxClimb * 0.80D;
-        double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
 
+        // ==================== 1. 宏观粗网格 A* 全局路径规划 ====================
+        if (this.replanCooldownTicks > 0) {
+            this.replanCooldownTicks--;
+        }
+        boolean goalChanged = this.plannedGoalPos == null
+                || this.plannedGoalPos.distanceToSqr(targetPos) > Math.max(16.0D, scale * scale * 0.16D);
+        boolean pathExhausted = this.waypointIndex >= this.macroWaypoints.size();
+        if (horizDist > Math.max(8.0D, scale * 0.45D)
+                && (goalChanged || pathExhausted || this.replanCooldownTicks == 0)) {
+            this.planMacroAStarPath(level, pos, targetPos, scale, maxClimb);
+            this.plannedGoalPos = targetPos;
+            this.replanCooldownTicks = 28;
+        }
+
+        // 推进已到达的宏观路点
+        double wpReachDist = Math.max(3.5D, scale * 0.24D);
+        while (this.waypointIndex < this.macroWaypoints.size()) {
+            Vec3 wp = this.macroWaypoints.get(this.waypointIndex);
+            if (Math.hypot(wp.x - pos.x, wp.z - pos.z) <= wpReachDist) {
+                this.waypointIndex++;
+            } else {
+                break;
+            }
+        }
+
+        Vec3 steerTarget = (this.waypointIndex < this.macroWaypoints.size())
+                ? this.macroWaypoints.get(this.waypointIndex)
+                : targetPos;
+
+        // ==================== 2. 局部微调扇形避障（贴合 A* 路点平滑过弯） ====================
+        double dx = steerTarget.x - pos.x;
+        double dz = steerTarget.z - pos.z;
         float desiredYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
         this.lastDesiredYaw = desiredYaw;
-        FootprintEval curEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb);
+
+        double lookAheadDist = Mth.clamp(scale * 0.36D, 2.5D, 20.0D);
+        // 巨人单步可稳健跨下的落差（50x 可自然迈下 28~35 格阶梯，远低于 75 格安全免摔高度）
+        double easyDrop = maxClimb * 0.90D;
+        double maxStepDown = Mth.clamp(scale * 0.72D, 4.0D, 36.0D);
+        double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
+
+        FootprintEval curEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb, 0.0D, 0.0D);
         double curGroundY = curEval.groundY();
 
         float bestYaw = desiredYaw;
@@ -121,34 +194,30 @@ public class GiantessMacroLocomotion {
 
             double nearX = pos.x + dir.x * (lookAheadDist * 0.38D);
             double nearZ = pos.z + dir.z * (lookAheadDist * 0.38D);
-            double midX = pos.x + dir.x * (lookAheadDist * 0.72D);
-            double midZ = pos.z + dir.z * (lookAheadDist * 0.72D);
-            double farX = pos.x + dir.x * lookAheadDist;
-            double farZ = pos.z + dir.z * lookAheadDist;
+            double midX = pos.x + dir.x * (lookAheadDist * 0.75D);
+            double midZ = pos.z + dir.z * (lookAheadDist * 0.75D);
 
-            FootprintEval nearEval = evaluateFootprint(level, nearX, nearZ, curGroundY, scale, maxClimb);
+            FootprintEval nearEval = evaluateFootprint(level, nearX, nearZ, curGroundY, scale, maxClimb, dir.x, dir.z);
             double midY = sampleFootSurfaceY(level, midX, midZ, nearEval.groundY(), scale);
-            double farY = sampleFootSurfaceY(level, farX, farZ, midY, scale);
 
-            double maxNeededClimb = Math.max(
-                    nearEval.groundY() - curGroundY,
-                    Math.max(midY - curGroundY, farY - curGroundY));
-            double maxDropSeen = Math.max(
-                    curGroundY - nearEval.groundY(),
-                    Math.max(curGroundY - midY, curGroundY - farY));
-            double waterDepth = sampleWaterDepth(level, farX, farZ, farY);
+            double maxNeededClimb = Math.max(nearEval.groundY() - curGroundY, midY - curGroundY);
+            double maxDropSeen = Math.max(curGroundY - nearEval.groundY(), curGroundY - midY);
+            double waterDepth = sampleWaterDepth(level, midX, midZ, midY);
 
-            double score = 100.0D - Math.abs(offsetDeg) * 1.05D;
+            double score = 100.0D - Math.abs(offsetDeg) * 1.15D;
             if (nearEval.blocked() || !nearEval.hasRealGround()) {
-                score -= 780.0D;
+                score -= 760.0D;
             }
             if (maxNeededClimb > maxClimb) {
-                score -= 600.0D + (maxNeededClimb - maxClimb) * 20.0D;
+                score -= 580.0D + (maxNeededClimb - maxClimb) * 20.0D;
             } else if (maxNeededClimb > 0.0D) {
-                score -= maxNeededClimb * 0.75D;
+                score -= maxNeededClimb * 0.65D;
             }
-            if (maxDropSeen > safeDrop) {
-                score -= 520.0D + (maxDropSeen - safeDrop) * 20.0D;
+            if (maxDropSeen > maxStepDown) {
+                score -= 540.0D + (maxDropSeen - maxStepDown) * 18.0D;
+            } else if (maxDropSeen > easyDrop) {
+                // 略深但完全可安全跨下的台阶：只做轻中度扣分（有缓坡则自动选缓坡，没缓坡就果断迈下不卡死！）
+                score -= (maxDropSeen - easyDrop) * 2.8D;
             }
             if (waterDepth > maxWadeDepth) {
                 score -= 420.0D + (waterDepth - maxWadeDepth) * 12.0D;
@@ -163,17 +232,21 @@ public class GiantessMacroLocomotion {
             }
         }
 
+        // 将期望航向交由实体的「体型惯性转身系统」沉稳转动，避免瞬间甩头甩身
         if (!this.yawInitialized) {
-            this.smoothedMoveYaw = entity.yBodyRot;
+            this.targetMoveYaw = entity.yBodyRot;
             this.yawInitialized = true;
         }
-        float turnRate = Mth.clamp(0.16F - scale * 0.0011F, 0.075F, 0.16F);
-        this.smoothedMoveYaw = Mth.rotLerp(turnRate, this.smoothedMoveYaw, bestYaw);
-        entity.yBodyRot = this.smoothedMoveYaw;
-        entity.setYRot(this.smoothedMoveYaw);
+        this.targetMoveYaw = bestYaw;
+        entity.setDesiredMoveBodyYaw(this.targetMoveYaw);
 
         double baseBlocksPerTick = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
         baseBlocksPerTick = Mth.clamp(baseBlocksPerTick, 0.11D, 1.25D);
+
+        // 大幅转向期间自然放缓前进速度（真人转弯不会一边90°横移一边猛冲）
+        float yawAlignErr = Math.abs(Mth.wrapDegrees(this.targetMoveYaw - entity.yBodyRot));
+        double turnSlowFactor = Mth.clamp(1.0D - (yawAlignErr - 25.0D) / 115.0D, 0.35D, 1.0D);
+        baseBlocksPerTick *= turnSlowFactor;
 
         double slowZone = Math.max(3.0D, scale * 0.35D);
         if (horizDist - stopDistance < slowZone) {
@@ -181,13 +254,172 @@ public class GiantessMacroLocomotion {
             baseBlocksPerTick *= factor;
         }
 
-        Vec3 moveDir = Vec3.directionFromRotation(0.0F, this.smoothedMoveYaw);
+        // 沿实体当前真实朝向（结合轻微航向偏置）推进，保证前进方向与身体朝向一致
+        float moveYaw = Mth.rotLerp(0.35F, entity.yBodyRot, this.targetMoveYaw);
+        Vec3 moveDir = Vec3.directionFromRotation(0.0F, moveYaw);
         double vx = moveDir.x * baseBlocksPerTick;
         double vz = moveDir.z * baseBlocksPerTick;
 
         double curVy = Math.min(entity.getDeltaMovement().y, 0.0D);
         entity.setDeltaMovement(vx, curVy, vz);
         return true;
+    }
+
+    /**
+     * 宏观粗网格 A* 寻路器：在 2D 粗网格上规划跨山绕崖、优先平缓山脊阶梯的全局路径。
+     */
+    private void planMacroAStarPath(Level level, Vec3 startPos, Vec3 goalPos, float scale, double maxClimb) {
+        this.macroWaypoints.clear();
+        this.waypointIndex = 0;
+
+        double cellSize = Mth.clamp(Math.round(scale * 0.26F), 2.0D, 12.0D);
+        double maxStepDown = Mth.clamp(scale * 0.72D, 4.0D, 36.0D);
+        double easyDrop = maxClimb * 0.85D;
+        double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
+
+        int goalGx = Mth.clamp((int) Math.round((goalPos.x - startPos.x) / cellSize), -26, 26);
+        int goalGz = Mth.clamp((int) Math.round((goalPos.z - startPos.z) / cellSize), -26, 26);
+        if (goalGx == 0 && goalGz == 0) {
+            return;
+        }
+
+        final class Node {
+            final int gx, gz;
+            final double groundY;
+            final double gCost;
+            final double fCost;
+            @Nullable
+            final Node parent;
+
+            Node(int gx, int gz, double groundY, double gCost, double fCost, @Nullable Node parent) {
+                this.gx = gx;
+                this.gz = gz;
+                this.groundY = groundY;
+                this.gCost = gCost;
+                this.fCost = fCost;
+                this.parent = parent;
+            }
+        }
+
+        final class CellInfo {
+            final double groundY;
+            final double waterDepth;
+            final boolean blocked;
+
+            CellInfo(double groundY, double waterDepth, boolean blocked) {
+                this.groundY = groundY;
+                this.waterDepth = waterDepth;
+                this.blocked = blocked;
+            }
+        }
+
+        Map<Long, CellInfo> cellCache = new HashMap<>(256);
+        Map<Long, Double> bestG = new HashMap<>(256);
+        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(n -> n.fCost));
+
+        long startKey = packCell(0, 0);
+        double startH = Math.hypot(goalGx, goalGz);
+        Node startNode = new Node(0, 0, startPos.y, 0.0D, startH, null);
+        open.add(startNode);
+        bestG.put(startKey, 0.0D);
+
+        Node bestClosestNode = startNode;
+        double bestClosestDist = startH;
+        int expanded = 0;
+        final int maxExpanded = 180;
+
+        while (!open.isEmpty() && expanded < maxExpanded) {
+            Node cur = open.poll();
+            long curKey = packCell(cur.gx, cur.gz);
+            Double knownG = bestG.get(curKey);
+            if (knownG != null && cur.gCost > knownG + 1.0E-4D) {
+                continue;
+            }
+            expanded++;
+
+            double distToGoal = Math.hypot(goalGx - cur.gx, goalGz - cur.gz);
+            if (distToGoal < bestClosestDist) {
+                bestClosestDist = distToGoal;
+                bestClosestNode = cur;
+            }
+            if (distToGoal <= 1.25D) {
+                bestClosestNode = cur;
+                break;
+            }
+
+            for (int[] d : ASTAR_DIRS) {
+                int ngx = cur.gx + d[0];
+                int ngz = cur.gz + d[1];
+                if (Math.abs(ngx) > 28 || Math.abs(ngz) > 28) {
+                    continue;
+                }
+                long nKey = packCell(ngx, ngz);
+                CellInfo info = cellCache.get(nKey);
+                if (info == null) {
+                    double wx = startPos.x + ngx * cellSize;
+                    double wz = startPos.z + ngz * cellSize;
+                    double gy = sampleFootSurfaceY(level, wx, wz, cur.groundY, scale);
+                    double wd = sampleWaterDepth(level, wx, wz, gy);
+                    // 粗网格检测山体躯干阻挡，避开高耸实心山体
+                    boolean wallHit = hasTorsoMountainCollision(level, wx, wz, gy, scale, d[0], d[1]).blocked;
+                    info = new CellInfo(gy, wd, wallHit);
+                    cellCache.put(nKey, info);
+                }
+                if (info.blocked || info.waterDepth > maxWadeDepth) {
+                    continue;
+                }
+
+                double climb = info.groundY - cur.groundY;
+                double drop = cur.groundY - info.groundY;
+                if (climb > maxClimb || drop > maxStepDown) {
+                    continue;
+                }
+
+                double stepDist = (d[0] != 0 && d[1] != 0) ? 1.414D : 1.0D;
+                double terrainPenalty = 0.0D;
+                if (climb > 0.0D) {
+                    terrainPenalty += (climb / Math.max(1.0D, maxClimb)) * 1.1D;
+                }
+                if (drop > easyDrop) {
+                    // 高于舒适步深的跨下台阶增加偏好代价：若有平缓绕路（如山脊阶梯）会自动选绕路，否则果断跨下！
+                    terrainPenalty += ((drop - easyDrop) / Math.max(1.0D, maxStepDown - easyDrop)) * 2.2D;
+                } else if (drop > 0.0D) {
+                    terrainPenalty += (drop / Math.max(1.0D, maxClimb)) * 0.35D;
+                }
+                if (info.waterDepth > 2.0D) {
+                    terrainPenalty += 0.35D;
+                }
+
+                double nextG = cur.gCost + stepDist + terrainPenalty;
+                Double prevG = bestG.get(nKey);
+                if (prevG == null || nextG < prevG - 1.0E-4D) {
+                    bestG.put(nKey, nextG);
+                    double h = Math.hypot(goalGx - ngx, goalGz - ngz) * 1.05D;
+                    open.add(new Node(ngx, ngz, info.groundY, nextG, nextG + h, cur));
+                }
+            }
+        }
+
+        // 回溯生成平滑粗路径点（跳过起点本身，末尾补上真实目标点）
+        List<Vec3> raw = new ArrayList<>();
+        Node n = bestClosestNode;
+        while (n != null && n.parent != null) {
+            raw.add(new Vec3(startPos.x + n.gx * cellSize, n.groundY, startPos.z + n.gz * cellSize));
+            n = n.parent;
+        }
+        Collections.reverse(raw);
+
+        // 简化共线路点，使行走路线干净流畅
+        for (int i = 0; i < raw.size(); i++) {
+            if (i == 0 || i == raw.size() - 1 || i % 2 == 1) {
+                this.macroWaypoints.add(raw.get(i));
+            }
+        }
+        this.macroWaypoints.add(goalPos);
+    }
+
+    private static long packCell(int gx, int gz) {
+        return (((long) gx) << 32) ^ (gz & 0xFFFFFFFFL);
     }
 
     public void moveGiantOverTerrain(GiantessDummyEntity entity) {
@@ -205,9 +437,17 @@ public class GiantessMacroLocomotion {
         double nextZ = pos.z;
         boolean collidedHoriz = false;
 
+        // 先检查当前位置是否轻擦山壁，若有则施加温和滑离斥力（让胸肩自然贴山滑出，杜绝穿模与贴山粘死！）
+        FootprintEval curEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb, vx, vz);
+        if (Math.abs(curEval.wallPushX()) > 1.0E-3D || Math.abs(curEval.wallPushZ()) > 1.0E-3D) {
+            double pushMag = Mth.clamp(scale * 0.012D, 0.06D, 0.35D);
+            vx += curEval.wallPushX() * pushMag;
+            vz += curEval.wallPushZ() * pushMag;
+        }
+
         FootprintEval targetEval;
         if (Math.abs(vx) > 1.0E-4D || Math.abs(vz) > 1.0E-4D) {
-            FootprintEval fullEval = evaluateFootprint(level, pos.x + vx, pos.z + vz, pos.y, scale, maxClimb);
+            FootprintEval fullEval = evaluateFootprint(level, pos.x + vx, pos.z + vz, pos.y, scale, maxClimb, vx, vz);
             if (!fullEval.blocked()) {
                 nextX = pos.x + vx;
                 nextZ = pos.z + vz;
@@ -215,9 +455,9 @@ public class GiantessMacroLocomotion {
             } else {
                 collidedHoriz = true;
                 FootprintEval xEval = Math.abs(vx) > 1.0E-4D
-                        ? evaluateFootprint(level, pos.x + vx, pos.z, pos.y, scale, maxClimb) : null;
+                        ? evaluateFootprint(level, pos.x + vx, pos.z, pos.y, scale, maxClimb, vx, 0.0D) : null;
                 FootprintEval zEval = Math.abs(vz) > 1.0E-4D
-                        ? evaluateFootprint(level, pos.x, pos.z + vz, pos.y, scale, maxClimb) : null;
+                        ? evaluateFootprint(level, pos.x, pos.z + vz, pos.y, scale, maxClimb, 0.0D, vz) : null;
 
                 if (xEval != null && !xEval.blocked() && (zEval == null || zEval.blocked() || Math.abs(vx) >= Math.abs(vz))) {
                     nextX = pos.x + vx;
@@ -226,14 +466,14 @@ public class GiantessMacroLocomotion {
                     nextZ = pos.z + vz;
                     targetEval = zEval;
                 } else {
-                    targetEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb);
+                    targetEval = curEval;
                 }
             }
         } else {
-            targetEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb);
+            targetEval = curEval;
         }
 
-        // 计算行进方向真实地形坡度（正=上坡，负=下坡）
+        // 计算行进方向真实地形坡度
         Vec3 heading = Vec3.directionFromRotation(0.0F, entity.yBodyRot);
         double slopeSpan = Mth.clamp(scale * 0.30D, 1.5D, 14.0D);
         double aheadY = sampleFootSurfaceY(level, nextX + heading.x * slopeSpan, nextZ + heading.z * slopeSpan, pos.y, scale);
@@ -303,11 +543,6 @@ public class GiantessMacroLocomotion {
         entity.calculateEntityAnimation(false);
     }
 
-    /**
-     * 严格版双手撑地台沿搜索（彻底消灭“低坡误触发”与“虚空跳马”）：
-     * - 自动触发时要求台沿高度 >= maxClimb * 0.95（高于膝盖、双腿确实迈不上去的真峭壁/深坑）；
-     * - 手动指令触发时也要求高度 >= scale * 0.28（至少过膝盖）且双掌真实按在实心台沿方块上，绝不虚空撑手！
-     */
     @Nullable
     public static MantlePlan findMantleLedge(GiantessDummyEntity entity, float preferredYaw, boolean manualTrigger) {
         Level level = entity.level();
@@ -319,14 +554,12 @@ public class GiantessMacroLocomotion {
         }
 
         double maxClimb = getMaxClimb(scale);
-        // 自动模式绝不攀爬双腿本来就能迈上去的小山坡！
         double minRimLift = manualTrigger
                 ? Math.max(3.0D, scale * 0.28D)
                 : Math.max(maxClimb * 0.95D, scale * 0.44D);
         double maxRimLift = Math.max(minRimLift + 2.0D, scale * 1.42D);
 
         double handLateral = Mth.clamp(scale * 0.26D, 0.8D, 12.5D);
-        // 台沿必须在双臂真实前伸可达距离内（不再在 30 格外就对着空气撑手）
         double[] scanRadii = {
                 Mth.clamp(scale * 0.22D, 1.6D, 11.0D),
                 Mth.clamp(scale * 0.34D, 2.5D, 17.0D),
@@ -354,7 +587,6 @@ public class GiantessMacroLocomotion {
                     continue;
                 }
 
-                // 严格校验左右两只手掌下方都有真实存在的实心台沿方块，拒绝虚空撑手！
                 double lhX = edgeX + leftDir.x * handLateral;
                 double lhZ = edgeZ + leftDir.z * handLateral;
                 double rhX = edgeX - leftDir.x * handLateral;
@@ -369,11 +601,10 @@ public class GiantessMacroLocomotion {
                     continue;
                 }
 
-                // 验证翻上台沿后的落脚点拥有宽阔、无穿山阻挡的实心高地
                 double standDist = dist + Mth.clamp(scale * 0.24D, 1.8D, 11.0D);
                 double standX = pos.x + forward.x * standDist;
                 double standZ = pos.z + forward.z * standDist;
-                FootprintEval standEval = evaluateFootprint(level, standX, standZ, rimY, scale, maxClimb);
+                FootprintEval standEval = evaluateFootprint(level, standX, standZ, rimY, scale, maxClimb, forward.x, forward.z);
                 if (standEval.blocked() || !standEval.hasRealGround()) {
                     continue;
                 }
@@ -438,19 +669,36 @@ public class GiantessMacroLocomotion {
 
     public static FootprintEval evaluateFootprint(Level level, double cx, double cz,
                                                   double refY, float scale, double maxClimb) {
+        return evaluateFootprint(level, cx, cz, refY, scale, maxClimb, 0.0D, 0.0D);
+    }
+
+    /**
+     * 方向性 5x5 脚印桥接 + 方向性腰/胸/肩防穿山体检测：
+     * - 仅当山体岩壁位于当前移动前半球时判定阻挡，绝不把巨人“粘死”在身后或侧后的山坡上；
+     * - 同时输出温和斥力向量 (wallPushX, wallPushZ)，让躯干擦近山崖时自然向外滑离不穿模。
+     */
+    public static FootprintEval evaluateFootprint(Level level, double cx, double cz,
+                                                  double refY, float scale, double maxClimb,
+                                                  double moveDirX, double moveDirZ) {
         double stanceHalfW = Mth.clamp(scale * 0.18D, 0.45D, 8.5D);
         double centerRawY = sampleSolidGroundYOrNaN(level, cx, cz, refY, scale);
         double centerY = Double.isNaN(centerRawY) ? level.getMinBuildHeight() : centerRawY;
 
+        double dirLen = Math.hypot(moveDirX, moveDirZ);
+        double ndx = dirLen > 1.0E-4D ? moveDirX / dirLen : 0.0D;
+        double ndz = dirLen > 1.0E-4D ? moveDirZ / dirLen : 0.0D;
+
         double[] heights = new double[25];
         int validCount = 0;
-        int blockedCount = 0;
+        int forwardBlockedCount = 0;
         int overhangCheckH = Mth.clamp(Mth.ceil(scale * 0.65F), 2, 20);
 
         for (int ix = -2; ix <= 2; ix++) {
-            double sx = cx + (ix * 0.5D) * stanceHalfW;
+            double offX = (ix * 0.5D) * stanceHalfW;
+            double sx = cx + offX;
             for (int iz = -2; iz <= 2; iz++) {
-                double sz = cz + (iz * 0.5D) * stanceHalfW;
+                double offZ = (iz * 0.5D) * stanceHalfW;
+                double sz = cz + offZ;
                 double colY = sampleSolidGroundYOrNaN(level, sx, sz, refY, scale);
                 if (Double.isNaN(colY)) {
                     continue;
@@ -458,7 +706,11 @@ public class GiantessMacroLocomotion {
                 boolean colBlocked = (colY - refY) > maxClimb
                         || hasSolidOverhangWall(level, Mth.floor(sx), Mth.floor(sz), colY, overhangCheckH, scale);
                 if (colBlocked) {
-                    blockedCount++;
+                    // 若存在移动方向，只统计移动前半球或正中心的高墙（绝不因为背后有山而卡死无法离开！）
+                    double dot = (dirLen > 1.0E-4D) ? (offX * ndx + offZ * ndz) : 1.0D;
+                    if (dot >= -stanceHalfW * 0.20D) {
+                        forwardBlockedCount++;
+                    }
                 } else {
                     heights[validCount++] = colY;
                 }
@@ -473,26 +725,38 @@ public class GiantessMacroLocomotion {
             groundY = heights[idx];
         }
 
-        boolean torsoHitsMountain = hasTorsoMountainCollision(level, cx, cz, Math.max(refY, groundY), scale);
-        boolean blocked = blockedCount >= 4 || torsoHitsMountain;
+        TorsoWallResult torsoRes = hasTorsoMountainCollision(
+                level, cx, cz, Math.max(refY, groundY), scale, ndx, ndz);
+        boolean blocked = forwardBlockedCount >= 3 || torsoRes.blocked;
 
-        return new FootprintEval(blocked, groundY, centerY, hasRealGround);
+        return new FootprintEval(blocked, groundY, centerY, hasRealGround, torsoRes.pushX, torsoRes.pushZ);
+    }
+
+    private record TorsoWallResult(boolean blocked, double pushX, double pushZ) {
     }
 
     /**
-     * 检测躯干与肩部外轮廓（涵盖至肩外缘 scale * 0.30）是否侵入实心山壁，防止胸肩和手臂跟着主体插入山体。
+     * 方向性躯干/肩部外轮廓碰撞与斥力计算：
+     * - 仅当山体岩壁位于移动前半球（dot > 0.15）时阻挡前进，允许巨人自由远离山壁；
+     * - 对任意方位碰到的山岩累加反向斥力 (pushX, pushZ)，防止胸肩穿入山体。
      */
-    private static boolean hasTorsoMountainCollision(Level level, double cx, double cz,
-                                                     double baseGroundY, float scale) {
+    private static TorsoWallResult hasTorsoMountainCollision(Level level, double cx, double cz,
+                                                             double baseGroundY, float scale,
+                                                             double moveNormX, double moveNormZ) {
         double bodyRadius = Mth.clamp(scale * 0.29D, 0.50D, 14.5D);
         double[] heightFractions = {0.68D, 1.12D, 1.50D};
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 1;
+        boolean hasMoveDir = (moveNormX * moveNormX + moveNormZ * moveNormZ) > 0.01D;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        double pushX = 0.0D;
+        double pushZ = 0.0D;
+        boolean blocked = false;
 
         for (double frac : heightFractions) {
             int checkY = Mth.clamp(Mth.floor(baseGroundY + scale * frac), minY, maxY);
-            int hitsAtBand = 0;
+            int forwardHits = 0;
             for (double[] dir : TORSO_RING_DIRS) {
                 int bx = Mth.floor(cx + dir[0] * bodyRadius);
                 int bz = Mth.floor(cz + dir[1] * bodyRadius);
@@ -505,15 +769,26 @@ public class GiantessMacroLocomotion {
                         thick = isSolidTerrain(level, pos, scale);
                     }
                     if (thick) {
-                        hitsAtBand++;
-                        if (hitsAtBand >= 2 || scale < 5.0F) {
-                            return true;
+                        pushX -= dir[0];
+                        pushZ -= dir[1];
+                        double dot = hasMoveDir ? (dir[0] * moveNormX + dir[1] * moveNormZ) : 1.0D;
+                        if (dot > 0.15D) {
+                            forwardHits++;
                         }
                     }
                 }
             }
+            if (forwardHits >= 2 || (forwardHits >= 1 && scale < 5.0F)) {
+                blocked = true;
+            }
         }
-        return false;
+
+        double pushLen = Math.hypot(pushX, pushZ);
+        if (pushLen > 1.0E-3D) {
+            pushX /= pushLen;
+            pushZ /= pushLen;
+        }
+        return new TorsoWallResult(blocked, pushX, pushZ);
     }
 
     public static double sampleFootSurfaceY(Level level, double x, double z, double refY, float scale) {

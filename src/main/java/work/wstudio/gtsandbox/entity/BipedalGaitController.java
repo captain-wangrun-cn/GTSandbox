@@ -546,12 +546,17 @@ public class BipedalGaitController {
         double arcWave = Mth.sin(t * Mth.PI);
         double y = Mth.lerp(arcWave, linearY, Math.min(peakClearanceY, linearY + scale * 0.45D));
 
-        // 实时脚底防穿模净空：在迈步中段（t ∈ [0.08, 0.94]）抬高脚掌越过中途任何凸起地形
+        // 实时脚底与小腿防穿模净空：同时检查脚掌下方与迈步前方 0.5 格棱边高度，自动抬膝越过任何凸起石块
         if (t > 0.08F && t < 0.94F) {
             double midGroundY = GiantessMacroLocomotion.sampleFootSurfaceY(
                     entity.level(), x, z, Math.max(linearY, entity.getY()), scale);
-            double clearance = Math.max(0.30D, baseArcHeight * 0.40D) * arcWave;
-            double minSafeY = Math.min(midGroundY + clearance, entity.getY() + scale * 0.62D);
+            double leadX = Mth.lerp(Math.min(1.0F, smoothT + 0.14F), foot.stepStartPos.x, foot.stepTargetPos.x);
+            double leadZ = Mth.lerp(Math.min(1.0F, smoothT + 0.14F), foot.stepStartPos.z, foot.stepTargetPos.z);
+            double leadGroundY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                    entity.level(), leadX, leadZ, Math.max(linearY, entity.getY()), scale);
+            double peakTerrainY = Math.max(midGroundY, leadGroundY);
+            double clearance = Math.max(0.40D, baseArcHeight * 0.45D) * arcWave;
+            double minSafeY = Math.min(peakTerrainY + clearance, entity.getY() + scale * 0.65D);
             if (minSafeY > y) {
                 y = minSafeY;
             }

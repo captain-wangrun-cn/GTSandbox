@@ -190,7 +190,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private int climbCooldownTicks = 0;
     private double climbStartY = 0.0D;
 
-    // 统一二阶弹簧阻尼关节惯性执行器（消除任何滞空/落地/攀爬/避障切换时的肢体瞬移飞舞！）
+    // 统一二阶弹簧阻尼关节惯性执行器（消除任何滞空/落地/攀爬/避障/转身时的瞬移飞舞！）
     private static final class JointInertia {
         float value = 0.0F;
         float velocity = 0.0F;
@@ -202,7 +202,32 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.value += this.velocity;
             return this.value;
         }
+
+        /**
+         * 适用于 [-180, 180] 循环朝向角（身体转身 / 头部转头）的惯性平滑推进。
+         */
+        float stepAngle(float targetDeg, float stiffness, float damping, float maxDegPerTick) {
+            float delta = Mth.wrapDegrees(targetDeg - this.value);
+            float force = delta * stiffness;
+            this.velocity = (this.velocity + force) * damping;
+            this.velocity = Mth.clamp(this.velocity, -maxDegPerTick, maxDegPerTick);
+            this.value = Mth.wrapDegrees(this.value + this.velocity);
+            return this.value;
+        }
+
+        void snap(float angle) {
+            this.value = angle;
+            this.velocity = 0.0F;
+        }
     }
+
+    // 身体与头部重型转身惯性状态
+    private final JointInertia jBodyYaw = new JointInertia();
+    private final JointInertia jHeadYaw = new JointInertia();
+    private final JointInertia jHeadPitch = new JointInertia();
+    private boolean rotInertiaInitialized = false;
+    private boolean hasDesiredMoveYaw = false;
+    private float desiredMoveBodyYaw = 0.0F;
 
     private final JointInertia jTorsoPitch = new JointInertia();
     private final JointInertia jTorsoRoll = new JointInertia();
@@ -660,11 +685,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void setCommandGotoTarget(Vec3 target) {
         this.followPlayerUuid = null;
         this.commandGotoTarget = target;
+        this.macroLocomotion.clearMacroPath();
+    }
+
+    public void setDesiredMoveBodyYaw(float yaw) {
+        this.desiredMoveBodyYaw = yaw;
+        this.hasDesiredMoveYaw = true;
     }
 
     public void stopMovement() {
         this.followPlayerUuid = null;
         this.commandGotoTarget = null;
+        this.hasDesiredMoveYaw = false;
+        this.macroLocomotion.clearMacroPath();
         if (this.getClimbState() != CLIMB_NONE) {
             this.finishMantleClimb();
         }
@@ -688,6 +721,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.teleportTo(x, safeY, z);
         this.fallDistance = 0.0F;
         this.setOnGround(true);
+        this.jBodyYaw.snap(this.yBodyRot);
+        this.jHeadYaw.snap(this.yHeadRot);
+        this.jHeadPitch.snap(this.getXRot());
         this.macroLocomotion.resetStuckAndGround(safeY);
         this.gaitController.resetToGround(this);
     }
@@ -846,15 +882,83 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Override
     public void aiStep() {
+        this.hasDesiredMoveYaw = false;
         super.aiStep();
         if (!this.level().isClientSide) {
             this.tickMantleClimbServer();
             this.tickBipedalGaitServer();
             this.tickGrabSystemServer();
+            this.applyHeavyTurningInertiaServer();
             this.applyUnifiedJointInertiaServer();
         }
         this.updateAllSolidParts();
         this.syncGrabbedEntityPosition();
+    }
+
+    /**
+     * 巨型实体专属「重型转头与转身惯性系统」：
+     * - 拦截所有 AI 目标（看玩家、随机环顾、寻路转向、抓取、攀爬）对朝向的快速突变，
+     *   按体型比例施加真实角加速度与最大角速度上限（50x 巨人转头约 2.8°/tick，转身约 2.1°/tick），
+     *   彻底消除“百米巨人瞬间回头甩身”的失重感！
+     */
+    private void applyHeavyTurningInertiaServer() {
+        if (!this.rotInertiaInitialized) {
+            this.jBodyYaw.snap(this.yBodyRot);
+            this.jHeadYaw.snap(this.yHeadRot);
+            this.jHeadPitch.snap(this.getXRot());
+            this.rotInertiaInitialized = true;
+            return;
+        }
+
+        float scale = this.getGiantessScale();
+        float sizeT = Mth.clamp((scale - 6.0F) / 48.0F, 0.0F, 1.0F);
+        // 体型越大，转头与转身越沉稳庄重（10x：转头 6.2°/tick、转身 4.8°/tick；50x：转头 2.8°/tick、转身 2.1°/tick）
+        float maxHeadYawDeg = Mth.lerp(sizeT, 6.5F, 2.7F);
+        float maxHeadPitchDeg = Mth.lerp(sizeT, 5.2F, 2.2F);
+        float maxBodyYawDeg = Mth.lerp(sizeT, 5.0F, 2.0F);
+        float turnStiffness = Mth.lerp(sizeT, 0.18F, 0.095F);
+        float turnDamping = Mth.lerp(sizeT, 0.62F, 0.70F);
+
+        int grabState = this.getGrabState();
+        int climbState = this.getClimbState();
+
+        // 决定本 tick 的目标头部朝向与目标身体朝向
+        float targetHeadYaw = this.yHeadRot;
+        float targetHeadPitch = this.getXRot();
+        float targetBodyYaw;
+
+        if (grabState == GRAB_HOLDING || grabState == GRAB_PLACING) {
+            targetBodyYaw = this.lockedGrabBodyYaw;
+            targetHeadYaw = this.lockedGrabBodyYaw;
+        } else if (climbState != CLIMB_NONE && this.activeMantlePlan != null) {
+            targetBodyYaw = this.activeMantlePlan.escapeYaw();
+            targetHeadYaw = targetBodyYaw;
+        } else if (this.hasDesiredMoveYaw) {
+            targetBodyYaw = this.desiredMoveBodyYaw;
+        } else {
+            // 站立注视时：先转头看过来，当头部偏角超过 48° 时身体再沉稳缓慢跟转
+            float headLead = Mth.wrapDegrees(targetHeadYaw - this.jBodyYaw.value);
+            if (Math.abs(headLead) > 48.0F) {
+                targetBodyYaw = targetHeadYaw - Math.signum(headLead) * 32.0F;
+            } else {
+                targetBodyYaw = this.jBodyYaw.value;
+            }
+        }
+
+        float smoothBodyYaw = this.jBodyYaw.stepAngle(targetBodyYaw, turnStiffness, turnDamping, maxBodyYawDeg);
+        float smoothHeadYaw = this.jHeadYaw.stepAngle(targetHeadYaw, turnStiffness * 1.25F, turnDamping, maxHeadYawDeg);
+        // 约束头部相对躯干偏角不超过 ±72°，避免脖子反向拧转
+        float relHead = Mth.clamp(Mth.wrapDegrees(smoothHeadYaw - smoothBodyYaw), -72.0F, 72.0F);
+        smoothHeadYaw = Mth.wrapDegrees(smoothBodyYaw + relHead);
+        this.jHeadYaw.value = smoothHeadYaw;
+
+        float smoothHeadPitch = this.jHeadPitch.step(Mth.clamp(targetHeadPitch, -45.0F, 65.0F),
+                turnStiffness * 1.2F, turnDamping, maxHeadPitchDeg);
+
+        this.yBodyRot = smoothBodyYaw;
+        this.setYRot(smoothBodyYaw);
+        this.yHeadRot = smoothHeadYaw;
+        this.setXRot(smoothHeadPitch);
     }
 
     /**
@@ -1110,21 +1214,27 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float rTargetZ = Mth.lerp(rW, this.desiredRightArmWalkZ, 0.0F);
         float rTargetLowX = Mth.lerp(rW, this.desiredRightArmWalkLowX, this.desiredRightArmIkLowX);
 
-        // 非攀爬/非抓取态下，检测双臂肘部与手部是否即将穿进山体或斜坡，自动柔和抬肘避让！
+        // 非攀爬/非抓取态下，多点检测双臂（上臂中点/手肘/前臂中点/手掌外缘）与山岩及地面净空，连续柔和避让防穿模！
         double pelvisPx = this.getPelvisOffsetPx();
         double shiftX = this.getPelvisShiftXPx();
         double pelvisPivotY = 12.0D + pelvisPx;
-        if (lW < 0.25F && this.isArmTouchingTerrain(true, lTargetX, lTargetY, lTargetZ, lTargetLowX,
-                pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll)) {
-            lTargetX += 26.0F;
-            lTargetZ = Math.min(-2.0F, lTargetZ * 0.35F);
-            lTargetLowX = Math.max(lTargetLowX, 34.0F);
+        if (lW < 0.25F) {
+            float hitRatio = this.measureArmTerrainClip(true, lTargetX, lTargetY, lTargetZ, lTargetLowX,
+                    pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+            if (hitRatio > 0.01F) {
+                lTargetX += 38.0F * hitRatio;
+                lTargetZ = Mth.lerp(hitRatio, lTargetZ, -1.5F);
+                lTargetLowX = Math.max(lTargetLowX, 20.0F + 44.0F * hitRatio);
+            }
         }
-        if (rW < 0.25F && this.isArmTouchingTerrain(false, rTargetX, rTargetY, rTargetZ, rTargetLowX,
-                pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll)) {
-            rTargetX += 26.0F;
-            rTargetZ = Math.max(2.0F, rTargetZ * 0.35F);
-            rTargetLowX = Math.max(rTargetLowX, 34.0F);
+        if (rW < 0.25F) {
+            float hitRatio = this.measureArmTerrainClip(false, rTargetX, rTargetY, rTargetZ, rTargetLowX,
+                    pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+            if (hitRatio > 0.01F) {
+                rTargetX += 38.0F * hitRatio;
+                rTargetZ = Mth.lerp(hitRatio, rTargetZ, 1.5F);
+                rTargetLowX = Math.max(rTargetLowX, 20.0F + 44.0F * hitRatio);
+            }
         }
 
         float lArmUpX = this.jLeftArmUpX.step(lTargetX, stiffness, damping, maxDegPerTick);
@@ -1160,19 +1270,35 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.set(DATA_IK_LOWER_ROT_X, rArmLowX);
     }
 
-    private boolean isArmTouchingTerrain(boolean isLeft, float upX, float upY, float upZ, float lowX,
-                                         double pelvisPx, double shiftX, double pelvisPivotY,
-                                         float torsoPitch, float torsoRoll) {
+    /**
+     * 沿整条手臂（上臂中点、手肘、前臂中点、手掌、手掌外侧轮廓 5 个采样点）评估地形穿模占比 [0, 1]。
+     */
+    private float measureArmTerrainClip(boolean isLeft, float upX, float upY, float upZ, float lowX,
+                                        double pelvisPx, double shiftX, double pelvisPivotY,
+                                        float torsoPitch, float torsoRoll) {
         double shoulderX = isLeft ? 5.5D : -5.5D;
+        double outerOffsetPx = isLeft ? 1.8D : -1.8D;
         GiantessKinematics.LimbChainPx local = GiantessKinematics.solveLimbChain(
                 new Vec3(shoulderX, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D, upX, upY, upZ, lowX);
-        GiantessKinematics.LimbChainPx transformed = transformLimbFromTorso(local, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+        GiantessKinematics.LimbChainPx chain = transformLimbFromTorso(local, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
 
-        Vec3 elbowW = GiantessKinematics.modelPxToWorld(this, transformed.midJointPx());
-        Vec3 handW = GiantessKinematics.modelPxToWorld(this, transformed.endPosPx());
+        Vec3[] samplePtsPx = {
+                chain.pivotPx().lerp(chain.midJointPx(), 0.55D),
+                chain.midJointPx(),
+                chain.midJointPx().lerp(chain.endPosPx(), 0.50D),
+                chain.endPosPx(),
+                chain.endPosPx().add(outerOffsetPx, 0.0D, 0.0D)
+        };
+
         float scale = this.getGiantessScale();
-        return GiantessMacroLocomotion.isSolidTerrain(this.level(), BlockPos.containing(elbowW), scale)
-                || GiantessMacroLocomotion.isSolidTerrain(this.level(), BlockPos.containing(handW), scale);
+        int hits = 0;
+        for (Vec3 ptPx : samplePtsPx) {
+            Vec3 world = GiantessKinematics.modelPxToWorld(this, ptPx);
+            if (GiantessMacroLocomotion.isSolidTerrain(this.level(), BlockPos.containing(world), scale)) {
+                hits++;
+            }
+        }
+        return Mth.clamp(hits / 3.0F, 0.0F, 1.0F);
     }
 
     /**
@@ -1248,13 +1374,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             double dx = grabbed.getX() - this.getX();
             double dz = grabbed.getZ() - this.getZ();
             float targetYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
-            this.yBodyRot = Mth.rotLerp(0.15F, this.yBodyRot, targetYaw);
-            this.setYRot(this.yBodyRot);
-            this.yHeadRot = Mth.rotLerp(0.25F, this.yHeadRot, targetYaw);
+            this.setDesiredMoveBodyYaw(targetYaw);
+            this.yHeadRot = targetYaw;
             this.lockedGrabBodyYaw = this.yBodyRot;
         } else {
             this.yBodyRot = this.lockedGrabBodyYaw;
-            this.yBodyRotO = this.lockedGrabBodyYaw;
             this.setYRot(this.lockedGrabBodyYaw);
             this.yHeadRot = this.lockedGrabBodyYaw;
             this.setXRot(state == GRAB_HOLDING ? 22.0F : 45.0F);
@@ -1454,8 +1578,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     @Override
+    public int getHeadRotSpeed() {
+        return Mth.clamp(Math.round(7.0F - this.getGiantessScale() * 0.09F), 2, 7);
+    }
+
+    @Override
     public int getMaxHeadXRot() {
-        return 75;
+        return 65;
     }
 
     @Override
@@ -1586,7 +1715,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (target == null) {
                 return;
             }
-            this.giantess.getLookControl().setLookAt(target, 30.0F, 70.0F);
+            float lookSpeed = Mth.clamp(7.0F - this.giantess.getGiantessScale() * 0.09F, 2.2F, 7.0F);
+            this.giantess.getLookControl().setLookAt(target, lookSpeed, lookSpeed);
             double stopDist = Math.max(5.0D, this.giantess.getGiantessScale() * 0.60D);
             this.giantess.getMacroLocomotion().stepToward(
                     this.giantess, target.position(), stopDist, 1.0D);
