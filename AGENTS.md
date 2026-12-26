@@ -35,7 +35,7 @@
   - 模型：`src/main/resources/assets/gtsandbox/geo/`（`.geo.json`）
   - 动画：`src/main/resources/assets/gtsandbox/animations/`（`.animation.json`）
   - 贴图：`src/main/resources/assets/gtsandbox/textures/`（`.png`）
-- **核心骨骼命名约定**：`root`、`pelvis`、`torso`、`head`、`left/right_arm_upper`、`left/right_arm_lower`、`left/right_hand`、`left/right_grab_anchor`、`left/right_leg_upper`、`left/right_leg_lower`、`left/right_foot`。
+- **核心骨骼命名约定**：`root`、`pelvis`、`torso`、`head`、`left/right_arm_upper`、`left/right_arm_lower`、`left/right_grab_anchor`、`left/right_leg_upper`、`left/right_leg_lower`。
 
 ## 4. 开发与提交约定
 

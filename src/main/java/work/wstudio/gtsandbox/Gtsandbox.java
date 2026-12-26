@@ -13,6 +13,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.common.ForgeSpawnEggItem;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
@@ -28,6 +30,8 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
+import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
+import work.wstudio.gtsandbox.registry.ModEntities;
 
 // The value here should match an entry in the META-INF/mods.toml file
 @Mod(Gtsandbox.MODID)
@@ -52,9 +56,14 @@ public class Gtsandbox {
     // Creates a new food item with the id "gtsandbox:example_id", nutrition 1 and saturation 2
     public static final RegistryObject<Item> EXAMPLE_ITEM = ITEMS.register("example_item", () -> new Item(new Item.Properties().food(new FoodProperties.Builder().alwaysEat().nutrition(1).saturationMod(2f).build())));
 
+    // Spawn egg for the Phase 1 giantess whitebox dummy
+    public static final RegistryObject<Item> GIANTESS_DUMMY_SPAWN_EGG = ITEMS.register("giantess_dummy_spawn_egg",
+            () -> new ForgeSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties()));
+
     // Creates a creative tab with the id "gtsandbox:example_tab" for the example item, that is placed after the combat tab
-    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder().withTabsBefore(CreativeModeTabs.COMBAT).icon(() -> EXAMPLE_ITEM.get().getDefaultInstance()).displayItems((parameters, output) -> {
-        output.accept(EXAMPLE_ITEM.get()); // Add the example item to the tab. For your own tabs, this method is preferred over the event
+    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder().withTabsBefore(CreativeModeTabs.COMBAT).icon(() -> GIANTESS_DUMMY_SPAWN_EGG.get().getDefaultInstance()).displayItems((parameters, output) -> {
+        output.accept(GIANTESS_DUMMY_SPAWN_EGG.get());
+        output.accept(EXAMPLE_ITEM.get());
     }).build());
 
     public Gtsandbox() {
@@ -67,6 +76,8 @@ public class Gtsandbox {
         BLOCKS.register(modEventBus);
         // Register the Deferred Register to the mod event bus so items get registered
         ITEMS.register(modEventBus);
+        // Register the Deferred Register to the mod event bus so entities get registered
+        ModEntities.register(modEventBus);
         // Register the Deferred Register to the mod event bus so tabs get registered
         CREATIVE_MODE_TABS.register(modEventBus);
 
@@ -95,6 +106,7 @@ public class Gtsandbox {
     // Add the example block item to the building blocks tab
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS) event.accept(EXAMPLE_BLOCK_ITEM);
+        if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) event.accept(GIANTESS_DUMMY_SPAWN_EGG);
     }
 
     // You can use SubscribeEvent and let the Event Bus discover methods to call
@@ -113,6 +125,11 @@ public class Gtsandbox {
             // Some client setup code
             LOGGER.info("HELLO FROM CLIENT SETUP");
             LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
+        }
+
+        @SubscribeEvent
+        public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
+            event.registerEntityRenderer(ModEntities.GIANTESS_DUMMY.get(), GiantessDummyRenderer::new);
         }
     }
 }

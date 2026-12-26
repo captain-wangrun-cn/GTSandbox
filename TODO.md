@@ -55,20 +55,19 @@ root (枢轴在脚底正中心 0,0,0)
 
 ### Phase 0：仓库基建与管线跑通
 
-- [ ] `[程序]` 初始化 Forge 1.20.1 + Java 17 + Official Mojang Mappings 开发环境
-- [ ] `[程序]` 在 `build.gradle` 中引入并验证 **GeckoLib 4** 依赖
-- [ ] `[程序]` 完善 `.gitignore`（排除 `run/`、`.gradle/`、`build/`、`.idea/` 等）
-- [ ] `[共同]` 确认 Mod ID（如 `gtsandbox`）与基础资源目录结构
-- [ ] `[美术]` Blockbench 安装 **GeckoLib Animation Utils** 插件
-- [ ] `[美术]` 按上方骨骼规范制作第一版**方块素体白模**
-- [ ] `[美术]` 导出 `.geo.json`、纯色贴图、1 个基础待机/走路 `.animation.json` 并推入仓库
+- [x] `[程序]` 初始化 Forge 1.20.1 + Java 17 + Official Mojang Mappings 开发环境
+- [x] `[程序]` 在 `build.gradle` 中引入并验证 **GeckoLib 4** 依赖
+- [x] `[程序]` 完善 `.gitignore`（排除 `run/`、`.gradle/`、`build/`、`.idea/` 等）
+- [x] `[共同]` 确认 Mod ID（`gtsandbox`）与基础资源目录结构
+- [x] `[美术]` 按骨骼规范制作第一版**方块素体白模**（原版 Alex 比例，32 像素高，无分立手脚）
+- [x] `[美术]` 导出 `.geo.json`、分色调试贴图、基础待机/走路 `.animation.json` 并推入仓库
 
 ### Phase 1：最小躯体与基础视觉
 
-- [ ] `[程序]` 注册测试用巨大娘实体（可召唤、基础血量与属性）
-- [ ] `[程序]` 接入 GeckoLib 渲染器，将白模成功渲染进游戏世界
-- [ ] `[程序]` 修复近距离转头消失：重写 `getBoundingBoxForCulling()` 并调大 `clientTrackingRange`
-- [ ] `[程序]` 实现**头部注视（LookAt）**：代码实时覆盖 `head` 骨骼旋转，能低头盯着玩家
+- [x] `[程序]` 注册测试用巨大娘实体（可召唤、基础血量与属性、含刷怪蛋）
+- [x] `[程序]` 接入 GeckoLib 渲染器，将白模按 10 倍缩放（约 20 格高）渲染进游戏世界
+- [x] `[程序]` 修复近距离转头消失：重写 `getBoundingBoxForCulling()` 并调大 `clientTrackingRange`
+- [x] `[程序]` 实现**头部注视（LookAt）**：代码实时覆盖 `head` 骨骼旋转，能低头盯着玩家
 - [ ] `[共同]` 进游戏实测素体比例，敲定默认身高（如 16 / 24 / 32 格）
 
 ### Phase 2：不可穿透的固体躯体（核心物理）
