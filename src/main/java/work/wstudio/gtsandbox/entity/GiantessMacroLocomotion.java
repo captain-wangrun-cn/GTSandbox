@@ -472,9 +472,10 @@ public class GiantessMacroLocomotion {
         double nextZ = pos.z;
         boolean collidedHoriz = false;
 
-        // 先检查当前位置是否轻擦山壁，若有则施加温和滑离斥力（让胸肩自然贴山滑出，杜绝穿模与贴山粘死！）
+        // 仅在实体确实有水平行进意图时才施加山壁侧向滑离斥力，绝不在原地站立时把巨人往山坡下滑推导致不停倒脚！
+        boolean tryingToMoveHoriz = Math.hypot(vx, vz) > 0.025D;
         FootprintEval curEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb, vx, vz);
-        if (Math.abs(curEval.wallPushX()) > 1.0E-3D || Math.abs(curEval.wallPushZ()) > 1.0E-3D) {
+        if (tryingToMoveHoriz && (Math.abs(curEval.wallPushX()) > 1.0E-3D || Math.abs(curEval.wallPushZ()) > 1.0E-3D)) {
             double pushMag = Mth.clamp(scale * 0.012D, 0.06D, 0.35D);
             vx += curEval.wallPushX() * pushMag;
             vz += curEval.wallPushZ() * pushMag;

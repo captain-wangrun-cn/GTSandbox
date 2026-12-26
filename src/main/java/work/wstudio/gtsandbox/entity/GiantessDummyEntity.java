@@ -1835,6 +1835,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return;
             }
             this.moveTicks++;
+            // 随机漫步时若遇到陡坡卡住（>= 18 tick 推不动），果断放弃该漫步点原地站稳，绝不在斜坡上死磕倒脚！
+            if (this.giantess.getMacroLocomotion().getStuckTicks() >= 18) {
+                this.wanderTarget = null;
+                this.cooldownTicks = 100 + this.giantess.getRandom().nextInt(100);
+                this.giantess.setDeltaMovement(0.0D, Math.min(this.giantess.getDeltaMovement().y, 0.0D), 0.0D);
+                return;
+            }
             double stopDist = Math.max(3.5D, this.giantess.getGiantessScale() * 0.35D);
             boolean moving = this.giantess.getMacroLocomotion().stepToward(
                     this.giantess, this.wanderTarget, stopDist, 0.72D);
