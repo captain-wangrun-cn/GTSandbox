@@ -102,6 +102,30 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             rightLegLower.setRotZ(0.0F);
         }
 
+        // 3.5 分片百褶裙随大腿抬腿/后摆/外展实时掀动防穿模（所有裙片均从 y=12.15 向下垂挂，符号与大腿完全一致）
+        float lLegX = animatable.getLeftLegUpperRotX();
+        float rLegX = animatable.getRightLegUpperRotX();
+        float lLegZ = animatable.getLeftLegUpperRotZ();
+        float rLegZ = animatable.getRightLegUpperRotZ();
+        CoreGeoBone skirtFront = this.getAnimationProcessor().getBone("skirt_front");
+        if (skirtFront != null) {
+            float liftFront = Mth.clamp(Math.max(0.0F, Math.max(lLegX, rLegX)) * 0.82F, 0.0F, 62.0F);
+            skirtFront.setRotX(skirtFront.getRotX() + liftFront * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone skirtBack = this.getAnimationProcessor().getBone("skirt_back");
+        if (skirtBack != null) {
+            float liftBack = Mth.clamp(Math.max(0.0F, Math.max(-lLegX, -rLegX)) * 0.72F, 0.0F, 44.0F);
+            skirtBack.setRotX(skirtBack.getRotX() - liftBack * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone skirtLeft = this.getAnimationProcessor().getBone("skirt_left");
+        if (skirtLeft != null && lLegZ < 0.0F) {
+            skirtLeft.setRotZ(skirtLeft.getRotZ() + lLegZ * 0.65F * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone skirtRight = this.getAnimationProcessor().getBone("skirt_right");
+        if (skirtRight != null && rLegZ > 0.0F) {
+            skirtRight.setRotZ(skirtRight.getRotZ() + rLegZ * 0.65F * Mth.DEG_TO_RAD);
+        }
+
         // 4. 双臂直接读取服务端统一惯性执行器输出（已统一融合自然摆臂 / 配重平衡 / 避让山壁 / 抓取与攀爬 IK，与 21 碰撞箱 100% 同步）
         CoreGeoBone leftArmUpper = this.getAnimationProcessor().getBone("left_arm_upper");
         CoreGeoBone leftArmLower = this.getAnimationProcessor().getBone("left_arm_lower");
