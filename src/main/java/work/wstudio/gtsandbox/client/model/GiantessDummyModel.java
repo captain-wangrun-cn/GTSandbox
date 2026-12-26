@@ -49,26 +49,71 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             }
         }
 
-        // 2. 右臂 2-Bone IK 渲染覆盖（与 GiantessKinematics R_y * R_x 严格恒等，零符号换算）
-        float ikWeight = animatable.getRightArmIkWeight();
-        if (ikWeight > 0.005F) {
-            CoreGeoBone rightUpper = this.getAnimationProcessor().getBone("right_arm_upper");
-            CoreGeoBone rightLower = this.getAnimationProcessor().getBone("right_arm_lower");
+        // 2. 骨盆地形高度跟随（在呼吸基础位移之上叠加双脚地形高差偏移，单位：px）
+        CoreGeoBone pelvis = this.getAnimationProcessor().getBone("pelvis");
+        if (pelvis != null) {
+            pelvis.setPosY(pelvis.getPosY() + animatable.getPelvisOffsetPx());
+        }
 
-            if (rightUpper != null) {
-                float targetRotX = animatable.getRightArmIkUpperRotX() * Mth.DEG_TO_RAD;
-                // GeckoLib 加载模型时对 X 轴取反，因此传入骨骼的 rotY 需取反以与物理世界坐标系严格重合
-                float targetRotY = -animatable.getRightArmIkUpperRotY() * Mth.DEG_TO_RAD;
-                rightUpper.setRotX(Mth.lerp(ikWeight, rightUpper.getRotX(), targetRotX));
-                rightUpper.setRotY(Mth.lerp(ikWeight, rightUpper.getRotY(), targetRotY));
-                rightUpper.setRotZ(Mth.lerp(ikWeight, rightUpper.getRotZ(), 0.0F));
-            }
-            if (rightLower != null) {
-                float targetLowerRotX = animatable.getRightArmIkLowerRotX() * Mth.DEG_TO_RAD;
-                rightLower.setRotX(Mth.lerp(ikWeight, rightLower.getRotX(), targetLowerRotX));
-                rightLower.setRotY(Mth.lerp(ikWeight, rightLower.getRotY(), 0.0F));
-                rightLower.setRotZ(Mth.lerp(ikWeight, rightLower.getRotZ(), 0.0F));
-            }
+        // 3. 双脚分立下肢 2-Bone Leg IK 实时覆盖（视觉双腿与物理碰撞箱、真实地面落脚点严格统一）
+        CoreGeoBone leftLegUpper = this.getAnimationProcessor().getBone("left_leg_upper");
+        CoreGeoBone leftLegLower = this.getAnimationProcessor().getBone("left_leg_lower");
+        if (leftLegUpper != null) {
+            leftLegUpper.setRotX(animatable.getLeftLegUpperRotX() * Mth.DEG_TO_RAD);
+            leftLegUpper.setRotY(0.0F);
+            leftLegUpper.setRotZ(0.0F);
+        }
+        if (leftLegLower != null) {
+            leftLegLower.setRotX(animatable.getLeftLegLowerRotX() * Mth.DEG_TO_RAD);
+            leftLegLower.setRotY(0.0F);
+            leftLegLower.setRotZ(0.0F);
+        }
+
+        CoreGeoBone rightLegUpper = this.getAnimationProcessor().getBone("right_leg_upper");
+        CoreGeoBone rightLegLower = this.getAnimationProcessor().getBone("right_leg_lower");
+        if (rightLegUpper != null) {
+            rightLegUpper.setRotX(animatable.getRightLegUpperRotX() * Mth.DEG_TO_RAD);
+            rightLegUpper.setRotY(0.0F);
+            rightLegUpper.setRotZ(0.0F);
+        }
+        if (rightLegLower != null) {
+            rightLegLower.setRotX(animatable.getRightLegLowerRotX() * Mth.DEG_TO_RAD);
+            rightLegLower.setRotY(0.0F);
+            rightLegLower.setRotZ(0.0F);
+        }
+
+        // 4. 左臂随双脚步态自然反相摆动
+        float armSwing = animatable.getArmSwingFactor();
+        CoreGeoBone leftArmUpper = this.getAnimationProcessor().getBone("left_arm_upper");
+        CoreGeoBone leftArmLower = this.getAnimationProcessor().getBone("left_arm_lower");
+        if (leftArmUpper != null) {
+            float swingRotX = (-22.0F * armSwing) * Mth.DEG_TO_RAD;
+            leftArmUpper.setRotX(leftArmUpper.getRotX() + swingRotX);
+        }
+        if (leftArmLower != null) {
+            float elbowFlex = (8.0F + 14.0F * Math.max(0.0F, -armSwing)) * Mth.DEG_TO_RAD;
+            leftArmLower.setRotX(elbowFlex);
+        }
+
+        // 5. 右臂：步态反相摆臂 与 2-Bone Arm IK 按权重平滑混合
+        CoreGeoBone rightUpper = this.getAnimationProcessor().getBone("right_arm_upper");
+        CoreGeoBone rightLower = this.getAnimationProcessor().getBone("right_arm_lower");
+        float ikWeight = animatable.getRightArmIkWeight();
+        if (rightUpper != null) {
+            float walkRotX = rightUpper.getRotX() + (22.0F * armSwing) * Mth.DEG_TO_RAD;
+            float targetRotX = animatable.getRightArmIkUpperRotX() * Mth.DEG_TO_RAD;
+            // GeckoLib 加载模型时对 X 轴取反，传入骨骼的 rotY 需取反以与世界坐标严格重合
+            float targetRotY = -animatable.getRightArmIkUpperRotY() * Mth.DEG_TO_RAD;
+            rightUpper.setRotX(Mth.lerp(ikWeight, walkRotX, targetRotX));
+            rightUpper.setRotY(Mth.lerp(ikWeight, rightUpper.getRotY(), targetRotY));
+            rightUpper.setRotZ(Mth.lerp(ikWeight, rightUpper.getRotZ(), 0.0F));
+        }
+        if (rightLower != null) {
+            float walkLowerRotX = (8.0F + 14.0F * Math.max(0.0F, armSwing)) * Mth.DEG_TO_RAD;
+            float targetLowerRotX = animatable.getRightArmIkLowerRotX() * Mth.DEG_TO_RAD;
+            rightLower.setRotX(Mth.lerp(ikWeight, walkLowerRotX, targetLowerRotX));
+            rightLower.setRotY(Mth.lerp(ikWeight, rightLower.getRotY(), 0.0F));
+            rightLower.setRotZ(Mth.lerp(ikWeight, rightLower.getRotZ(), 0.0F));
         }
     }
 }

@@ -1,5 +1,6 @@
 package work.wstudio.gtsandbox.entity;
 
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -13,9 +14,11 @@ import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
+import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
@@ -35,26 +38,36 @@ import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.core.object.PlayState;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
+import java.util.EnumSet;
+import java.util.UUID;
+
 /**
- * 巨大娘素体白模实体（Phase 1 + Phase 2 + Phase 3）：
- * - 默认按 10 倍原版比例缩放（总高约 20 格）
- * - 修复超大实体视锥剔除与远距渲染问题
- * - 全身 10 个不可穿透固体子部件（PartEntity），支持站立跟随（Delta Sync）与防卡墙推离
- * - 右臂 2-Bone IK 避障与抓取状态机（伸手 -> 举到眼前 -> 温柔放下 / 投掷 / Shift 挣脱）
+ * 巨大娘核心躯体实体（夯实躯体引擎版）：
+ * - 动态超大体型适配：支持 scale ∈ [2.0, 60.0]（4 格 ～ 120 格高），NBT 持久化 + 实时同步
+ * - 21 个细化紧凑固体子部件（躯干 4 柱 + 四肢每段 2 分段 + 头部），贴合旋转肢体与斜坡攀爬
+ * - 双脚分立程序化行走（BipedalGaitController + 下肢 2-Bone Leg IK + 骨盆地形高度跟随，零滑步）
+ * - 右臂 2-Bone Arm IK 避障与抓取状态机（伸手 -> 举到眼前 -> 温柔放下 / 投掷 / Shift 挣脱）
  */
 public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public static final float DEFAULT_SCALE = 10.0F;
+    public static final float MIN_SCALE = 2.0F;
+    public static final float MAX_SCALE = 60.0F;
 
     public static final int GRAB_IDLE = 0;
     public static final int GRAB_REACHING = 1;
     public static final int GRAB_HOLDING = 2;
     public static final int GRAB_PLACING = 3;
 
+    // 体型与抓取同步字段
+    private static final EntityDataAccessor<Float> DATA_SCALE =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> DATA_GRAB_STATE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_GRABBED_ID =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+
+    // 右臂 IK 同步字段
     private static final EntityDataAccessor<Float> DATA_IK_WEIGHT =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_IK_UPPER_ROT_X =
@@ -64,78 +77,206 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private static final EntityDataAccessor<Float> DATA_IK_LOWER_ROT_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
 
+    // 双脚分立程序化步态 + 骨盆跟随同步字段（服务端权威解算，驱动客户端渲染与双端碰撞箱）
+    private static final EntityDataAccessor<Float> DATA_PELVIS_OFFSET_PX =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_LEG_UPPER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_LEG_LOWER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_LEG_UPPER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_LEG_LOWER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_ARM_SWING =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+
+    // 呼吸待机基础动画（四肢与骨盆由程序化步态 + IK 实时接管）
     private static final RawAnimation IDLE_ANIM =
             RawAnimation.begin().thenLoop("animation.giantess_dummy.idle");
-    private static final RawAnimation WALK_ANIM =
-            RawAnimation.begin().thenLoop("animation.giantess_dummy.walk");
 
     private final AnimatableInstanceCache animCache = GeckoLibUtil.createInstanceCache(this);
+    private final BipedalGaitController gaitController = new BipedalGaitController();
 
-    // 10 个不可穿透固体子部件碰撞箱
+    // ==================== 21 个细化紧凑固体子部件 ====================
     public final GiantessPartEntity partHead;
-    public final GiantessPartEntity partTorso;
-    public final GiantessPartEntity partLeftArmUpper;
-    public final GiantessPartEntity partLeftArmLower;
-    public final GiantessPartEntity partRightArmUpper;
-    public final GiantessPartEntity partRightArmLower;
-    public final GiantessPartEntity partLeftLegUpper;
-    public final GiantessPartEntity partLeftLegLower;
-    public final GiantessPartEntity partRightLegUpper;
-    public final GiantessPartEntity partRightLegLower;
+    // 躯干 4 柱（左/右 × 下/上），贴合 8×12×4 扁平躯干，消除前后空气墙
+    public final GiantessPartEntity partTorsoLeftLower;
+    public final GiantessPartEntity partTorsoRightLower;
+    public final GiantessPartEntity partTorsoLeftUpper;
+    public final GiantessPartEntity partTorsoRightUpper;
+    // 左腿 4 分段（大腿上/下 + 小腿上/下）
+    public final GiantessPartEntity partLeftLegUpperA;
+    public final GiantessPartEntity partLeftLegUpperB;
+    public final GiantessPartEntity partLeftLegLowerA;
+    public final GiantessPartEntity partLeftLegLowerB;
+    // 右腿 4 分段
+    public final GiantessPartEntity partRightLegUpperA;
+    public final GiantessPartEntity partRightLegUpperB;
+    public final GiantessPartEntity partRightLegLowerA;
+    public final GiantessPartEntity partRightLegLowerB;
+    // 左臂 4 分段（大臂上/下 + 小臂上/下）
+    public final GiantessPartEntity partLeftArmUpperA;
+    public final GiantessPartEntity partLeftArmUpperB;
+    public final GiantessPartEntity partLeftArmLowerA;
+    public final GiantessPartEntity partLeftArmLowerB;
+    // 右臂 4 分段（沿倾斜手臂形成可走斜坡）
+    public final GiantessPartEntity partRightArmUpperA;
+    public final GiantessPartEntity partRightArmUpperB;
+    public final GiantessPartEntity partRightArmLowerA;
+    public final GiantessPartEntity partRightArmLowerB;
+
     private final GiantessPartEntity[] subParts;
 
-    // 步态相位
-    private float gaitPhase = 0.0F;
-    private float gaitWeight = 0.0F;
-
-    // 服务端抓取状态机计时、锁定身体朝向与平滑目标点
+    // 服务端状态机与跟随目标
     private int grabStateTicks = 0;
     private float lockedGrabBodyYaw = 0.0F;
     @Nullable
     private Vec3 smoothedIkTargetWorld = null;
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
+    private float appliedScale = -1.0F;
+    @Nullable
+    private UUID followPlayerUuid = null;
 
     public GiantessDummyEntity(EntityType<? extends PathfinderMob> entityType, Level level) {
         super(entityType, level);
-        this.setMaxUpStep(2.0F);
 
-        float unit = DEFAULT_SCALE / 16.0F; // 0.625 blocks/px
-        this.partHead = new GiantessPartEntity(this, "head", 8.0F * unit, 8.0F * unit);
-        this.partTorso = new GiantessPartEntity(this, "torso", 6.0F * unit, 12.0F * unit);
-        this.partLeftArmUpper = new GiantessPartEntity(this, "left_arm_upper", 3.5F * unit, 6.0F * unit);
-        this.partLeftArmLower = new GiantessPartEntity(this, "left_arm_lower", 3.5F * unit, 6.0F * unit);
-        this.partRightArmUpper = new GiantessPartEntity(this, "right_arm_upper", 3.5F * unit, 6.0F * unit);
-        this.partRightArmLower = new GiantessPartEntity(this, "right_arm_lower", 3.5F * unit, 6.0F * unit);
-        this.partLeftLegUpper = new GiantessPartEntity(this, "left_leg_upper", 4.0F * unit, 6.0F * unit);
-        this.partLeftLegLower = new GiantessPartEntity(this, "left_leg_lower", 4.0F * unit, 6.0F * unit);
-        this.partRightLegUpper = new GiantessPartEntity(this, "right_leg_upper", 4.0F * unit, 6.0F * unit);
-        this.partRightLegLower = new GiantessPartEntity(this, "right_leg_lower", 4.0F * unit, 6.0F * unit);
+        this.partHead = new GiantessPartEntity(this, "head", 8.0F, 8.0F);
+
+        this.partTorsoLeftLower = new GiantessPartEntity(this, "torso_l_low", 4.0F, 6.0F);
+        this.partTorsoRightLower = new GiantessPartEntity(this, "torso_r_low", 4.0F, 6.0F);
+        this.partTorsoLeftUpper = new GiantessPartEntity(this, "torso_l_up", 4.0F, 6.0F);
+        this.partTorsoRightUpper = new GiantessPartEntity(this, "torso_r_up", 4.0F, 6.0F);
+
+        this.partLeftLegUpperA = new GiantessPartEntity(this, "l_leg_up_a", 4.0F, 3.2F);
+        this.partLeftLegUpperB = new GiantessPartEntity(this, "l_leg_up_b", 4.0F, 3.2F);
+        this.partLeftLegLowerA = new GiantessPartEntity(this, "l_leg_low_a", 4.0F, 3.2F);
+        this.partLeftLegLowerB = new GiantessPartEntity(this, "l_leg_low_b", 4.0F, 3.2F);
+
+        this.partRightLegUpperA = new GiantessPartEntity(this, "r_leg_up_a", 4.0F, 3.2F);
+        this.partRightLegUpperB = new GiantessPartEntity(this, "r_leg_up_b", 4.0F, 3.2F);
+        this.partRightLegLowerA = new GiantessPartEntity(this, "r_leg_low_a", 4.0F, 3.2F);
+        this.partRightLegLowerB = new GiantessPartEntity(this, "r_leg_low_b", 4.0F, 3.2F);
+
+        this.partLeftArmUpperA = new GiantessPartEntity(this, "l_arm_up_a", 3.4F, 3.0F);
+        this.partLeftArmUpperB = new GiantessPartEntity(this, "l_arm_up_b", 3.4F, 3.0F);
+        this.partLeftArmLowerA = new GiantessPartEntity(this, "l_arm_low_a", 3.4F, 3.2F);
+        this.partLeftArmLowerB = new GiantessPartEntity(this, "l_arm_low_b", 3.4F, 3.2F);
+
+        this.partRightArmUpperA = new GiantessPartEntity(this, "r_arm_up_a", 3.4F, 3.0F);
+        this.partRightArmUpperB = new GiantessPartEntity(this, "r_arm_up_b", 3.4F, 3.0F);
+        this.partRightArmLowerA = new GiantessPartEntity(this, "r_arm_low_a", 3.4F, 3.2F);
+        this.partRightArmLowerB = new GiantessPartEntity(this, "r_arm_low_b", 3.4F, 3.2F);
 
         this.subParts = new GiantessPartEntity[]{
                 this.partHead,
-                this.partTorso,
-                this.partLeftArmUpper,
-                this.partLeftArmLower,
-                this.partRightArmUpper,
-                this.partRightArmLower,
-                this.partLeftLegUpper,
-                this.partLeftLegLower,
-                this.partRightLegUpper,
-                this.partRightLegLower
+                this.partTorsoLeftLower, this.partTorsoRightLower,
+                this.partTorsoLeftUpper, this.partTorsoRightUpper,
+                this.partLeftLegUpperA, this.partLeftLegUpperB,
+                this.partLeftLegLowerA, this.partLeftLegLowerB,
+                this.partRightLegUpperA, this.partRightLegUpperB,
+                this.partRightLegLowerA, this.partRightLegLowerB,
+                this.partLeftArmUpperA, this.partLeftArmUpperB,
+                this.partLeftArmLowerA, this.partLeftArmLowerB,
+                this.partRightArmUpperA, this.partRightArmUpperB,
+                this.partRightArmLowerA, this.partRightArmLowerB
         };
 
         this.setId(ENTITY_COUNTER.getAndAdd(this.subParts.length + 1) + 1);
+        this.applyScaleParams(DEFAULT_SCALE);
     }
 
     @Override
     protected void defineSynchedData() {
         super.defineSynchedData();
+        this.entityData.define(DATA_SCALE, DEFAULT_SCALE);
         this.entityData.define(DATA_GRAB_STATE, GRAB_IDLE);
         this.entityData.define(DATA_GRABBED_ID, -1);
         this.entityData.define(DATA_IK_WEIGHT, 0.0F);
         this.entityData.define(DATA_IK_UPPER_ROT_X, 0.0F);
         this.entityData.define(DATA_IK_UPPER_ROT_Y, 0.0F);
         this.entityData.define(DATA_IK_LOWER_ROT_X, 0.0F);
+        this.entityData.define(DATA_PELVIS_OFFSET_PX, 0.0F);
+        this.entityData.define(DATA_LEFT_LEG_UPPER_ROT_X, 0.0F);
+        this.entityData.define(DATA_LEFT_LEG_LOWER_ROT_X, 0.0F);
+        this.entityData.define(DATA_RIGHT_LEG_UPPER_ROT_X, 0.0F);
+        this.entityData.define(DATA_RIGHT_LEG_LOWER_ROT_X, 0.0F);
+        this.entityData.define(DATA_ARM_SWING, 0.0F);
+    }
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (DATA_SCALE.equals(key)) {
+            this.applyScaleParams(this.getGiantessScale());
+        }
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putFloat("GiantessScale", this.getGiantessScale());
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("GiantessScale")) {
+            this.setGiantessScale(tag.getFloat("GiantessScale"));
+        }
+    }
+
+    /**
+     * 动态调整体型倍数（支持 2x ~ 60x，即 4 格 ～ 120 格高），双端同步并重算全部 21 个子部件。
+     */
+    public void setGiantessScale(float scale) {
+        float clamped = Mth.clamp(scale, MIN_SCALE, MAX_SCALE);
+        this.entityData.set(DATA_SCALE, clamped);
+        this.applyScaleParams(clamped);
+    }
+
+    public float getGiantessScale() {
+        return this.entityData.get(DATA_SCALE);
+    }
+
+    private void applyScaleParams(float scale) {
+        if (Math.abs(scale - this.appliedScale) < 1.0E-3F) {
+            return;
+        }
+        this.appliedScale = scale;
+
+        // 1. 按体型放宽跨阶高度（10x 可跨 3 格，40x 可一步跨 12 格小山坡）
+        this.setMaxUpStep(Mth.clamp(scale * 0.30F, 1.5F, 12.0F));
+
+        // 2. 刷新主实体与全部 21 个固体子部件尺寸
+        this.refreshDimensions();
+        if (this.subParts != null) {
+            for (GiantessPartEntity part : this.subParts) {
+                part.applyScale(scale);
+            }
+        }
+
+        // 3. 服务端按体型温和放大移动速度与视野追踪距离（体现超大步幅的沉重移动感）
+        if (!this.level().isClientSide) {
+            AttributeInstance speedAttr = this.getAttribute(Attributes.MOVEMENT_SPEED);
+            if (speedAttr != null) {
+                double scaledSpeed = 0.25D * Math.sqrt(scale / DEFAULT_SCALE);
+                speedAttr.setBaseValue(Mth.clamp(scaledSpeed, 0.18D, 0.72D));
+            }
+            AttributeInstance followAttr = this.getAttribute(Attributes.FOLLOW_RANGE);
+            if (followAttr != null) {
+                followAttr.setBaseValue(Math.max(64.0D, scale * 6.0D));
+            }
+        }
+    }
+
+    @Override
+    public EntityDimensions getDimensions(Pose pose) {
+        float scale = this.getGiantessScale();
+        // 主实体水平宽度适度限制，防止超大体型在寻路/地形碰撞时被细小地形完全卡死
+        float width = Mth.clamp(scale * 0.34F, 0.8F, 12.0F);
+        float height = scale * 2.0F;
+        return EntityDimensions.scalable(width, height);
     }
 
     @Override
@@ -174,14 +315,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 .add(Attributes.MAX_HEALTH, 500.0D)
                 .add(Attributes.MOVEMENT_SPEED, 0.25D)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D)
-                .add(Attributes.FOLLOW_RANGE, 64.0D);
+                .add(Attributes.FOLLOW_RANGE, 128.0D);
     }
 
-    public float getGiantessScale() {
-        return DEFAULT_SCALE;
-    }
-
-    // ==================== 抓取状态同步访问器 ====================
+    // ==================== 步态与 IK 同步访问器 ====================
 
     public int getGrabState() {
         return this.entityData.get(DATA_GRAB_STATE);
@@ -203,13 +340,52 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_IK_LOWER_ROT_X);
     }
 
+    public float getPelvisOffsetPx() {
+        return this.entityData.get(DATA_PELVIS_OFFSET_PX);
+    }
+
+    public float getLeftLegUpperRotX() {
+        return this.entityData.get(DATA_LEFT_LEG_UPPER_ROT_X);
+    }
+
+    public float getLeftLegLowerRotX() {
+        return this.entityData.get(DATA_LEFT_LEG_LOWER_ROT_X);
+    }
+
+    public float getRightLegUpperRotX() {
+        return this.entityData.get(DATA_RIGHT_LEG_UPPER_ROT_X);
+    }
+
+    public float getRightLegLowerRotX() {
+        return this.entityData.get(DATA_RIGHT_LEG_LOWER_ROT_X);
+    }
+
+    public float getArmSwingFactor() {
+        return this.entityData.get(DATA_ARM_SWING);
+    }
+
     @Nullable
     public Entity getGrabbedEntity() {
         int id = this.entityData.get(DATA_GRABBED_ID);
         return id >= 0 ? this.level().getEntity(id) : null;
     }
 
-    // ==================== 抓取控制 API（供右键与指令调用） ====================
+    // ==================== 跟随与抓取控制 API ====================
+
+    public boolean toggleFollowPlayer(Player player) {
+        if (this.followPlayerUuid != null && this.followPlayerUuid.equals(player.getUUID())) {
+            this.followPlayerUuid = null;
+            this.getNavigation().stop();
+            return false;
+        }
+        this.followPlayerUuid = player.getUUID();
+        return true;
+    }
+
+    @Nullable
+    public Player getFollowPlayer() {
+        return this.followPlayerUuid != null ? this.level().getPlayerByUUID(this.followPlayerUuid) : null;
+    }
 
     public void startGrabbing(Entity target) {
         if (this.level().isClientSide || target == null || !target.isAlive()) {
@@ -240,8 +416,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         Entity grabbed = this.getGrabbedEntity();
         if (grabbed != null && withThrow) {
+            float power = Mth.clamp(1.2F + this.getGiantessScale() * 0.04F, 1.2F, 2.8F);
             Vec3 look = Vec3.directionFromRotation(0.0F, this.yBodyRot).normalize();
-            grabbed.setDeltaMovement(look.x * 1.4D, 1.05D, look.z * 1.4D);
+            grabbed.setDeltaMovement(look.x * power, Math.min(1.6D, 0.9D + this.getGiantessScale() * 0.02D), look.z * power);
             grabbed.hurtMarked = true;
             grabbed.fallDistance = 0.0F;
         } else if (grabbed != null) {
@@ -280,7 +457,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
-        this.goalSelector.addGoal(1, new LookAtPlayerGoal(this, Player.class, 64.0F, 1.0F) {
+        this.goalSelector.addGoal(1, new GiantessFollowPlayerGoal(this));
+        this.goalSelector.addGoal(2, new LookAtPlayerGoal(this, Player.class, 96.0F, 1.0F) {
             @Override
             public boolean canUse() {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
@@ -291,18 +469,22 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canContinueToUse();
             }
         });
-        this.goalSelector.addGoal(2, new WaterAvoidingRandomStrollGoal(this, 0.8D) {
+        this.goalSelector.addGoal(3, new WaterAvoidingRandomStrollGoal(this, 0.85D) {
             @Override
             public boolean canUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                        && GiantessDummyEntity.this.followPlayerUuid == null
+                        && super.canUse();
             }
 
             @Override
             public boolean canContinueToUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canContinueToUse();
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                        && GiantessDummyEntity.this.followPlayerUuid == null
+                        && super.canContinueToUse();
             }
         });
-        this.goalSelector.addGoal(3, new RandomLookAroundGoal(this) {
+        this.goalSelector.addGoal(4, new RandomLookAroundGoal(this) {
             @Override
             public boolean canUse() {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
@@ -319,14 +501,28 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void aiStep() {
         super.aiStep();
         if (!this.level().isClientSide) {
+            this.tickBipedalGaitServer();
             this.tickGrabSystemServer();
         }
-        this.updateSolidParts();
+        this.updateAllSolidParts();
         this.syncGrabbedEntityPosition();
     }
 
     /**
-     * 服务端抓取状态机与 2-Bone IK + 避障更新。
+     * 服务端双脚分立步态更新：解算独立落脚点、下肢 2-Bone IK 和骨盆高度跟随，同步给客户端。
+     */
+    private void tickBipedalGaitServer() {
+        BipedalGaitController.GaitPose pose = this.gaitController.tick(this);
+        this.entityData.set(DATA_PELVIS_OFFSET_PX, pose.pelvisOffsetPx());
+        this.entityData.set(DATA_LEFT_LEG_UPPER_ROT_X, pose.leftUpperRotX());
+        this.entityData.set(DATA_LEFT_LEG_LOWER_ROT_X, pose.leftLowerRotX());
+        this.entityData.set(DATA_RIGHT_LEG_UPPER_ROT_X, pose.rightUpperRotX());
+        this.entityData.set(DATA_RIGHT_LEG_LOWER_ROT_X, pose.rightLowerRotX());
+        this.entityData.set(DATA_ARM_SWING, pose.armSwingFactor());
+    }
+
+    /**
+     * 服务端抓取状态机与 2-Bone Arm IK + 避障更新（距离与抬升均随体型 scale 自适应）。
      */
     private void tickGrabSystemServer() {
         int state = this.getGrabState();
@@ -349,8 +545,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabStateTicks++;
         this.getNavigation().stop();
 
+        float scale = this.getGiantessScale();
+        double pelvisPx = this.getPelvisOffsetPx();
+
         if (state == GRAB_REACHING && grabbed != null) {
-            // 仅在伸手阶段转向目标玩家
             double dx = grabbed.getX() - this.getX();
             double dz = grabbed.getZ() - this.getZ();
             float targetYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
@@ -359,26 +557,22 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.yHeadRot = Mth.rotLerp(0.25F, this.yHeadRot, targetYaw);
             this.lockedGrabBodyYaw = this.yBodyRot;
         } else {
-            // HOLDING / PLACING 阶段强制锁定身体朝向，彻底杜绝“追着手里的人原地打转”
             this.yBodyRot = this.lockedGrabBodyYaw;
             this.yBodyRotO = this.lockedGrabBodyYaw;
             this.setYRot(this.lockedGrabBodyYaw);
-            // 头部轻微低头看向掌心位置，不拉动身体旋转
             this.yHeadRot = this.lockedGrabBodyYaw;
             this.setXRot(state == GRAB_HOLDING ? 22.0F : 45.0F);
         }
 
-        Vec3 shoulderWorld = GiantessKinematics.modelPxToWorld(this, -5.5D, 23.0D, 0.0D);
+        Vec3 shoulderWorld = GiantessKinematics.modelPxToWorld(this, -5.5D, 23.0D + pelvisPx, 0.0D);
         Vec3 desiredWorld;
 
         if (state == GRAB_REACHING && grabbed != null) {
             Vec3 rawTarget = grabbed.position().add(0.0D, grabbed.getBbHeight() * 0.5D, 0.0D);
             desiredWorld = GiantessKinematics.computeObstacleAwareTarget(this.level(), this, shoulderWorld, rawTarget);
         } else if (state == GRAB_HOLDING) {
-            // 举到眼前胸前正中偏右观察位（局部坐标：-Z 为正前方！）
-            desiredWorld = GiantessKinematics.modelPxToWorld(this, -1.8D, 22.5D, -7.8D);
+            desiredWorld = GiantessKinematics.modelPxToWorld(this, -1.8D, 22.5D + pelvisPx, -7.8D);
         } else {
-            // GRAB_PLACING：温柔降到身前正前方地面上方
             desiredWorld = GiantessKinematics.modelPxToWorld(this, -4.5D, 2.2D, -8.5D);
         }
 
@@ -389,20 +583,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.smoothedIkTargetWorld = this.smoothedIkTargetWorld.lerp(desiredWorld, lerpAlpha);
         }
 
-        // 将平滑世界目标点转回局部像素坐标，解算右臂 2-Bone IK（误差严格为 0）
         Vec3 targetPx = GiantessKinematics.worldToModelPx(this, this.smoothedIkTargetWorld);
         GiantessKinematics.ArmIKResult ik = GiantessKinematics.solveArm2BoneIK(
-                new Vec3(-5.5D, 23.0D, 0.0D), targetPx, 5.0D, 6.0D);
+                new Vec3(-5.5D, 23.0D + pelvisPx, 0.0D), targetPx, 5.0D, 6.0D);
 
         this.entityData.set(DATA_IK_WEIGHT, Mth.lerp(0.28F, this.getRightArmIkWeight(), 1.0F));
         this.entityData.set(DATA_IK_UPPER_ROT_X, ik.upperRotXDeg());
         this.entityData.set(DATA_IK_UPPER_ROT_Y, ik.upperRotYDeg());
         this.entityData.set(DATA_IK_LOWER_ROT_X, ik.lowerRotXDeg());
 
-        // 状态流转判定
+        double grabReachTol = Math.max(2.6D, scale * 0.28D);
         if (state == GRAB_REACHING && grabbed != null) {
             double handDist = this.rightGrabAnchorWorld.distanceTo(grabbed.position().add(0.0D, 0.9D, 0.0D));
-            if (handDist < 2.6D || this.grabStateTicks >= 28) {
+            if (handDist < grabReachTol || this.grabStateTicks >= 28) {
                 this.lockedGrabBodyYaw = this.yBodyRot;
                 this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
                 this.grabStateTicks = 0;
@@ -423,9 +616,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
     }
 
-    /**
-     * 在 HOLDING / PLACING 阶段将被抓实体稳稳绑定到右手掌心正上方。
-     */
     private void syncGrabbedEntityPosition() {
         int state = this.getGrabState();
         if (state != GRAB_HOLDING && state != GRAB_PLACING) {
@@ -449,86 +639,94 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 每 tick 在服务端与客户端同步更新 10 个固体子部件的世界坐标与右手掌心锚点。
+     * 每 tick 在服务端与客户端严格同步更新全部 21 个细化固体子部件。
      */
-    private void updateSolidParts() {
-        double horizSpeed = this.getDeltaMovement().horizontalDistance();
-        boolean moving = this.getGrabState() == GRAB_IDLE && (horizSpeed > 0.01D || this.walkAnimation.speed() > 0.05F);
+    private void updateAllSolidParts() {
+        double pelvisPx = this.getPelvisOffsetPx();
 
-        if (moving) {
-            this.gaitPhase += (Mth.TWO_PI / 32.0F);
-            this.gaitWeight = Mth.lerp(0.25F, this.gaitWeight, 1.0F);
-        } else {
-            this.gaitWeight = Mth.lerp(0.2F, this.gaitWeight, 0.0F);
-        }
+        // 1. 头部（1 部件）
+        movePartPx(this.partHead, 0.0D, 24.0D + pelvisPx, 0.0D);
 
-        float sin = Mth.sin(this.gaitPhase) * this.gaitWeight;
-        float cos = Mth.cos(this.gaitPhase) * this.gaitWeight;
+        // 2. 躯干 4 柱（左/右 × 下/上，精确贴合 8×12×4）
+        movePartPx(this.partTorsoLeftLower, 2.0D, 12.0D + pelvisPx, 0.0D);
+        movePartPx(this.partTorsoRightLower, -2.0D, 12.0D + pelvisPx, 0.0D);
+        movePartPx(this.partTorsoLeftUpper, 2.0D, 18.0D + pelvisPx, 0.0D);
+        movePartPx(this.partTorsoRightUpper, -2.0D, 18.0D + pelvisPx, 0.0D);
 
-        double pelvisBobPx = Math.abs(sin) * 0.45D;
-        Vec3 torsoWorld = GiantessKinematics.modelPxToWorld(this, 0.0D, 12.0D + pelvisBobPx, 0.0D);
-        Vec3 headWorld = GiantessKinematics.modelPxToWorld(this, 0.0D, 24.0D + pelvisBobPx, 0.0D);
-        this.partTorso.updatePartPosition(torsoWorld.x, torsoWorld.y, torsoWorld.z);
-        this.partHead.updatePartPosition(headWorld.x, headWorld.y, headWorld.z);
+        // 3. 左腿 4 分段（直接采用双脚分立步态解算出的精确 Leg IK 角度）
+        GiantessKinematics.LimbChainPx leftLeg = GiantessKinematics.solveLimbChain(
+                new Vec3(2.0D, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D,
+                this.getLeftLegUpperRotX(), 0.0F, this.getLeftLegLowerRotX());
+        updateSegmentedLimb(leftLeg,
+                this.partLeftLegUpperA, this.partLeftLegUpperB,
+                this.partLeftLegLowerA, this.partLeftLegLowerB);
 
-        // 下肢（GeckoLib 约定：rotX > 0 向前迈腿，rotX < 0 膝盖向后弯）
-        float leftLegUpperRotX = 26.0F * sin;
-        float leftLegLowerRotX = -Math.max(0.0F, 24.0F * cos + 14.0F * this.gaitWeight);
-        Vec3[] leftLegPx = GiantessKinematics.solveTwoSegmentLimb(
-                new Vec3(2.0D, 12.0D + pelvisBobPx, 0.0D), 6.0D, 6.0D,
-                leftLegUpperRotX, leftLegLowerRotX);
-        Vec3 leftLegUpperWorld = GiantessKinematics.modelPxToWorld(this, leftLegPx[0].x, leftLegPx[0].y, leftLegPx[0].z);
-        Vec3 leftLegLowerWorld = GiantessKinematics.modelPxToWorld(this, leftLegPx[1].x, leftLegPx[1].y, leftLegPx[1].z);
-        this.partLeftLegUpper.updatePartPosition(leftLegUpperWorld.x, leftLegUpperWorld.y, leftLegUpperWorld.z);
-        this.partLeftLegLower.updatePartPosition(leftLegLowerWorld.x, leftLegLowerWorld.y, leftLegLowerWorld.z);
+        // 4. 右腿 4 分段
+        GiantessKinematics.LimbChainPx rightLeg = GiantessKinematics.solveLimbChain(
+                new Vec3(-2.0D, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D,
+                this.getRightLegUpperRotX(), 0.0F, this.getRightLegLowerRotX());
+        updateSegmentedLimb(rightLeg,
+                this.partRightLegUpperA, this.partRightLegUpperB,
+                this.partRightLegLowerA, this.partRightLegLowerB);
 
-        float rightLegUpperRotX = -26.0F * sin;
-        float rightLegLowerRotX = -Math.max(0.0F, -24.0F * cos + 14.0F * this.gaitWeight);
-        Vec3[] rightLegPx = GiantessKinematics.solveTwoSegmentLimb(
-                new Vec3(-2.0D, 12.0D + pelvisBobPx, 0.0D), 6.0D, 6.0D,
-                rightLegUpperRotX, rightLegLowerRotX);
-        Vec3 rightLegUpperWorld = GiantessKinematics.modelPxToWorld(this, rightLegPx[0].x, rightLegPx[0].y, rightLegPx[0].z);
-        Vec3 rightLegLowerWorld = GiantessKinematics.modelPxToWorld(this, rightLegPx[1].x, rightLegPx[1].y, rightLegPx[1].z);
-        this.partRightLegUpper.updatePartPosition(rightLegUpperWorld.x, rightLegUpperWorld.y, rightLegUpperWorld.z);
-        this.partRightLegLower.updatePartPosition(rightLegLowerWorld.x, rightLegLowerWorld.y, rightLegLowerWorld.z);
-
-        // 左臂（普通步态：rotX > 0 向前摆臂，手肘前屈 > 0）
-        float leftArmUpperRotX = -20.0F * sin;
-        float leftArmLowerRotX = 10.0F + 12.0F * Math.max(0.0F, -sin);
-        Vec3[] leftArmPx = GiantessKinematics.solveTwoSegmentLimb(
-                new Vec3(5.5D, 23.0D + pelvisBobPx, 0.0D), 5.0D, 6.0D,
+        // 5. 左臂 4 分段（随双腿步态自然反相摆动）
+        float armSwing = this.getArmSwingFactor();
+        float leftArmUpperRotX = -22.0F * armSwing;
+        float leftArmLowerRotX = 8.0F + 14.0F * Math.max(0.0F, -armSwing);
+        GiantessKinematics.LimbChainPx leftArm = GiantessKinematics.solveLimbChain(
+                new Vec3(5.5D, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D,
                 leftArmUpperRotX, 0.0F, leftArmLowerRotX);
-        Vec3 leftArmUpperWorld = GiantessKinematics.modelPxToWorld(this, leftArmPx[0].x, leftArmPx[0].y, leftArmPx[0].z);
-        Vec3 leftArmLowerWorld = GiantessKinematics.modelPxToWorld(this, leftArmPx[1].x, leftArmPx[1].y, leftArmPx[1].z);
-        this.partLeftArmUpper.updatePartPosition(leftArmUpperWorld.x, leftArmUpperWorld.y, leftArmUpperWorld.z);
-        this.partLeftArmLower.updatePartPosition(leftArmLowerWorld.x, leftArmLowerWorld.y, leftArmLowerWorld.z);
+        updateSegmentedLimb(leftArm,
+                this.partLeftArmUpperA, this.partLeftArmUpperB,
+                this.partLeftArmLowerA, this.partLeftArmLowerB);
 
-        // 右臂（步态姿态与 2-Bone IK 按权重平滑混合，旋转矩阵与渲染严格恒等）
+        // 6. 右臂 4 分段（步态摆臂与 2-Bone Arm IK 按权重混合）
         float ikWeight = this.getRightArmIkWeight();
-        float rightArmUpperRotX = Mth.lerp(ikWeight, 20.0F * sin, this.getRightArmIkUpperRotX());
+        float rightArmUpperRotX = Mth.lerp(ikWeight, 22.0F * armSwing, this.getRightArmIkUpperRotX());
         float rightArmUpperRotY = Mth.lerp(ikWeight, 0.0F, this.getRightArmIkUpperRotY());
-        float rightArmLowerRotX = Mth.lerp(ikWeight, 10.0F + 12.0F * Math.max(0.0F, sin), this.getRightArmIkLowerRotX());
+        float rightArmLowerRotX = Mth.lerp(ikWeight, 8.0F + 14.0F * Math.max(0.0F, armSwing), this.getRightArmIkLowerRotX());
 
-        Vec3[] rightArmPx = GiantessKinematics.solveTwoSegmentLimb(
-                new Vec3(-5.5D, 23.0D + pelvisBobPx, 0.0D), 5.0D, 6.0D,
+        GiantessKinematics.LimbChainPx rightArm = GiantessKinematics.solveLimbChain(
+                new Vec3(-5.5D, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D,
                 rightArmUpperRotX, rightArmUpperRotY, rightArmLowerRotX);
-        Vec3 rightArmUpperWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[0].x, rightArmPx[0].y, rightArmPx[0].z);
-        Vec3 rightArmLowerWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[1].x, rightArmPx[1].y, rightArmPx[1].z);
-        this.partRightArmUpper.updatePartPosition(rightArmUpperWorld.x, rightArmUpperWorld.y, rightArmUpperWorld.z);
-        this.partRightArmLower.updatePartPosition(rightArmLowerWorld.x, rightArmLowerWorld.y, rightArmLowerWorld.z);
+        updateSegmentedLimb(rightArm,
+                this.partRightArmUpperA, this.partRightArmUpperB,
+                this.partRightArmLowerA, this.partRightArmLowerB);
 
-        // 实时记录右手掌心锚点世界坐标（直接对应红色手掌末端中心）
-        this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[2].x, rightArmPx[2].y, rightArmPx[2].z);
+        this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArm.endPosPx());
+    }
+
+    private void updateSegmentedLimb(GiantessKinematics.LimbChainPx chain,
+                                     GiantessPartEntity upperA, GiantessPartEntity upperB,
+                                     GiantessPartEntity lowerA, GiantessPartEntity lowerB) {
+        movePartPx(upperA, GiantessKinematics.LimbChainPx.sampleSegmentBottomPx(
+                chain.pivotPx(), chain.midJointPx(), 0.25D, upperA.getBaseHeightPx()));
+        movePartPx(upperB, GiantessKinematics.LimbChainPx.sampleSegmentBottomPx(
+                chain.pivotPx(), chain.midJointPx(), 0.75D, upperB.getBaseHeightPx()));
+        movePartPx(lowerA, GiantessKinematics.LimbChainPx.sampleSegmentBottomPx(
+                chain.midJointPx(), chain.endPosPx(), 0.25D, lowerA.getBaseHeightPx()));
+        movePartPx(lowerB, GiantessKinematics.LimbChainPx.sampleSegmentBottomPx(
+                chain.midJointPx(), chain.endPosPx(), 0.75D, lowerB.getBaseHeightPx()));
+    }
+
+    private void movePartPx(GiantessPartEntity part, double pxX, double pxY, double pxZ) {
+        Vec3 world = GiantessKinematics.modelPxToWorld(this, pxX, pxY, pxZ);
+        part.updatePartPosition(world.x, world.y, world.z);
+    }
+
+    private void movePartPx(GiantessPartEntity part, Vec3 px) {
+        Vec3 world = GiantessKinematics.modelPxToWorld(this, px);
+        part.updatePartPosition(world.x, world.y, world.z);
     }
 
     @Override
     public AABB getBoundingBoxForCulling() {
         float scale = this.getGiantessScale();
-        double halfWidth = scale * 1.4D;
-        double height = scale * 2.5D;
+        double halfWidth = scale * 1.5D;
+        double height = scale * 2.6D;
         return new AABB(
                 this.getX() - halfWidth,
-                this.getY() - 1.0D,
+                this.getY() - scale * 0.4D,
                 this.getZ() - halfWidth,
                 this.getX() + halfWidth,
                 this.getY() + height,
@@ -538,7 +736,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Override
     public boolean shouldRenderAtSqrDistance(double distanceSqr) {
-        return distanceSqr < 256.0D * 256.0D;
+        // 视距随体型等比扩大（10x -> 256 格，40x -> 960 格，60x -> 1440 格）
+        double viewDist = Math.max(256.0D, this.getGiantessScale() * 24.0D);
+        return distanceSqr < viewDist * viewDist;
     }
 
     @Override
@@ -548,18 +748,62 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
-        controllers.add(new AnimationController<>(this, "movement", 5, this::movementPredicate));
-    }
-
-    private PlayState movementPredicate(AnimationState<GiantessDummyEntity> state) {
-        if (this.getGrabState() == GRAB_IDLE && state.isMoving()) {
-            return state.setAndContinue(WALK_ANIM);
-        }
-        return state.setAndContinue(IDLE_ANIM);
+        // 四肢与骨盆已由双脚分立程序化步态和 2-Bone IK 全面接管，保留轻微呼吸基础动画
+        controllers.add(new AnimationController<>(this, "base_breath", 5, state -> state.setAndContinue(IDLE_ANIM)));
     }
 
     @Override
     public AnimatableInstanceCache getAnimatableInstanceCache() {
         return this.animCache;
+    }
+
+    /**
+     * 简易超大体型跟随 AI（供 /gtsandbox follow 实测双脚分立行走与跨地形迈步）。
+     * 采用直接平滑转向 + 直线步进（不受原版小体格寻路卡死限制），距离小于安全观察距时停步。
+     */
+    private static class GiantessFollowPlayerGoal extends Goal {
+        private final GiantessDummyEntity giantess;
+
+        public GiantessFollowPlayerGoal(GiantessDummyEntity giantess) {
+            this.giantess = giantess;
+            this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+        }
+
+        @Override
+        public boolean canUse() {
+            if (this.giantess.getGrabState() != GRAB_IDLE) {
+                return false;
+            }
+            Player target = this.giantess.getFollowPlayer();
+            if (target == null || !target.isAlive() || target.isSpectator()) {
+                return false;
+            }
+            double stopDist = Math.max(6.0D, this.giantess.getGiantessScale() * 0.85D);
+            return this.giantess.distanceToSqr(target) > stopDist * stopDist;
+        }
+
+        @Override
+        public boolean canContinueToUse() {
+            if (this.giantess.getGrabState() != GRAB_IDLE) {
+                return false;
+            }
+            Player target = this.giantess.getFollowPlayer();
+            if (target == null || !target.isAlive() || target.isSpectator()) {
+                return false;
+            }
+            double stopDist = Math.max(5.0D, this.giantess.getGiantessScale() * 0.72D);
+            return this.giantess.distanceToSqr(target) > stopDist * stopDist;
+        }
+
+        @Override
+        public void tick() {
+            Player target = this.giantess.getFollowPlayer();
+            if (target == null) {
+                return;
+            }
+            this.giantess.getLookControl().setLookAt(target, 30.0F, 70.0F);
+            // 直接驱动 MoveControl 朝目标水平坐标迈进，规避原版 1x1 寻路在大体型下频繁算路失败的问题
+            this.giantess.getMoveControl().setWantedPosition(target.getX(), target.getY(), target.getZ(), 1.0D);
+        }
     }
 }

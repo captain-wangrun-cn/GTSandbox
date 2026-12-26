@@ -21,10 +21,10 @@ public class ModEntities {
     public static final RegistryObject<EntityType<GiantessDummyEntity>> GIANTESS_DUMMY =
             ENTITY_TYPES.register("giantess_dummy", () -> EntityType.Builder
                     .of(GiantessDummyEntity::new, MobCategory.CREATURE)
-                    // 默认按 10 倍缩放 (原版宽 ~0.6, 高 ~2.0 -> 宽 ~3.6, 高 ~20.0)
+                    // 默认按 10 倍缩放，运行时由 GiantessDummyEntity.getDimensions 动态随 scale 缩放
                     .sized(3.6F, 20.0F)
-                    // 追踪距离 16 区块 (256 格)，防止稍远就消失
-                    .clientTrackingRange(16)
+                    // 追踪距离 32 区块 (512 格)，适配 40x~60x 超巨型体型远距可见
+                    .clientTrackingRange(32)
                     .updateInterval(2)
                     .build("giantess_dummy"));
 

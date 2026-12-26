@@ -1,6 +1,7 @@
 package work.wstudio.gtsandbox.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -16,10 +17,12 @@ import java.util.Comparator;
 import java.util.Optional;
 
 /**
- * 调试指令：
- * - /gtsandbox grab    让附近最近的巨大娘伸手抓起你
- * - /gtsandbox release 让巨大娘温柔把你放回地面
- * - /gtsandbox throw   让巨大娘把你轻轻抛出去
+ * 调试与躯体测试指令：
+ * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（2 ~ 60，即 4 格 ～ 120 格高）
+ * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（便于测试双脚分立行走与跨地形）
+ * - /gtsandbox grab         让附近最近的巨大娘伸手抓起你
+ * - /gtsandbox release      让巨大娘温柔把你放回地面
+ * - /gtsandbox throw        让巨大娘把你轻轻抛出去
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class ModCommands {
@@ -29,11 +32,40 @@ public class ModCommands {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
 
         dispatcher.register(Commands.literal("gtsandbox")
+                .then(Commands.literal("scale")
+                        .then(Commands.argument("value", FloatArgumentType.floatArg(
+                                GiantessDummyEntity.MIN_SCALE, GiantessDummyEntity.MAX_SCALE))
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                                    if (nearest.isEmpty()) {
+                                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                                        return 0;
+                                    }
+                                    float scale = FloatArgumentType.getFloat(ctx, "value");
+                                    nearest.get().setGiantessScale(scale);
+                                    int blocksHigh = Math.round(scale * 2.0F);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            String.format("§d[GTSandbox] 体型已调整为 %.1fx（约 %d 格高，21 碰撞箱已同步缩放）", scale, blocksHigh)), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("follow").executes(ctx -> {
+                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                    if (nearest.isEmpty()) {
+                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                        return 0;
+                    }
+                    boolean following = nearest.get().toggleFollowPlayer(player);
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            following ? "§a[GTSandbox] 已开启跟随模式（双脚分立行走中）" : "§7[GTSandbox] 已关闭跟随模式"), false);
+                    return 1;
+                }))
                 .then(Commands.literal("grab").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 48 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
                         return 0;
                     }
                     nearest.get().startGrabbing(player);
@@ -44,7 +76,7 @@ public class ModCommands {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 48 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
                         return 0;
                     }
                     nearest.get().startPlacingDown();
@@ -55,7 +87,7 @@ public class ModCommands {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 48 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
                         return 0;
                     }
                     nearest.get().releaseImmediately(true);
@@ -66,7 +98,7 @@ public class ModCommands {
     }
 
     private static Optional<GiantessDummyEntity> findNearest(ServerPlayer player) {
-        AABB searchBox = player.getBoundingBox().inflate(48.0D);
+        AABB searchBox = player.getBoundingBox().inflate(160.0D);
         return player.level().getEntitiesOfClass(GiantessDummyEntity.class, searchBox)
                 .stream()
                 .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)));

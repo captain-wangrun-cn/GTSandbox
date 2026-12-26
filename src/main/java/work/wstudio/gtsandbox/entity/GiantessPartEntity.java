@@ -18,25 +18,42 @@ import net.minecraftforge.entity.PartEntity;
 import java.util.List;
 
 /**
- * 巨大娘的不可穿透固体子部件碰撞箱（参考船/潜影贝硬碰撞机制）。
- * 玩家无法直接穿过，可以稳稳站在脚背、小腿、手臂或头顶上；
- * 部件移动时会自动带动站立在顶部的实体同步平移，并温和推开侧面阻挡的实体防止卡模。
+ * 巨大娘的不可穿透固体子部件碰撞箱（支持运行时动态按体型 scale 调整尺寸）。
+ * 玩家无法直接穿过，可以沿细化后的多段肢体斜坡站立/攀爬，
+ * 部件移动时会自动带动站立顶部的实体同步平移，并温和推离侧面重叠实体防止卡模。
  */
 public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
 
     public final String partName;
-    private final EntityDimensions size;
+    private final float baseWidthPx;
+    private final float baseHeightPx;
+    private EntityDimensions size;
 
-    public GiantessPartEntity(GiantessDummyEntity parent, String partName, float width, float height) {
+    /**
+     * @param baseWidthPx  在 1x 原版模型中的像素宽度（例如小腿 4.0px）
+     * @param baseHeightPx 在 1x 原版模型中的像素高度（例如半段小腿 3.2px）
+     */
+    public GiantessPartEntity(GiantessDummyEntity parent, String partName, float baseWidthPx, float baseHeightPx) {
         super(parent);
         this.partName = partName;
-        this.size = EntityDimensions.scalable(width, height);
-        this.refreshDimensions();
+        this.baseWidthPx = baseWidthPx;
+        this.baseHeightPx = baseHeightPx;
+        this.applyScale(GiantessDummyEntity.DEFAULT_SCALE);
     }
 
     /**
-     * 核心：返回 true 让原版物理引擎将该子部件视为不可穿透的固体（类似船/潜影贝）。
+     * 随巨大娘体型变化实时缩放子部件碰撞箱尺寸（支持 2x ~ 60x 任意巨型体型）。
      */
+    public void applyScale(float scale) {
+        float unit = scale / 16.0F;
+        this.size = EntityDimensions.scalable(this.baseWidthPx * unit, this.baseHeightPx * unit);
+        this.refreshDimensions();
+    }
+
+    public float getBaseHeightPx() {
+        return this.baseHeightPx;
+    }
+
     @Override
     public boolean canBeCollidedWith() {
         return this.getParent().isAlive() && !this.getParent().isRemoved();
@@ -117,38 +134,39 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
         this.zOld = oldZ;
         this.setPos(targetX, targetY, targetZ);
 
-        // 首次初始化（位移过大，如刚召唤）不执行推动，避免瞬间把周围实体弹飞
+        // 首次初始化或瞬间大跨度瞬移/缩放时不执行推动（按当前 scale 放宽超大体型单帧移动上限）
+        GiantessDummyEntity parent = this.getParent();
+        double maxStepSqr = Math.max(16.0D, Math.pow(parent.getGiantessScale() * 0.6D, 2.0D));
         double distSqr = dx * dx + dy * dy + dz * dz;
-        if (distSqr < 1.0E-7D || distSqr > 16.0D) {
+        if (distSqr < 1.0E-7D || distSqr > maxStepSqr) {
             return;
         }
 
         AABB newBox = this.getBoundingBox();
-        GiantessDummyEntity parent = this.getParent();
         Entity grabbed = parent.getGrabbedEntity();
 
         // 1. 站立跟随（Delta Sync）：扫描站在旧顶面上的实体，随部件一起平移
         AABB topDetectBox = new AABB(
-                oldBox.minX - 0.1D,
-                oldBox.maxY - 0.15D,
-                oldBox.minZ - 0.1D,
-                oldBox.maxX + 0.1D,
-                oldBox.maxY + 0.35D,
-                oldBox.maxZ + 0.1D
+                oldBox.minX - 0.12D,
+                oldBox.maxY - 0.18D,
+                oldBox.minZ - 0.12D,
+                oldBox.maxX + 0.12D,
+                oldBox.maxY + 0.40D,
+                oldBox.maxZ + 0.12D
         );
 
         List<Entity> riders = this.level().getEntities(this, topDetectBox,
                 e -> e != parent && e != grabbed && !(e instanceof GiantessPartEntity) && !e.noPhysics);
 
         for (Entity entity : riders) {
-            if (entity.getY() >= oldBox.maxY - 0.30D) {
+            if (entity.getY() >= oldBox.maxY - 0.35D) {
                 entity.move(MoverType.SHULKER, new Vec3(dx, dy, dz));
                 entity.fallDistance = 0.0F;
                 entity.setOnGround(true);
             }
         }
 
-        // 2. 防卡墙/防穿模推离：扫描被新位置吞入的实体，沿移动方向或最短轴温和推出
+        // 2. 防卡墙/防穿模推离
         List<Entity> overlapping = this.level().getEntities(this, newBox,
                 e -> e != parent && e != grabbed && !(e instanceof GiantessPartEntity) && !e.noPhysics);
 
@@ -157,14 +175,12 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
                 continue;
             }
             AABB eBox = entity.getBoundingBox();
-            // 如果实体脚底接近部件顶面，直接抬上顶面（方便被脚背/手掌托起）
-            if (eBox.minY >= newBox.maxY - 0.65D) {
+            if (eBox.minY >= newBox.maxY - 0.70D) {
                 double liftY = (newBox.maxY - eBox.minY) + 0.02D;
                 entity.move(MoverType.SHULKER, new Vec3(dx, Math.max(dy, liftY), dz));
                 entity.fallDistance = 0.0F;
                 entity.setOnGround(true);
             } else {
-                // 侧面碰撞：沿水平最短逃逸轴推离，防止卡进躯体内部
                 double pushLeft = newBox.minX - eBox.maxX;
                 double pushRight = newBox.maxX - eBox.minX;
                 double pushBack = newBox.minZ - eBox.maxZ;
@@ -174,9 +190,9 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
                 double minPushZ = Math.abs(pushBack) < Math.abs(pushFront) ? pushBack : pushFront;
 
                 if (Math.abs(minPushX) < Math.abs(minPushZ)) {
-                    entity.move(MoverType.SHULKER, new Vec3(minPushX + Math.signum(minPushX) * 0.03D, 0.0D, 0.0D));
+                    entity.move(MoverType.SHULKER, new Vec3(minPushX + Math.signum(minPushX) * 0.04D, 0.0D, 0.0D));
                 } else {
-                    entity.move(MoverType.SHULKER, new Vec3(0.0D, 0.0D, minPushZ + Math.signum(minPushZ) * 0.03D));
+                    entity.move(MoverType.SHULKER, new Vec3(0.0D, 0.0D, minPushZ + Math.signum(minPushZ) * 0.04D));
                 }
             }
         }
