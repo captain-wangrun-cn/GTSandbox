@@ -306,8 +306,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         this.appliedScale = scale;
 
-        // 放宽跨阶高度：10x -> 4.5 格，50x -> 22.5 格山坡直接一步跨上！
-        this.setMaxUpStep(Mth.clamp(scale * 0.45F, 1.5F, 24.0F));
+        // 将原版 1 帧瞬移式 maxUpStep 限制在 1.0F，彻底杜绝“唰地弹起又落下”；
+        // 大高差跨坡完全交由 GiantessMacroLocomotion 做零超调沉重阻尼抬升！
+        this.setMaxUpStep(1.0F);
 
         this.refreshDimensions();
         if (this.subParts != null) {
@@ -354,6 +355,23 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Override
     public boolean isPushable() {
         return false;
+    }
+
+    @Override
+    public boolean canBeCollidedWith() {
+        return false;
+    }
+
+    /**
+     * 核心：彻底豁免主实体与自身 21 个硬碰撞子部件之间的自碰撞！
+     * 避免主实体被自己的腿/手臂碰撞箱卡死或踩着自己大腿弹飞。
+     */
+    @Override
+    public boolean canCollideWith(Entity other) {
+        if (other instanceof GiantessPartEntity part && part.getParent() == this) {
+            return false;
+        }
+        return super.canCollideWith(other);
     }
 
     @Override

@@ -172,8 +172,11 @@ public class BipedalGaitController {
         GiantessKinematics.LegIKResult leftIK = GiantessKinematics.solveLeg2BoneIK(leftHipPx, leftFootPx, 6.0D, 6.0D, true);
         GiantessKinematics.LegIKResult rightIK = GiantessKinematics.solveLeg2BoneIK(rightHipPx, rightFootPx, 6.0D, 6.0D, false);
 
-        float rawArmSwing = Mth.clamp((float) ((rightFootPx.z - leftFootPx.z) / 6.5D), -1.25F, 1.25F);
-        this.smoothedArmSwing = Mth.lerp(0.24F, this.smoothedArmSwing, rawArmSwing);
+        // 仅在移动或迈步时产生自然反相摆臂，站立静止停稳后手臂自然垂落身侧
+        boolean anyStepping = this.leftFoot.isStepping() || this.rightFoot.isStepping();
+        float swingEnable = (isMoving || anyStepping) ? 1.0F : 0.0F;
+        float rawArmSwing = Mth.clamp((float) ((rightFootPx.z - leftFootPx.z) / 6.5D), -1.25F, 1.25F) * swingEnable;
+        this.smoothedArmSwing = Mth.lerp(0.22F, this.smoothedArmSwing, rawArmSwing);
 
         return new GaitPose(
                 this.smoothedPelvisOffsetPx,

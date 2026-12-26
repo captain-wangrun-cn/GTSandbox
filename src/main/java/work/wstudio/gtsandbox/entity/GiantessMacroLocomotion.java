@@ -24,6 +24,8 @@ public class GiantessMacroLocomotion {
 
     private float smoothedMoveYaw = 0.0F;
     private boolean yawInitialized = false;
+    private Vec3 lastTickPos = Vec3.ZERO;
+    private int stuckTicks = 0;
 
     /**
      * 让巨大娘朝指定世界目标点沉稳大步迈进（服务端每 tick 调用）。
@@ -39,10 +41,20 @@ public class GiantessMacroLocomotion {
         double horizDist = Math.hypot(dx, dz);
 
         if (horizDist <= stopDistance) {
+            this.stuckTicks = 0;
             Vec3 cur = entity.getDeltaMovement();
             entity.setDeltaMovement(cur.x * 0.45D, Math.min(cur.y, 0.0D), cur.z * 0.45D);
             return false;
         }
+
+        // 卡滞检测：若持续想走但实际水平位移极小，触发柔和避障/抬坡脱困
+        double movedHoriz = Math.hypot(pos.x - this.lastTickPos.x, pos.z - this.lastTickPos.z);
+        if (this.lastTickPos.lengthSqr() > 0.01D && movedHoriz < 0.04D) {
+            this.stuckTicks++;
+        } else {
+            this.stuckTicks = Math.max(0, this.stuckTicks - 2);
+        }
+        this.lastTickPos = pos;
 
         float scale = entity.getGiantessScale();
         Level level = entity.level();
@@ -103,7 +115,7 @@ public class GiantessMacroLocomotion {
         entity.yBodyRot = this.smoothedMoveYaw;
         entity.setYRot(this.smoothedMoveYaw);
 
-        // 巨人体型等比速度（略微克制以强化千吨沉稳感，同时保持大跨步推进）
+        // 巨人体型等比速度
         double baseBlocksPerTick = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
         baseBlocksPerTick = Mth.clamp(baseBlocksPerTick, 0.11D, 1.25D);
 
@@ -114,35 +126,43 @@ public class GiantessMacroLocomotion {
         }
 
         Vec3 moveDir = Vec3.directionFromRotation(0.0F, this.smoothedMoveYaw);
+        Vec3 leftDir = new Vec3(moveDir.z, 0.0D, -moveDir.x);
         double vx = moveDir.x * baseBlocksPerTick;
         double vz = moveDir.z * baseBlocksPerTick;
 
-        // ==================== 零弹跳沉重阻尼质心抬升 ====================
-        // 综合当前中心点、短前瞻脚沿与双脚实际着陆高度，防止被孤立尖石瞬间顶飞
-        double nextX = pos.x + vx;
-        double nextZ = pos.z + vz;
-        double underNextY = sampleSolidGroundY(level, nextX, nextZ, pos.y, scale);
-        double frontEdgeY = sampleSolidGroundY(level,
-                pos.x + moveDir.x * Math.max(1.0D, scale * 0.10D),
-                pos.z + moveDir.z * Math.max(1.0D, scale * 0.10D),
-                pos.y, scale);
+        // ==================== 零弹跳 + 多角点防卡礁石沉重阻尼抬升 ====================
+        // 采样实体前缘 中 / 左前 / 右前 三点，避免宽体主实体某一个角被海底 1 格小礁石卡死
+        double halfWidth = entity.getBbWidth() * 0.55D;
+        double probeForward = halfWidth + Math.max(0.8D, baseBlocksPerTick * 1.4D);
+        double frontCenterY = sampleSolidGroundY(level, pos.x + moveDir.x * probeForward, pos.z + moveDir.z * probeForward, pos.y, scale);
+        double frontLeftY = sampleSolidGroundY(level,
+                pos.x + moveDir.x * probeForward + leftDir.x * halfWidth,
+                pos.z + moveDir.z * probeForward + leftDir.z * halfWidth, pos.y, scale);
+        double frontRightY = sampleSolidGroundY(level,
+                pos.x + moveDir.x * probeForward - leftDir.x * halfWidth,
+                pos.z + moveDir.z * probeForward - leftDir.z * halfWidth, pos.y, scale);
+        double frontMaxClimbableY = pos.y;
+        for (double cy : new double[]{frontCenterY, frontLeftY, frontRightY}) {
+            if (cy - pos.y <= maxClimb && cy > frontMaxClimbableY) {
+                frontMaxClimbableY = cy;
+            }
+        }
 
-        // 以双脚支撑高度为主，仅当前方确实碰到坡面阻挡（horizontalCollision）时才参考前沿高度平滑抬过
-        double desiredBodyY = entity.horizontalCollision
-                ? Math.max(supportGroundY, Math.min(frontEdgeY, pos.y + maxClimb))
+        double underNextY = sampleSolidGroundY(level, pos.x + vx, pos.z + vz, pos.y, scale);
+        double desiredBodyY = (entity.horizontalCollision || this.stuckTicks >= 4)
+                ? Math.max(supportGroundY, frontMaxClimbableY)
                 : (supportGroundY * 0.65D + underNextY * 0.35D);
 
         double heightDiff = desiredBodyY - pos.y;
         double vy = Math.min(entity.getDeltaMovement().y, 0.0D); // 严禁任何向上抛射惯性！
 
         if (heightDiff > 0.02D && heightDiff <= maxClimb) {
-            // 沉重、严格限速、绝不超调的逐帧平滑抬升（物理上 100% 不可能弹起来）
-            double maxLiftPerTick = Mth.clamp(scale * 0.012D + 0.08D, 0.12D, 0.48D);
+            // 沉重、严格限速、绝不超调的逐帧平滑抬升
+            double maxLiftPerTick = Mth.clamp(scale * 0.015D + 0.12D, 0.16D, 0.60D);
             double lift = Math.min(heightDiff, maxLiftPerTick);
             entity.setPos(pos.x, pos.y + lift, pos.z);
             vy = 0.0D;
         } else if (heightDiff < -0.15D) {
-            // 下坡沉稳压实重力，不飘空
             double maxDropPerTick = Mth.clamp(scale * 0.025D + 0.15D, 0.25D, 0.90D);
             vy = Math.max(vy - 0.08D, -maxDropPerTick);
         }

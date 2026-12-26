@@ -60,6 +60,11 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
     }
 
     @Override
+    public boolean canCollideWith(Entity other) {
+        return false;
+    }
+
+    @Override
     public boolean isPickable() {
         return true;
     }
