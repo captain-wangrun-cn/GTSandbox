@@ -77,9 +77,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final int GRAB_PLACING = 3;
 
     public static final int CLIMB_NONE = GiantessClimbController.STAGE_NONE;
-    public static final int CLIMB_BRACE = GiantessClimbController.STAGE_REACH_HAND;
-    public static final int CLIMB_HOIST = GiantessClimbController.STAGE_HOIST_BODY;
-    public static final int CLIMB_RECOVER = GiantessClimbController.STAGE_TOP_OUT;
+    public static final int CLIMB_BRACE = GiantessClimbController.STAGE_ACTIVE_CLIMB;
+    public static final int CLIMB_HOIST = GiantessClimbController.STAGE_ACTIVE_CLIMB;
+    public static final int CLIMB_RECOVER = GiantessClimbController.STAGE_EXITING_TOP;
 
     private static final EntityDataAccessor<Float> DATA_SCALE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
@@ -495,7 +495,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public static String getModelPresetDisplayName(@Nullable String preset) {
         return switch (normalizeModelPreset(preset)) {
-            case MODEL_ANIME -> "日式动漫 (YSM)";
+            case MODEL_ANIME -> "秦弦 (YSM动漫)";
             default -> "体素白模";
         };
     }
@@ -753,14 +753,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.hasDesiredMoveYaw = true;
     }
 
+    public boolean isHoldingForPivotStep() {
+        return this.gaitController.isHoldingForPivotStep();
+    }
+
     public void stopMovement() {
         this.followPlayerUuid = null;
         this.commandGotoTarget = null;
         this.hasDesiredMoveYaw = false;
         this.macroLocomotion.clearMacroPath();
-        if (this.getClimbState() != CLIMB_NONE) {
-            this.finishMantleClimb();
-        }
+        // 若正在半山腰攀岩，停止前进意图但让双手双脚继续稳稳扒住岩壁不凭空松手跌落！
+        this.climbController.stopActiveClimbIntent();
         this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
     }
 
@@ -777,6 +780,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     public void teleportSafelyTo(double x, double y, double z) {
         this.stopMovement();
+        if (this.climbController.isClimbing()) {
+            this.finishMantleClimb();
+        }
         double safeY = GiantessMacroLocomotion.sampleFootSurfaceY(this.level(), x, z, y + 2.0D, this.getGiantessScale());
         this.teleportTo(x, safeY, z);
         this.fallDistance = 0.0F;
@@ -998,9 +1004,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float sizeT = Mth.clamp((scale - 6.0F) / 48.0F, 0.0F, 1.0F);
         float maxHeadYawDeg = Mth.lerp(sizeT, 6.5F, 2.7F);
         float maxHeadPitchDeg = Mth.lerp(sizeT, 5.2F, 2.2F);
-        float maxBodyYawDeg = Mth.lerp(sizeT, 5.2F, 2.1F);
+        float maxBodyYawDeg = Mth.lerp(sizeT, 5.4F, 2.2F);
         float turnStiffness = Mth.lerp(sizeT, 0.18F, 0.095F);
         float turnDamping = Mth.lerp(sizeT, 0.62F, 0.70F);
+        // 领路脚踩实开始带转躯干时，略微增强跟转驱动力，让身子利落跟上同时把另一条腿顺势带转过去
+        if (this.gaitController.isPivotBodySwinging()) {
+            maxBodyYawDeg *= 1.42F;
+            turnStiffness *= 1.28F;
+        }
 
         int grabState = this.getGrabState();
         float targetHeadYaw = this.yHeadRot;
@@ -1071,8 +1082,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             Vec3 navGoal = this.commandGotoTarget != null
                     ? this.commandGotoTarget
                     : (this.getFollowPlayer() != null ? this.getFollowPlayer().position() : null);
+            boolean hasNavIntent = navGoal != null;
 
-            GiantessClimbController.ClimbFrame cf = this.climbController.tick(this, navGoal);
+            GiantessClimbController.ClimbFrame cf = this.climbController.tick(this, navGoal, hasNavIntent);
             this.entityData.set(DATA_CLIMB_STATE, cf.stage());
             this.entityData.set(DATA_PELVIS_OFFSET_PX, cf.pelvisOffsetPx());
             this.entityData.set(DATA_PELVIS_SHIFT_X, cf.pelvisShiftXPx());
@@ -1080,12 +1092,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.desiredTorsoPitch = cf.torsoPitchDeg();
             this.desiredTorsoRoll = cf.torsoRollDeg();
 
-            this.desiredLeftArmIkWeight = Mth.lerp(0.28F, this.desiredLeftArmIkWeight, 1.0F);
+            this.desiredLeftArmIkWeight = cf.climbBlend();
             this.desiredLeftArmIkX = cf.leftArmUpX();
             this.desiredLeftArmIkY = cf.leftArmUpY();
             this.desiredLeftArmIkLowX = cf.leftArmLowX();
 
-            this.desiredRightArmIkWeight = Mth.lerp(0.28F, this.desiredRightArmIkWeight, 1.0F);
+            this.desiredRightArmIkWeight = cf.climbBlend();
             this.desiredRightArmIkX = cf.rightArmUpX();
             this.desiredRightArmIkY = cf.rightArmUpY();
             this.desiredRightArmIkLowX = cf.rightArmLowX();
@@ -1121,10 +1133,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return;
         }
 
-        // 正常行走/站立/转髋转身步态
+        // 正常行走/站立/流畅一步转髋起步步态
         float rawTargetBodyYaw = this.computeRawTargetBodyYaw();
         BipedalGaitController.GaitPose pose = this.gaitController.tick(
-                this, this.macroLocomotion.getForwardSlopeRatio(), rawTargetBodyYaw);
+                this, this.macroLocomotion.getForwardSlopeRatio(), rawTargetBodyYaw, this.hasDesiredMoveYaw);
 
         this.gaitAllowedBodyYaw = pose.allowedBodyYawDeg();
         this.hasGaitAllowedBodyYaw = true;

@@ -265,11 +265,15 @@ public class GiantessMacroLocomotion {
         double baseBlocksPerTick = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
         baseBlocksPerTick = Mth.clamp(baseBlocksPerTick, 0.11D, 1.25D);
 
-        // 大幅转向期间先停步做“单腿转髋踩实 -> 带转身体”，绝不横着螃蟹滑步！
+        // 仅在“领路脚正在空中转髋、尚未踩实”的极短瞬间暂缓前冲；
+        // 一旦领路脚踩实，立刻放行前进速度，让身体顺势带转并让另一条腿在空中自然跨出第一步！
         float yawAlignErr = Math.abs(Mth.wrapDegrees(this.targetMoveYaw - entity.yBodyRot));
-        double turnSlowFactor = yawAlignErr > 42.0F
-                ? 0.03D
-                : Mth.clamp(1.0D - (yawAlignErr - 18.0D) / 30.0D, 0.08D, 1.0D);
+        double turnSlowFactor;
+        if (entity.isHoldingForPivotStep()) {
+            turnSlowFactor = 0.03D;
+        } else {
+            turnSlowFactor = Mth.clamp(1.0D - (yawAlignErr - 45.0D) / 140.0D, 0.58D, 1.0D);
+        }
         baseBlocksPerTick *= turnSlowFactor;
 
         double slowZone = Math.max(3.0D, scale * 0.35D);
@@ -278,8 +282,8 @@ public class GiantessMacroLocomotion {
             baseBlocksPerTick *= factor;
         }
 
-        // 沿实体当前真实朝向（结合轻微航向偏置）推进，保证前进方向与身体朝向一致
-        float moveYaw = Mth.rotLerp(0.35F, entity.yBodyRot, this.targetMoveYaw);
+        // 领路脚踩实后直接沿目标航向推进（结合当前身体朝向），让带转与跨步一气呵成
+        float moveYaw = Mth.rotLerp(0.62F, entity.yBodyRot, this.targetMoveYaw);
         Vec3 moveDir = Vec3.directionFromRotation(0.0F, moveYaw);
         double vx = moveDir.x * baseBlocksPerTick;
         double vz = moveDir.z * baseBlocksPerTick;

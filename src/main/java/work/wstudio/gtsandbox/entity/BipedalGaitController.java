@@ -97,11 +97,24 @@ public class BipedalGaitController {
     private int idleTicks = 0;
     private int airborneTicks = 0;
 
-    // 真实“单腿转髋踩实 -> 再带转身体”原地/大幅转身状态
+    // 真实“单腿转髋踩实 -> 立刻带转身体并直接跨步”转身状态
     private boolean pivotTurnActive = false;
     private boolean pivotLeadIsLeft = false;
     private boolean pivotLeadPlanted = false;
     private float pivotStepTargetYaw = 0.0F;
+    private float pivotStartBodyYaw = 0.0F;
+
+    /**
+     * 仅在“领路脚正在空中转髋、尚未踩实”的极短窗口内暂缓前冲；
+     * 一旦领路脚踩实，立刻放行身体带转与前进跨步（绝不要求另一只脚先在原地磨蹭摆正！）。
+     */
+    public boolean isHoldingForPivotStep() {
+        return this.pivotTurnActive && !this.pivotLeadPlanted;
+    }
+
+    public boolean isPivotBodySwinging() {
+        return this.pivotTurnActive && this.pivotLeadPlanted;
+    }
 
     public Vec3 getLeftFootWorldPos() {
         return this.leftFoot.currentWorldPos;
@@ -111,7 +124,8 @@ public class BipedalGaitController {
         return this.rightFoot.currentWorldPos;
     }
 
-    public GaitPose tick(GiantessDummyEntity entity, float forwardSlopeRatio, float desiredBodyYawDeg) {
+    public GaitPose tick(GiantessDummyEntity entity, float forwardSlopeRatio,
+                         float desiredBodyYawDeg, boolean wantsToMoveForward) {
         float scale = entity.getGiantessScale();
         double unit = scale / 16.0D;
 
@@ -136,6 +150,7 @@ public class BipedalGaitController {
 
         if (this.airborneTicks >= 6) {
             this.pivotTurnActive = false;
+            this.pivotLeadPlanted = false;
             this.smoothedPelvisOffsetPx = Mth.lerp(0.14F, this.smoothedPelvisOffsetPx, 0.0F);
             this.smoothedPelvisShiftXPx = Mth.lerp(0.14F, this.smoothedPelvisShiftXPx, 0.0F);
             this.smoothedTorsoPitchDeg = Mth.lerp(0.12F, this.smoothedTorsoPitchDeg, -7.0F);
@@ -160,7 +175,7 @@ public class BipedalGaitController {
         double actualDz = entity.getZ() - entity.zo;
         Vec3 horizVel = new Vec3(actualDx, 0.0D, actualDz);
         double speed = horizVel.length();
-        boolean isMoving = speed > 0.032D;
+        boolean isMoving = speed > 0.030D;
 
         if (isMoving) {
             this.idleTicks = 0;
@@ -172,81 +187,78 @@ public class BipedalGaitController {
         float turnDelta = Mth.wrapDegrees(desiredBodyYawDeg - entity.yBodyRot);
         float absTurnDelta = Math.abs(turnDelta);
 
-        // ==================== 0. 真实生物力学“单腿转髋踩实 -> 带转躯干 -> 收步对齐”转身逻辑 ====================
-        // 规则：
-        // - 未大幅前进且目标朝向偏角 > 16°（或已经在执行一次转髋迈步）时，严格禁止脚底原地打滑硬转！
-        // - 先抬起转向同侧的领路脚（向右转抬右脚、向左转抬左脚），在空中转髋预对准目标角度并落脚踩实；
-        // - 只有当领路脚真正踩实地面后，才释放 allowedBodyYaw 把骨盆与整个身体平稳带过去；
-        // - 身体带过去后，留在原角度的另一只滞后脚自然抬起收步对齐新朝向！
+        // ==================== 0. 流畅一步“单腿转髋踩实 -> 立刻带转身体 -> 另一条腿空中自然带转跨出” ====================
+        // 现实人体转身：
+        // - 阶段 A：若需要大幅转向且领路脚尚未指向新方向 -> 先抬起同侧领路脚（右转抬右脚、左转抬左脚）在空中转髋并踩实；
+        // - 阶段 B：领路脚一旦踩实，立刻释放身体转向 AND 放行前进！另一条滞后脚根本不需要在原地一点点挪，
+        //           而是随着身体转动立刻自然离地，在空中被身体顺势带转过去（想走则直接跨成前进第一步，原地停则顺滑收步落稳）！
         float allowedBodyYaw = entity.yBodyRot;
-        boolean handledByPivot = false;
+        boolean triggerPivotTrailCarry = false;
 
-        if (!isMoving && (this.pivotTurnActive || absTurnDelta > 16.0F)) {
-            handledByPivot = true;
-            if (!this.pivotTurnActive) {
-                this.pivotTurnActive = true;
-                // MC 坐标系中：+yaw 为向右转（右脚先开步），-yaw 为向左转（左脚先开步）
-                this.pivotLeadIsLeft = turnDelta < 0.0F;
-                float stepChunk = Mth.clamp(turnDelta, -48.0F, 48.0F);
-                this.pivotStepTargetYaw = Mth.wrapDegrees(entity.yBodyRot + stepChunk);
-                this.pivotLeadPlanted = false;
+        float pivotTriggerThreshold = wantsToMoveForward ? 34.0F : 22.0F;
+        if (!this.pivotTurnActive && absTurnDelta > pivotTriggerThreshold && (!isMoving || absTurnDelta > 52.0F)) {
+            this.pivotTurnActive = true;
+            this.pivotLeadIsLeft = turnDelta < 0.0F;
+            // 单次转髋可自然打开至 ±72°，绝大多数侧向转向只需一步踩实即可顺畅带身起步！
+            float stepChunk = Mth.clamp(turnDelta, -72.0F, 72.0F);
+            this.pivotStepTargetYaw = Mth.wrapDegrees(entity.yBodyRot + stepChunk);
+            this.pivotStartBodyYaw = entity.yBodyRot;
+            this.pivotLeadPlanted = false;
+        }
+
+        if (this.pivotTurnActive) {
+            FootState leadFoot = this.pivotLeadIsLeft ? this.leftFoot : this.rightFoot;
+            FootState trailFoot = this.pivotLeadIsLeft ? this.rightFoot : this.leftFoot;
+            float leadYawErr = Math.abs(Mth.wrapDegrees(this.pivotStepTargetYaw - leadFoot.currentYawDeg));
+
+            if (!this.pivotLeadPlanted) {
+                if (leadYawErr < 12.0F && !leadFoot.isStepping()) {
+                    this.pivotLeadPlanted = true;
+                    allowedBodyYaw = wantsToMoveForward ? desiredBodyYawDeg : this.pivotStepTargetYaw;
+                } else {
+                    // 阶段 A：领路脚先迈出在空中转髋对准新方向，期间身体保持沉稳不打滑（仅 12% 预转势）
+                    if (!leadFoot.isStepping() && !trailFoot.isStepping() && leadFoot.cooldownTicks == 0) {
+                        Vec3 pivotTargetPos = findPivotFoothold(
+                                entity, this.pivotLeadIsLeft, this.pivotStepTargetYaw, scale, wantsToMoveForward);
+                        this.startStep(leadFoot, pivotTargetPos, this.pivotStepTargetYaw);
+                        this.lastMovedWasLeft = this.pivotLeadIsLeft;
+                    }
+                    float previewDelta = Mth.wrapDegrees(this.pivotStepTargetYaw - entity.yBodyRot);
+                    allowedBodyYaw = Mth.wrapDegrees(entity.yBodyRot + previewDelta * 0.12F);
+                }
             } else {
-                // 若身体已经基本转到位且领路脚已踩实，结束这一小段转髋步（若还有剩余偏角，下 tick 顺畅衔接下一步）
+                // 阶段 B：领路脚已经踩实！立刻带动整个身体转过来，并立刻带起另一条腿在空中顺势转出！
+                allowedBodyYaw = wantsToMoveForward ? desiredBodyYawDeg : this.pivotStepTargetYaw;
+                if (!leadFoot.isStepping() && !trailFoot.isStepping()) {
+                    float trailYawErr = Math.abs(Mth.wrapDegrees(allowedBodyYaw - trailFoot.currentYawDeg));
+                    if (trailYawErr > 12.0F || wantsToMoveForward) {
+                        triggerPivotTrailCarry = true;
+                    }
+                }
+                // 一旦身体已转到位或滞后脚已自然抬起带转跨步，结束本次枢轴状态无缝衔接正常行走
                 float remToPivot = Math.abs(Mth.wrapDegrees(this.pivotStepTargetYaw - entity.yBodyRot));
-                if (this.pivotLeadPlanted && remToPivot < 8.5F) {
+                if (remToPivot < 11.0F || (wantsToMoveForward && trailFoot.isStepping())) {
                     this.pivotTurnActive = false;
                     this.pivotLeadPlanted = false;
                 }
             }
-
-            if (this.pivotTurnActive) {
-                FootState leadFoot = this.pivotLeadIsLeft ? this.leftFoot : this.rightFoot;
-                FootState trailFoot = this.pivotLeadIsLeft ? this.rightFoot : this.leftFoot;
-                float leadYawErr = Math.abs(Mth.wrapDegrees(this.pivotStepTargetYaw - leadFoot.currentYawDeg));
-
-                if (!this.pivotLeadPlanted) {
-                    if (leadYawErr < 10.0F && !leadFoot.isStepping()) {
-                        // 领路脚已经踩在目标角度上，立刻允许身体带转过来！
-                        this.pivotLeadPlanted = true;
-                        allowedBodyYaw = this.pivotStepTargetYaw;
-                    } else {
-                        // 阶段 A：领路脚尚未踩实新角度 -> 先迈出领路脚并在空中转髋对准 pivotStepTargetYaw！
-                        if (!leadFoot.isStepping() && !trailFoot.isStepping() && leadFoot.cooldownTicks == 0) {
-                            Vec3 pivotTargetPos = findPivotFoothold(
-                                    entity, this.pivotLeadIsLeft, this.pivotStepTargetYaw, scale);
-                            this.startStep(leadFoot, pivotTargetPos, this.pivotStepTargetYaw);
-                            this.lastMovedWasLeft = this.pivotLeadIsLeft;
-                        }
-                        // 领路脚悬空转髋期间：稳住躯干不要在地上硬拧（仅给 12% 极轻微的预备转势）
-                        float previewDelta = Mth.wrapDegrees(this.pivotStepTargetYaw - entity.yBodyRot);
-                        allowedBodyYaw = Mth.wrapDegrees(entity.yBodyRot + previewDelta * 0.12F);
-                    }
-                } else {
-                    // 阶段 B：领路脚已踩实地面 -> 顺畅把整个身体朝向带向领路脚的新朝向！
-                    allowedBodyYaw = this.pivotStepTargetYaw;
-                }
-            }
         } else {
-            this.pivotTurnActive = false;
-            this.pivotLeadPlanted = false;
-            if (isMoving) {
-                // 行走过弯时：优先朝已踩实的领路脚方向带转，避免双脚未换步时硬滑转
-                float leftErr = Math.abs(Mth.wrapDegrees(desiredBodyYawDeg - this.leftFoot.currentYawDeg));
-                float rightErr = Math.abs(Mth.wrapDegrees(desiredBodyYawDeg - this.rightFoot.currentYawDeg));
-                float leadPlantedYaw = (!this.leftFoot.isStepping() && leftErr <= rightErr)
-                        ? this.leftFoot.currentYawDeg
-                        : (!this.rightFoot.isStepping() ? this.rightFoot.currentYawDeg : desiredBodyYawDeg);
-                float maxBodyLead = Mth.clamp(Mth.wrapDegrees(desiredBodyYawDeg - leadPlantedYaw), -24.0F, 24.0F);
-                allowedBodyYaw = Mth.wrapDegrees(leadPlantedYaw + maxBodyLead);
+            if (isMoving || wantsToMoveForward) {
+                // 常规行走与缓弯：身体顺畅跟进目标航向，领路脚持续预瞄落脚
+                allowedBodyYaw = desiredBodyYawDeg;
             } else {
-                // 静止小角度微调（<= 16°）：允许轻微舒展身体朝向
-                allowedBodyYaw = Mth.wrapDegrees(entity.yBodyRot + Mth.clamp(turnDelta, -14.0F, 14.0F));
+                allowedBodyYaw = Mth.wrapDegrees(entity.yBodyRot + Mth.clamp(turnDelta, -18.0F, 18.0F));
             }
         }
 
         double strideThreshold = Math.max(1.15D, scale * 0.40D);
-        double leadDistance = isMoving ? Mth.clamp(speed * 13.0D, strideThreshold * 0.42D, strideThreshold * 0.90D) : 0.0D;
-        Vec3 leadOffset = isMoving ? horizVel.normalize().scale(leadDistance) : Vec3.ZERO;
+        Vec3 forwardDir = isMoving
+                ? horizVel.normalize()
+                : Vec3.directionFromRotation(0.0F, wantsToMoveForward ? desiredBodyYawDeg : entity.yBodyRot);
+        double leadDistance = isMoving
+                ? Mth.clamp(speed * 13.0D, strideThreshold * 0.42D, strideThreshold * 0.90D)
+                : (wantsToMoveForward ? strideThreshold * 0.68D : 0.0D);
+        Vec3 leadOffset = (isMoving || wantsToMoveForward) ? forwardDir.scale(leadDistance) : Vec3.ZERO;
 
         Vec3 bestLeft = findBestFoothold(entity, true, leadOffset, this.rightFoot.currentWorldPos, scale);
         Vec3 bestRight = findBestFoothold(entity, false, leadOffset, this.leftFoot.currentWorldPos, scale);
@@ -257,84 +269,97 @@ public class BipedalGaitController {
             this.resetToGround(entity);
         }
 
-        // 1. 严格互斥交替迈步 + 滞后脚收步对齐 + 静止站姿锁
+        // 1. 滞后脚空中自然带转（紧随领路脚踩实后零延迟起脚）+ 严格互斥交替迈步
         if (!this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
-            Vec3 leftLocalCur = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
-            Vec3 rightLocalCur = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
-
-            float leftTwist = Math.abs(Mth.wrapDegrees(this.leftFoot.currentYawDeg - entity.yBodyRot));
-            float rightTwist = Math.abs(Mth.wrapDegrees(this.rightFoot.currentYawDeg - entity.yBodyRot));
-
-            boolean leftNeeds;
-            boolean rightNeeds;
-            double leftErr = horizontalDist(this.leftFoot.currentWorldPos, bestLeft);
-            double rightErr = horizontalDist(this.rightFoot.currentWorldPos, bestRight);
-
-            if (isMoving) {
-                double leftVertErr = Math.abs(this.leftFoot.currentWorldPos.y - bestLeft.y);
-                double rightVertErr = Math.abs(this.rightFoot.currentWorldPos.y - bestRight.y);
-                double vertTrigger = Math.max(1.2D, scale * 0.22D);
-
-                leftNeeds = this.leftFoot.cooldownTicks == 0
-                        && (leftErr > strideThreshold || leftVertErr > vertTrigger || leftTwist > 28.0F);
-                rightNeeds = this.rightFoot.cooldownTicks == 0
-                        && (rightErr > strideThreshold || rightVertErr > vertTrigger || rightTwist > 28.0F);
-            } else if (!handledByPivot) {
-                // 静止态下：如果某只脚因为刚转完身还“拧”在旧角度（> 20°），主动抬脚收步摆正！
-                double leftHipOffset = Math.hypot(leftLocalCur.x - 2.2D, leftLocalCur.z);
-                double rightHipOffset = Math.hypot(rightLocalCur.x + 2.2D, rightLocalCur.z);
-                boolean allowPosAdjust = this.idleTicks < 40;
-                leftNeeds = this.leftFoot.cooldownTicks == 0
-                        && (leftTwist > 20.0F || (allowPosAdjust && leftHipOffset > 4.0D && leftErr > Math.max(1.4D, scale * 0.30D)));
-                rightNeeds = this.rightFoot.cooldownTicks == 0
-                        && (rightTwist > 20.0F || (allowPosAdjust && rightHipOffset > 4.0D && rightErr > Math.max(1.4D, scale * 0.30D)));
-            } else if (this.pivotLeadPlanted) {
-                // 转髋迈步阶段 B 完成后，若滞后脚已经跟不上身体旋转（拧角 > 24°），允许滞后脚抬起收步！
+            if (triggerPivotTrailCarry) {
+                // 领路脚已踩实带转身体 -> 滞后脚无需在地上磨蹭，立刻离地在空中被身体顺势带转！
+                // 若正在前往某处，直接朝新方向迈出第一步；若原地转身，则顺畅落在领路脚旁的新朝向站位！
                 boolean trailIsLeft = !this.pivotLeadIsLeft;
-                leftNeeds = trailIsLeft && this.leftFoot.cooldownTicks == 0 && leftTwist > 24.0F;
-                rightNeeds = !trailIsLeft && this.rightFoot.cooldownTicks == 0 && rightTwist > 24.0F;
-            } else {
-                leftNeeds = false;
-                rightNeeds = false;
-            }
+                FootState trailFoot = trailIsLeft ? this.leftFoot : this.rightFoot;
+                float carryTargetYaw = wantsToMoveForward ? desiredBodyYawDeg : this.pivotStepTargetYaw;
+                Vec3 carryTargetPos;
+                if (wantsToMoveForward) {
+                    Vec3 forwardAnchor = GiantessKinematics.modelPxToWorldAtYaw(
+                            entity, carryTargetYaw, trailIsLeft ? 2.2D : -2.2D, 0.0D, -2.6D);
+                    double gy = GiantessMacroLocomotion.sampleFootSurfaceY(
+                            entity.level(), forwardAnchor.x, forwardAnchor.z, entity.getY(), scale);
+                    carryTargetPos = new Vec3(forwardAnchor.x, gy, forwardAnchor.z);
+                } else {
+                    Vec3 squareAnchor = GiantessKinematics.modelPxToWorldAtYaw(
+                            entity, carryTargetYaw, trailIsLeft ? 2.2D : -2.2D, 0.0D, 0.0D);
+                    double gy = GiantessMacroLocomotion.sampleFootSurfaceY(
+                            entity.level(), squareAnchor.x, squareAnchor.z, entity.getY(), scale);
+                    carryTargetPos = new Vec3(squareAnchor.x, gy, squareAnchor.z);
+                }
+                this.startStep(trailFoot, carryTargetPos, carryTargetYaw);
+                this.lastMovedWasLeft = trailIsLeft;
+            } else if (!this.isHoldingForPivotStep()) {
+                Vec3 leftLocalCur = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
+                Vec3 rightLocalCur = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
 
-            // 行走或收步时，新迈出的脚在空中提前转髋对准目标朝向（限幅 ±42° 符合人体髋关节极限）
-            float stepAimYaw = Mth.wrapDegrees(entity.yBodyRot + Mth.clamp(turnDelta, -42.0F, 42.0F));
-            if (leftNeeds && rightNeeds) {
-                if (leftTwist > rightTwist + 8.0F || leftErr > rightErr * 1.15D || !this.lastMovedWasLeft) {
+                float leftTwist = Math.abs(Mth.wrapDegrees(this.leftFoot.currentYawDeg - entity.yBodyRot));
+                float rightTwist = Math.abs(Mth.wrapDegrees(this.rightFoot.currentYawDeg - entity.yBodyRot));
+
+                boolean leftNeeds;
+                boolean rightNeeds;
+                double leftErr = horizontalDist(this.leftFoot.currentWorldPos, bestLeft);
+                double rightErr = horizontalDist(this.rightFoot.currentWorldPos, bestRight);
+
+                if (isMoving) {
+                    double leftVertErr = Math.abs(this.leftFoot.currentWorldPos.y - bestLeft.y);
+                    double rightVertErr = Math.abs(this.rightFoot.currentWorldPos.y - bestRight.y);
+                    double vertTrigger = Math.max(1.2D, scale * 0.22D);
+
+                    leftNeeds = this.leftFoot.cooldownTicks == 0
+                            && (leftErr > strideThreshold || leftVertErr > vertTrigger || leftTwist > 28.0F);
+                    rightNeeds = this.rightFoot.cooldownTicks == 0
+                            && (rightErr > strideThreshold || rightVertErr > vertTrigger || rightTwist > 28.0F);
+                } else {
+                    double leftHipOffset = Math.hypot(leftLocalCur.x - 2.2D, leftLocalCur.z);
+                    double rightHipOffset = Math.hypot(rightLocalCur.x + 2.2D, rightLocalCur.z);
+                    boolean allowPosAdjust = this.idleTicks < 40;
+                    leftNeeds = this.leftFoot.cooldownTicks == 0
+                            && (leftTwist > 22.0F || (allowPosAdjust && leftHipOffset > 4.0D && leftErr > Math.max(1.4D, scale * 0.30D)));
+                    rightNeeds = this.rightFoot.cooldownTicks == 0
+                            && (rightTwist > 22.0F || (allowPosAdjust && rightHipOffset > 4.0D && rightErr > Math.max(1.4D, scale * 0.30D)));
+                }
+
+                float stepAimYaw = Mth.wrapDegrees(entity.yBodyRot + Mth.clamp(turnDelta, -45.0F, 45.0F));
+                if (leftNeeds && rightNeeds) {
+                    if (leftTwist > rightTwist + 8.0F || leftErr > rightErr * 1.15D || !this.lastMovedWasLeft) {
+                        this.startStep(this.leftFoot, bestLeft, stepAimYaw);
+                        this.lastMovedWasLeft = true;
+                    } else {
+                        this.startStep(this.rightFoot, bestRight, stepAimYaw);
+                        this.lastMovedWasLeft = false;
+                    }
+                } else if (leftNeeds) {
                     this.startStep(this.leftFoot, bestLeft, stepAimYaw);
                     this.lastMovedWasLeft = true;
-                } else {
+                } else if (rightNeeds) {
                     this.startStep(this.rightFoot, bestRight, stepAimYaw);
                     this.lastMovedWasLeft = false;
                 }
-            } else if (leftNeeds) {
-                this.startStep(this.leftFoot, bestLeft, stepAimYaw);
-                this.lastMovedWasLeft = true;
-            } else if (rightNeeds) {
-                this.startStep(this.rightFoot, bestRight, stepAimYaw);
-                this.lastMovedWasLeft = false;
             }
         }
 
         // 2. 推进摆动脚轨迹（同步推进空中转髋角 + 脚底防穿模净空）
-        float stepDurationTicks = Mth.clamp(9.0F + scale * 0.28F, 10.0F, 26.0F);
-        if (handledByPivot && !this.pivotLeadPlanted) {
-            // 转髋原地迈步节奏更清晰沉稳，让玩家一眼看清“抬脚转髋 -> 踩实 -> 带身”的层次感
-            stepDurationTicks = Mth.clamp(10.0F + scale * 0.24F, 11.0F, 22.0F);
-        }
+        boolean inLeadPivot = this.isHoldingForPivotStep();
+        float stepDurationTicks = inLeadPivot
+                ? Mth.clamp(9.0F + scale * 0.20F, 10.0F, 19.0F)
+                : Mth.clamp(9.0F + scale * 0.28F, 10.0F, 25.0F);
         float stepDelta = 1.0F / stepDurationTicks;
-        double baseArcHeight = Math.max(0.9D, scale * (handledByPivot ? 0.19D : 0.24D));
+        double baseArcHeight = Math.max(0.9D, scale * (inLeadPivot ? 0.19D : 0.24D));
 
         Vec3 landedPos = null;
-        if (this.advanceFoot(entity, this.leftFoot, bestLeft, stepDelta, baseArcHeight, scale, !handledByPivot)) {
+        if (this.advanceFoot(entity, this.leftFoot, bestLeft, stepDelta, baseArcHeight, scale, !inLeadPivot && !triggerPivotTrailCarry)) {
             landedPos = this.leftFoot.currentWorldPos;
             this.leftFoot.cooldownTicks = STEP_COOLDOWN_TICKS;
             if (this.pivotTurnActive && this.pivotLeadIsLeft) {
                 this.pivotLeadPlanted = true;
             }
         }
-        if (this.advanceFoot(entity, this.rightFoot, bestRight, stepDelta, baseArcHeight, scale, !handledByPivot)) {
+        if (this.advanceFoot(entity, this.rightFoot, bestRight, stepDelta, baseArcHeight, scale, !inLeadPivot && !triggerPivotTrailCarry)) {
             landedPos = this.rightFoot.currentWorldPos;
             this.rightFoot.cooldownTicks = STEP_COOLDOWN_TICKS;
             if (this.pivotTurnActive && !this.pivotLeadIsLeft) {
@@ -574,10 +599,11 @@ public class BipedalGaitController {
     }
 
     private static Vec3 findPivotFoothold(GiantessDummyEntity entity, boolean isLeft,
-                                          float targetYawDeg, float scale) {
+                                          float targetYawDeg, float scale, boolean steppingIntoWalk) {
         double signX = isLeft ? 1.0D : -1.0D;
-        // 转髋开步时，领路脚向新朝向的侧前方自然迈出一小步，踩稳形成旋转支点
-        Vec3 anchor = GiantessKinematics.modelPxToWorldAtYaw(entity, targetYawDeg, 2.55D * signX, 0.0D, -0.85D);
+        // 若准备朝新方向起走，领路脚顺势往新朝向前方多探一点，踩实瞬间立刻形成向前推进的支点！
+        double forwardZ = steppingIntoWalk ? -1.85D : -0.85D;
+        Vec3 anchor = GiantessKinematics.modelPxToWorldAtYaw(entity, targetYawDeg, 2.45D * signX, 0.0D, forwardZ);
         double gy = GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), anchor.x, anchor.z, entity.getY(), scale);
         return new Vec3(anchor.x, gy, anchor.z);
     }
