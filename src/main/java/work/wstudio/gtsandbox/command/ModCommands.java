@@ -21,6 +21,7 @@ import java.util.Optional;
 /**
  * 调试与躯体测试指令：
  * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（2 ~ 60，即 4 格 ～ 120 格高）
+ * - /gtsandbox sound [倍率] 查询或调整脚步声传播与音量倍率（默认 1.0，范围 0.0 ~ 5.0，0 为静音）
  * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（宏观粗网格寻路 + 涉水跨坡）
  * - /gtsandbox goto         让巨大娘大步走到你准星瞄准的位置（最长 240 格，便于上帝视角观察翻山跨海）
  * - /gtsandbox grab         让附近最近的巨大娘伸手抓起你
@@ -49,7 +50,43 @@ public class ModCommands {
                                     nearest.get().setGiantessScale(scale);
                                     int blocksHigh = Math.round(scale * 2.0F);
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            String.format("§d[GTSandbox] 体型已调整为 %.1fx（约 %d 格高，步幅/步高/碰撞箱已全量同步）", scale, blocksHigh)), false);
+                                            String.format("§d[GTSandbox] 体型已调整为 %.1fx（约 %d 格高，脚步声半径约 %.0f 格）",
+                                                    scale, blocksHigh, nearest.get().getFootstepHearingRadiusBlocks())), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("sound")
+                        .executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Optional<GiantessDummyEntity> nearest = findNearest(player);
+                            if (nearest.isEmpty()) {
+                                ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                                return 0;
+                            }
+                            GiantessDummyEntity g = nearest.get();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    String.format("§e[GTSandbox] 当前脚步声倍率 %.2fx（当前 %.1fx 体型下有效可闻半径约 %.0f 格，默认 1.0）",
+                                            g.getFootstepSoundScale(), g.getGiantessScale(), g.getFootstepHearingRadiusBlocks())), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("multiplier", FloatArgumentType.floatArg(
+                                GiantessDummyEntity.MIN_FOOTSTEP_SOUND_SCALE, GiantessDummyEntity.MAX_FOOTSTEP_SOUND_SCALE))
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                                    if (nearest.isEmpty()) {
+                                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                                        return 0;
+                                    }
+                                    float mult = FloatArgumentType.getFloat(ctx, "multiplier");
+                                    GiantessDummyEntity g = nearest.get();
+                                    g.setFootstepSoundScale(mult);
+                                    if (mult <= 0.001F) {
+                                        ctx.getSource().sendSuccess(() -> Component.literal("§7[GTSandbox] 已将脚步声静音"), false);
+                                    } else {
+                                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                                String.format("§a[GTSandbox] 脚步声倍率已调整为 %.2fx（当前 %.1fx 体型下可闻半径约 %.0f 格）",
+                                                        mult, g.getGiantessScale(), g.getFootstepHearingRadiusBlocks())), false);
+                                    }
                                     return 1;
                                 })))
                 .then(Commands.literal("follow").executes(ctx -> {

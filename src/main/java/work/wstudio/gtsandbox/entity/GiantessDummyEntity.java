@@ -1,8 +1,6 @@
 package work.wstudio.gtsandbox.entity;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.BlockParticleOption;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -19,7 +17,6 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -60,6 +57,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final float DEFAULT_SCALE = 10.0F;
     public static final float MIN_SCALE = 2.0F;
     public static final float MAX_SCALE = 60.0F;
+
+    public static final float DEFAULT_FOOTSTEP_SOUND_SCALE = 1.0F;
+    public static final float MIN_FOOTSTEP_SOUND_SCALE = 0.0F;
+    public static final float MAX_FOOTSTEP_SOUND_SCALE = 5.0F;
 
     public static final int GRAB_IDLE = 0;
     public static final int GRAB_REACHING = 1;
@@ -138,8 +139,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private Vec3 smoothedIkTargetWorld = null;
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
     private float appliedScale = -1.0F;
-    private double lastSupportGroundY = 0.0D;
-    private boolean supportGroundInitialized = false;
+    private float footstepSoundScale = DEFAULT_FOOTSTEP_SOUND_SCALE;
     @Nullable
     private UUID followPlayerUuid = null;
     @Nullable
@@ -227,6 +227,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putFloat("GiantessScale", this.getGiantessScale());
+        tag.putFloat("FootstepSoundScale", this.footstepSoundScale);
     }
 
     @Override
@@ -234,6 +235,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         super.readAdditionalSaveData(tag);
         if (tag.contains("GiantessScale")) {
             this.setGiantessScale(tag.getFloat("GiantessScale"));
+        }
+        if (tag.contains("FootstepSoundScale")) {
+            this.setFootstepSoundScale(tag.getFloat("FootstepSoundScale"));
         }
     }
 
@@ -264,30 +268,42 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 涉水适配：水深未淹过腰部（scale * 0.85）时视浅海/河流为平地大步涉水，
-     * 屏蔽原版 0.8 水阻力与漂浮失控，彻底避免被 2 格高沙滩卡在海里！
+     * 陆地与浅海统一交由 GiantessMacroLocomotion.moveGiantOverTerrain 执行：
+     * - 自动忽略树干/树叶等自然植被（不卡树、不破坏方块）；
+     * - 仅在深海淹过腰部（scale * 0.85）时启用原版深水浮游逻辑；
+     * - 彻底消除小坡单帧弹跳与刚性碰撞箱卡滞。
      */
     @Override
     public void travel(Vec3 travelVector) {
         float scale = this.getGiantessScale();
         boolean deepWater = this.isInWater() && this.getFluidHeight(FluidTags.WATER) >= scale * 0.85D;
 
-        if (this.isInWater() && !deepWater) {
-            Vec3 motion = this.getDeltaMovement();
-            // 浅海涉水屏蔽向上弹射与水阻力
-            double safeVy = Math.min(motion.y, 0.0D);
-            this.move(MoverType.SELF, new Vec3(motion.x, safeVy, motion.z));
-            double nextY = this.onGround() ? 0.0D : (safeVy - 0.08D) * 0.98D;
-            this.setDeltaMovement(motion.x * 0.86D, nextY, motion.z * 0.86D);
-            this.calculateEntityAnimation(false);
+        if (!deepWater) {
+            if (!this.level().isClientSide) {
+                this.macroLocomotion.moveGiantOverTerrain(this);
+            }
             return;
         }
-        if (!deepWater && this.getDeltaMovement().y > 0.05D) {
-            // 陆地行走严禁异常向上弹起，保持千吨厚重贴地感
-            Vec3 m = this.getDeltaMovement();
-            this.setDeltaMovement(m.x, 0.0D, m.z);
-        }
         super.travel(travelVector);
+    }
+
+    public void setFootstepSoundScale(float multiplier) {
+        this.footstepSoundScale = Mth.clamp(multiplier, MIN_FOOTSTEP_SOUND_SCALE, MAX_FOOTSTEP_SOUND_SCALE);
+    }
+
+    public float getFootstepSoundScale() {
+        return this.footstepSoundScale;
+    }
+
+    /**
+     * 返回当前体型与音量倍率下的脚步声有效传播半径（单位：格）。
+     * 例：默认倍率 1.0 下，scale=10 约 84 格，scale=50 约 324 格，远景机位清晰可闻。
+     */
+    public float getFootstepHearingRadiusBlocks() {
+        if (this.footstepSoundScale <= 0.001F) {
+            return 0.0F;
+        }
+        return (24.0F + this.getGiantessScale() * 6.0F) * this.footstepSoundScale;
     }
 
     public void setGiantessScale(float scale) {
@@ -440,10 +456,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_RIGHT_LEG_LOWER_ROT_X);
     }
 
-    public double getSupportGroundY() {
-        return this.supportGroundInitialized ? this.lastSupportGroundY : this.getY();
-    }
-
     public float getArmSwingFactor() {
         return this.entityData.get(DATA_ARM_SWING);
     }
@@ -592,8 +604,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     private void tickBipedalGaitServer() {
         BipedalGaitController.GaitPose pose = this.gaitController.tick(this);
-        this.lastSupportGroundY = pose.supportGroundY();
-        this.supportGroundInitialized = true;
 
         this.entityData.set(DATA_PELVIS_OFFSET_PX, pose.pelvisOffsetPx());
         this.entityData.set(DATA_LEFT_LEG_UPPER_ROT_X, pose.leftUpperRotX());
@@ -610,10 +620,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 巨脚踩实地面瞬间触发低沉厚重的脚步声与落脚扬尘粒子，强化千吨重量感。
+     * 巨脚踩实地面瞬间触发随体型放大传播半径的低沉脚步声（破坏与特效粒子暂留待基础夯实后扩展）：
+     * - Minecraft/OpenAL 中 volume > 1.0 会按 volume * 16 格扩大传播与线性衰减半径而不爆音；
+     * - 默认倍率 1.0 时，50x 巨人传播半径约 324 格，远景镜头（120~180 格）依然能听见清晰厚重的落脚声；
+     * - 可通过 /gtsandbox sound <倍率> 随时调节。
      */
     private void emitHeavyFootstepFeedback(Vec3 footPos) {
-        if (!(this.level() instanceof ServerLevel serverLevel)) {
+        if (!(this.level() instanceof ServerLevel serverLevel) || this.footstepSoundScale <= 0.001F) {
             return;
         }
         float scale = this.getGiantessScale();
@@ -623,20 +636,29 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             groundState = Blocks.STONE.defaultBlockState();
         }
 
-        float volume = Mth.clamp(0.8F + scale * 0.055F, 0.8F, 3.6F);
-        float pitch = Mth.clamp(0.62F - scale * 0.0065F, 0.28F, 0.62F);
-        serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                SoundEvents.GENERIC_BIG_FALL, SoundSource.NEUTRAL, volume, pitch);
-        serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume * 0.85F, pitch);
+        // OpenAL 线性衰减距离 = max(volume, 1.0) * 16 格，音高有效区间 [0.50, 2.0]
+        float hearingRadius = this.getFootstepHearingRadiusBlocks();
+        float baseVolume = hearingRadius / 16.0F;
+        float lowPitch = Mth.clamp(0.78F - scale * 0.0056F, 0.50F, 0.78F);
 
-        int count = Mth.clamp(Math.round(scale * 0.65F), 6, 36);
-        double spread = Mth.clamp(scale * 0.09D, 0.5D, 4.0D);
-        serverLevel.sendParticles(
-                new BlockParticleOption(ParticleTypes.BLOCK, groundState),
-                footPos.x, footPos.y + 0.15D, footPos.z,
-                count, spread, 0.25D, spread, 0.15D
-        );
+        double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, footPos.x, footPos.z, footPos.y);
+        if (waterDepth >= 0.5D) {
+            // 涉水重踏：厚重低音踩水 + 巨浪溅水声
+            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                    SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, baseVolume, lowPitch);
+            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, baseVolume * 0.90F, lowPitch);
+        } else {
+            // 陆地重踏：劫掠兽重步主音 + 脚下材质步声 + 大体型叠加监守者低频重响
+            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, baseVolume, lowPitch);
+            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                    groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, baseVolume * 0.85F, lowPitch);
+            if (scale >= 12.0F) {
+                serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                        SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, baseVolume, 0.50F);
+            }
+        }
     }
 
     private void tickGrabSystemServer() {
@@ -921,7 +943,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             double stopDist = Math.max(3.0D, this.giantess.getGiantessScale() * 0.25D);
             boolean stillMoving = this.giantess.getMacroLocomotion().stepToward(
-                    this.giantess, target, stopDist, 1.0D, this.giantess.getSupportGroundY());
+                    this.giantess, target, stopDist, 1.0D);
             if (!stillMoving) {
                 this.giantess.commandGotoTarget = null;
             }
@@ -974,7 +996,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.giantess.getLookControl().setLookAt(target, 30.0F, 70.0F);
             double stopDist = Math.max(5.0D, this.giantess.getGiantessScale() * 0.60D);
             this.giantess.getMacroLocomotion().stepToward(
-                    this.giantess, target.position(), stopDist, 1.0D, this.giantess.getSupportGroundY());
+                    this.giantess, target.position(), stopDist, 1.0D);
         }
     }
 
@@ -1033,7 +1055,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.moveTicks++;
             double stopDist = Math.max(3.5D, this.giantess.getGiantessScale() * 0.35D);
             boolean moving = this.giantess.getMacroLocomotion().stepToward(
-                    this.giantess, this.wanderTarget, stopDist, 0.72D, this.giantess.getSupportGroundY());
+                    this.giantess, this.wanderTarget, stopDist, 0.72D);
             if (!moving) {
                 this.wanderTarget = null;
                 this.cooldownTicks = 80 + this.giantess.getRandom().nextInt(100);
