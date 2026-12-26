@@ -24,6 +24,7 @@ import java.util.Optional;
  * - /gtsandbox sound [倍率] 查询或调整脚步声传播与音量倍率（默认 1.0，范围 0.0 ~ 5.0，0 为静音）
  * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（宏观粗网格寻路 + 涉水跨坡）
  * - /gtsandbox goto         让巨大娘大步走到你准星瞄准的位置（最长 240 格，便于上帝视角观察翻山跨海）
+ * - /gtsandbox climb        尝试让巨大娘向附近高处台沿/坑沿执行双手撑地攀爬脱困
  * - /gtsandbox grab         让附近最近的巨大娘伸手抓起你
  * - /gtsandbox release      让巨大娘温柔把你放回地面
  * - /gtsandbox throw        让巨大娘把你轻轻抛出去
@@ -114,6 +115,21 @@ public class ModCommands {
                     ctx.getSource().sendSuccess(() -> Component.literal(
                             String.format("§b[GTSandbox] 正在大步前往 (%.0f, %.0f, %.0f)", dest.x, dest.y, dest.z)), false);
                     return 1;
+                }))
+                .then(Commands.literal("climb").executes(ctx -> {
+                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                    if (nearest.isEmpty()) {
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                        return 0;
+                    }
+                    GiantessDummyEntity g = nearest.get();
+                    if (g.tryStartMantleClimb(g.yBodyRot)) {
+                        ctx.getSource().sendSuccess(() -> Component.literal("§6[GTSandbox] 已触发双手撑地爬出高台/深坑"), false);
+                        return 1;
+                    }
+                    ctx.getSource().sendFailure(Component.literal("周围未找到手臂可达的高处实心台沿（需高于脚底且在肩臂可达高度内）"));
+                    return 0;
                 }))
                 .then(Commands.literal("grab").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();

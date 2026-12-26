@@ -49,10 +49,14 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             }
         }
 
-        // 2. 骨盆地形高度跟随（在呼吸基础位移之上叠加双脚地形高差偏移，单位：px）
+        // 2. 骨盆地形高度跟随 + 躯干前倾俯仰（双手撑地脱困 / 后续奔跑前倾统一通道）
         CoreGeoBone pelvis = this.getAnimationProcessor().getBone("pelvis");
         if (pelvis != null) {
             pelvis.setPosY(pelvis.getPosY() + animatable.getPelvisOffsetPx());
+        }
+        CoreGeoBone torso = this.getAnimationProcessor().getBone("torso");
+        if (torso != null) {
+            torso.setRotX(torso.getRotX() + animatable.getTorsoPitchDeg() * Mth.DEG_TO_RAD);
         }
 
         // 3. 双脚分立 3D 下肢 2-Bone Leg IK 实时覆盖（含外展分腿 rotZ 与屈膝 rotX，渲染与碰撞箱严格统一）
@@ -82,17 +86,25 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             rightLegLower.setRotZ(0.0F);
         }
 
-        // 4. 左臂随双脚步态自然反相摆动
+        // 4. 左臂：步态反相摆臂 与 2-Bone Arm IK（双手撑地脱困等）按权重平滑混合
         float armSwing = animatable.getArmSwingFactor();
         CoreGeoBone leftArmUpper = this.getAnimationProcessor().getBone("left_arm_upper");
         CoreGeoBone leftArmLower = this.getAnimationProcessor().getBone("left_arm_lower");
+        float leftIkWeight = animatable.getLeftArmIkWeight();
         if (leftArmUpper != null) {
-            float swingRotX = (-22.0F * armSwing) * Mth.DEG_TO_RAD;
-            leftArmUpper.setRotX(leftArmUpper.getRotX() + swingRotX);
+            float walkRotX = leftArmUpper.getRotX() + (-22.0F * armSwing) * Mth.DEG_TO_RAD;
+            float targetRotX = animatable.getLeftArmIkUpperRotX() * Mth.DEG_TO_RAD;
+            float targetRotY = -animatable.getLeftArmIkUpperRotY() * Mth.DEG_TO_RAD;
+            leftArmUpper.setRotX(Mth.lerp(leftIkWeight, walkRotX, targetRotX));
+            leftArmUpper.setRotY(Mth.lerp(leftIkWeight, leftArmUpper.getRotY(), targetRotY));
+            leftArmUpper.setRotZ(Mth.lerp(leftIkWeight, leftArmUpper.getRotZ(), 0.0F));
         }
         if (leftArmLower != null) {
-            float elbowFlex = (8.0F + 14.0F * Math.max(0.0F, -armSwing)) * Mth.DEG_TO_RAD;
-            leftArmLower.setRotX(elbowFlex);
+            float walkLowerRotX = (8.0F + 14.0F * Math.max(0.0F, -armSwing)) * Mth.DEG_TO_RAD;
+            float targetLowerRotX = animatable.getLeftArmIkLowerRotX() * Mth.DEG_TO_RAD;
+            leftArmLower.setRotX(Mth.lerp(leftIkWeight, walkLowerRotX, targetLowerRotX));
+            leftArmLower.setRotY(Mth.lerp(leftIkWeight, leftArmLower.getRotY(), 0.0F));
+            leftArmLower.setRotZ(Mth.lerp(leftIkWeight, leftArmLower.getRotZ(), 0.0F));
         }
 
         // 5. 右臂：步态反相摆臂 与 2-Bone Arm IK 按权重平滑混合

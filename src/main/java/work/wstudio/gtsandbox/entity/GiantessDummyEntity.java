@@ -67,12 +67,30 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final int GRAB_HOLDING = 2;
     public static final int GRAB_PLACING = 3;
 
+    public static final int CLIMB_NONE = 0;
+    public static final int CLIMB_BRACE = 1;
+    public static final int CLIMB_HOIST = 2;
+    public static final int CLIMB_RECOVER = 3;
+
     private static final EntityDataAccessor<Float> DATA_SCALE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> DATA_GRAB_STATE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_GRABBED_ID =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_CLIMB_STATE =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> DATA_TORSO_PITCH =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+
+    private static final EntityDataAccessor<Float> DATA_LEFT_IK_WEIGHT =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_IK_UPPER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_IK_UPPER_ROT_Y =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_IK_LOWER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
 
     private static final EntityDataAccessor<Float> DATA_IK_WEIGHT =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
@@ -145,6 +163,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Nullable
     private Vec3 commandGotoTarget = null;
 
+    // 双手撑地爬出深坑/海沟状态机
+    @Nullable
+    private GiantessMacroLocomotion.MantlePlan activeMantlePlan = null;
+    private int climbStateTicks = 0;
+    private int climbCooldownTicks = 0;
+    private double climbStartY = 0.0D;
+
     public GiantessDummyEntity(EntityType<? extends PathfinderMob> entityType, Level level) {
         super(entityType, level);
         // 确保永不自然刷没
@@ -201,6 +226,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_SCALE, DEFAULT_SCALE);
         this.entityData.define(DATA_GRAB_STATE, GRAB_IDLE);
         this.entityData.define(DATA_GRABBED_ID, -1);
+        this.entityData.define(DATA_CLIMB_STATE, CLIMB_NONE);
+        this.entityData.define(DATA_TORSO_PITCH, 0.0F);
+        this.entityData.define(DATA_LEFT_IK_WEIGHT, 0.0F);
+        this.entityData.define(DATA_LEFT_IK_UPPER_ROT_X, 0.0F);
+        this.entityData.define(DATA_LEFT_IK_UPPER_ROT_Y, 0.0F);
+        this.entityData.define(DATA_LEFT_IK_LOWER_ROT_X, 0.0F);
         this.entityData.define(DATA_IK_WEIGHT, 0.0F);
         this.entityData.define(DATA_IK_UPPER_ROT_X, 0.0F);
         this.entityData.define(DATA_IK_UPPER_ROT_Y, 0.0F);
@@ -275,6 +306,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     @Override
     public void travel(Vec3 travelVector) {
+        // 正在双手撑地爬出深坑/海沟时，位移完全由攀爬状态机平滑接管
+        if (this.getClimbState() != CLIMB_NONE) {
+            this.calculateEntityAnimation(false);
+            return;
+        }
         float scale = this.getGiantessScale();
         boolean deepWater = this.isInWater() && this.getFluidHeight(FluidTags.WATER) >= scale * 0.85D;
 
@@ -412,6 +448,30 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_GRAB_STATE);
     }
 
+    public int getClimbState() {
+        return this.entityData.get(DATA_CLIMB_STATE);
+    }
+
+    public float getTorsoPitchDeg() {
+        return this.entityData.get(DATA_TORSO_PITCH);
+    }
+
+    public float getLeftArmIkWeight() {
+        return this.entityData.get(DATA_LEFT_IK_WEIGHT);
+    }
+
+    public float getLeftArmIkUpperRotX() {
+        return this.entityData.get(DATA_LEFT_IK_UPPER_ROT_X);
+    }
+
+    public float getLeftArmIkUpperRotY() {
+        return this.entityData.get(DATA_LEFT_IK_UPPER_ROT_Y);
+    }
+
+    public float getLeftArmIkLowerRotX() {
+        return this.entityData.get(DATA_LEFT_IK_LOWER_ROT_X);
+    }
+
     public float getRightArmIkWeight() {
         return this.entityData.get(DATA_IK_WEIGHT);
     }
@@ -485,6 +545,37 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void setCommandGotoTarget(Vec3 target) {
         this.followPlayerUuid = null;
         this.commandGotoTarget = target;
+    }
+
+    /**
+     * 尝试触发双手撑地爬出深坑/高台脱困动作。
+     *
+     * @return 是否成功找到附近可撑手攀爬的实心高地台沿并进入脱困流程
+     */
+    public boolean tryStartMantleClimb(float preferredYaw) {
+        if (this.level().isClientSide || this.getClimbState() != CLIMB_NONE || this.getGrabState() != GRAB_IDLE) {
+            return false;
+        }
+        GiantessMacroLocomotion.MantlePlan plan = GiantessMacroLocomotion.findMantleLedge(this, preferredYaw);
+        if (plan == null) {
+            return false;
+        }
+        this.activeMantlePlan = plan;
+        this.climbStartY = this.getY();
+        this.climbStateTicks = 0;
+        this.entityData.set(DATA_CLIMB_STATE, CLIMB_BRACE);
+        this.setDeltaMovement(Vec3.ZERO);
+
+        // 向附近玩家提示已触发双手撑地脱困（便于测试观察）
+        if (this.level() instanceof ServerLevel serverLevel) {
+            double notifyDist = Math.max(96.0D, this.getGiantessScale() * 4.0D);
+            for (Player p : serverLevel.players()) {
+                if (p.distanceToSqr(this) <= notifyDist * notifyDist) {
+                    p.displayClientMessage(Component.literal("§6[GTSandbox] 正在双手撑地爬上高处脱困..."), true);
+                }
+            }
+        }
+        return true;
     }
 
     @Nullable
@@ -568,12 +659,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 160.0F, 1.0F) {
             @Override
             public boolean canUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                        && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
+                        && super.canUse();
             }
 
             @Override
             public boolean canContinueToUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canContinueToUse();
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                        && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
+                        && super.canContinueToUse();
             }
         });
         // 全面替换为大体型宏观漫步，彻底告别原版小生物寻路卡死
@@ -581,7 +676,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.goalSelector.addGoal(5, new RandomLookAroundGoal(this) {
             @Override
             public boolean canUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                        && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
+                        && super.canUse();
             }
         });
     }
@@ -595,6 +692,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void aiStep() {
         super.aiStep();
         if (!this.level().isClientSide) {
+            this.tickMantleClimbServer();
             this.tickBipedalGaitServer();
             this.tickGrabSystemServer();
         }
@@ -602,8 +700,209 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.syncGrabbedEntityPosition();
     }
 
+    /**
+     * 双手撑地爬出深坑/海沟/高台脱困状态机（CLIMB_BRACE -> CLIMB_HOIST -> CLIMB_RECOVER）：
+     * - 导航持续卡滞或深陷四面高崖海沟时自动触发；
+     * - 双手通过 2-Bone Arm IK 牢牢按死在坑沿世界坐标上，躯干前倾发力托起全身翻上高地，随后恢复行走。
+     */
+    private void tickMantleClimbServer() {
+        if (this.climbCooldownTicks > 0) {
+            this.climbCooldownTicks--;
+        }
+
+        int state = this.getClimbState();
+        if (state == CLIMB_NONE) {
+            // 非攀爬态时平滑归零躯干前倾与左臂 IK 权重
+            float nextPitch = Mth.lerp(0.18F, this.getTorsoPitchDeg(), 0.0F);
+            if (Math.abs(nextPitch) < 0.05F) {
+                nextPitch = 0.0F;
+            }
+            this.entityData.set(DATA_TORSO_PITCH, nextPitch);
+
+            float nextLeftW = Mth.lerp(0.20F, this.getLeftArmIkWeight(), 0.0F);
+            if (nextLeftW < 0.01F) {
+                nextLeftW = 0.0F;
+            }
+            this.entityData.set(DATA_LEFT_IK_WEIGHT, nextLeftW);
+
+            // 自动脱困触发条件：正在导航且卡滞 >= 18 tick，或深陷三面受阻深坑
+            if (this.climbCooldownTicks == 0 && this.getGrabState() == GRAB_IDLE) {
+                boolean navigatingStuck = (this.commandGotoTarget != null || this.followPlayerUuid != null)
+                        && this.macroLocomotion.getStuckTicks() >= 18;
+                boolean deepPitTrapped = this.tickCount % 12 == 0 && this.isDeeplyTrappedInPit();
+                if (navigatingStuck || deepPitTrapped) {
+                    float prefYaw = navigatingStuck ? this.macroLocomotion.getLastDesiredYaw() : this.yBodyRot;
+                    if (!this.tryStartMantleClimb(prefYaw)) {
+                        this.climbCooldownTicks = 30;
+                    }
+                }
+            }
+            return;
+        }
+
+        GiantessMacroLocomotion.MantlePlan plan = this.activeMantlePlan;
+        if (plan == null) {
+            this.finishMantleClimb();
+            return;
+        }
+
+        this.climbStateTicks++;
+        float scale = this.getGiantessScale();
+        double pelvisPx = this.getPelvisOffsetPx();
+        double pelvisPivotY = 12.0D + pelvisPx;
+
+        // 面向台沿边缘
+        this.yBodyRot = Mth.rotLerp(0.18F, this.yBodyRot, plan.escapeYaw());
+        this.setYRot(this.yBodyRot);
+        this.yHeadRot = this.yBodyRot;
+        this.setXRot(state == CLIMB_RECOVER ? 12.0F : 32.0F);
+
+        if (state == CLIMB_BRACE) {
+            float targetPitch = -22.0F;
+            float pitch = Mth.lerp(0.18F, this.getTorsoPitchDeg(), targetPitch);
+            this.entityData.set(DATA_TORSO_PITCH, pitch);
+
+            this.solveAndSyncClimbHands(plan, pelvisPx, pelvisPivotY, pitch, 1.0F);
+            this.setDeltaMovement(Vec3.ZERO);
+
+            if (this.climbStateTicks == 12) {
+                // 双手按实坑沿时的沉稳撑地声
+                this.emitHeavyFootstepFeedback(plan.leftHandWorld());
+            }
+            if (this.climbStateTicks >= 16) {
+                this.entityData.set(DATA_CLIMB_STATE, CLIMB_HOIST);
+                this.climbStateTicks = 0;
+            }
+        } else if (state == CLIMB_HOIST) {
+            double totalLift = Math.max(1.0D, plan.rimY() - this.climbStartY);
+            double progress = Mth.clamp((this.getY() - this.climbStartY) / totalLift, 0.0D, 1.0D);
+
+            float targetPitch = Mth.lerp((float) progress, -28.0F, -14.0F);
+            float pitch = Mth.lerp(0.16F, this.getTorsoPitchDeg(), targetPitch);
+            this.entityData.set(DATA_TORSO_PITCH, pitch);
+
+            // 双手撑地发力：先沉稳垂直托举脱离坑壁，接近台沿高度时顺势前移翻上高地
+            double liftSpeed = Mth.clamp(scale * 0.016D + 0.16D, 0.22D, 0.68D);
+            double nextY = Math.min(plan.rimY(), this.getY() + liftSpeed);
+
+            double toStandX = plan.standTargetWorld().x - this.getX();
+            double toStandZ = plan.standTargetWorld().z - this.getZ();
+            double horizRemain = Math.hypot(toStandX, toStandZ);
+
+            double horizFactor = (this.getY() >= plan.rimY() - scale * 0.45D) ? 1.0D : 0.18D;
+            double horizSpeed = Mth.clamp(scale * 0.018D + 0.16D, 0.20D, 0.72D) * horizFactor;
+            double stepHoriz = Math.min(horizRemain, horizSpeed);
+            double nextX = horizRemain > 1.0E-3D ? this.getX() + (toStandX / horizRemain) * stepHoriz : this.getX();
+            double nextZ = horizRemain > 1.0E-3D ? this.getZ() + (toStandZ / horizRemain) * stepHoriz : this.getZ();
+
+            this.setPos(nextX, nextY, nextZ);
+            this.setDeltaMovement(Vec3.ZERO);
+            this.fallDistance = 0.0F;
+            this.setOnGround(false);
+
+            // 在新位置上持续重解双手 IK：手掌牢牢钉死在坑沿世界坐标上，随身体升起自然屈肘下压撑起！
+            this.solveAndSyncClimbHands(plan, pelvisPx, pelvisPivotY, pitch, 1.0F);
+
+            boolean reachedTop = nextY >= plan.rimY() - 0.35D
+                    && horizRemain <= Math.max(1.5D, scale * 0.12D);
+            if (reachedTop || this.climbStateTicks >= 180) {
+                this.emitHeavyFootstepFeedback(this.position());
+                this.gaitController.resetToGround(this);
+                this.macroLocomotion.resetStuckAndGround(this.getY());
+                this.entityData.set(DATA_CLIMB_STATE, CLIMB_RECOVER);
+                this.climbStateTicks = 0;
+            }
+        } else if (state == CLIMB_RECOVER) {
+            float pitch = Mth.lerp(0.22F, this.getTorsoPitchDeg(), 0.0F);
+            this.entityData.set(DATA_TORSO_PITCH, pitch);
+
+            float nextLeftW = Mth.lerp(0.24F, this.getLeftArmIkWeight(), 0.0F);
+            float nextRightW = Mth.lerp(0.24F, this.getRightArmIkWeight(), 0.0F);
+            this.entityData.set(DATA_LEFT_IK_WEIGHT, nextLeftW);
+            this.entityData.set(DATA_IK_WEIGHT, nextRightW);
+            this.setOnGround(true);
+
+            if (this.climbStateTicks >= 14) {
+                this.finishMantleClimb();
+            }
+        }
+    }
+
+    private void solveAndSyncClimbHands(GiantessMacroLocomotion.MantlePlan plan,
+                                        double pelvisPx, double pelvisPivotY,
+                                        float torsoPitchDeg, float targetWeight) {
+        Vec3 leftWorldPx = GiantessKinematics.worldToModelPx(this, plan.leftHandWorld());
+        Vec3 rightWorldPx = GiantessKinematics.worldToModelPx(this, plan.rightHandWorld());
+
+        // 将世界目标转换进前倾后的躯干局部空间，确保双手与坑沿 0 误差贴合
+        Vec3 leftInTorso = GiantessKinematics.rotateAroundPelvisX(leftWorldPx, pelvisPivotY, -torsoPitchDeg);
+        Vec3 rightInTorso = GiantessKinematics.rotateAroundPelvisX(rightWorldPx, pelvisPivotY, -torsoPitchDeg);
+
+        GiantessKinematics.ArmIKResult leftIk = GiantessKinematics.solveArm2BoneIK(
+                new Vec3(5.5D, 23.0D + pelvisPx, 0.0D), leftInTorso, 5.0D, 6.0D);
+        GiantessKinematics.ArmIKResult rightIk = GiantessKinematics.solveArm2BoneIK(
+                new Vec3(-5.5D, 23.0D + pelvisPx, 0.0D), rightInTorso, 5.0D, 6.0D);
+
+        this.entityData.set(DATA_LEFT_IK_WEIGHT, Mth.lerp(0.24F, this.getLeftArmIkWeight(), targetWeight));
+        this.entityData.set(DATA_LEFT_IK_UPPER_ROT_X, leftIk.upperRotXDeg());
+        this.entityData.set(DATA_LEFT_IK_UPPER_ROT_Y, leftIk.upperRotYDeg());
+        this.entityData.set(DATA_LEFT_IK_LOWER_ROT_X, leftIk.lowerRotXDeg());
+
+        this.entityData.set(DATA_IK_WEIGHT, Mth.lerp(0.24F, this.getRightArmIkWeight(), targetWeight));
+        this.entityData.set(DATA_IK_UPPER_ROT_X, rightIk.upperRotXDeg());
+        this.entityData.set(DATA_IK_UPPER_ROT_Y, rightIk.upperRotYDeg());
+        this.entityData.set(DATA_IK_LOWER_ROT_X, rightIk.lowerRotXDeg());
+    }
+
+    private void finishMantleClimb() {
+        this.activeMantlePlan = null;
+        this.climbStateTicks = 0;
+        this.climbCooldownTicks = 40;
+        this.entityData.set(DATA_CLIMB_STATE, CLIMB_NONE);
+        this.entityData.set(DATA_TORSO_PITCH, 0.0F);
+        this.entityData.set(DATA_LEFT_IK_WEIGHT, 0.0F);
+        if (this.getGrabState() == GRAB_IDLE) {
+            this.entityData.set(DATA_IK_WEIGHT, 0.0F);
+        }
+        this.gaitController.resetToGround(this);
+        this.macroLocomotion.resetStuckAndGround(this.getY());
+    }
+
+    /**
+     * 检测是否深陷四面高壁海沟/深坑（四周至少 3 个主方向都存在无法直接迈上的高崖）。
+     */
+    private boolean isDeeplyTrappedInPit() {
+        float scale = this.getGiantessScale();
+        double maxClimb = GiantessMacroLocomotion.getMaxClimb(scale);
+        double probeDist = Mth.clamp(scale * 0.30D, 2.5D, 14.0D);
+        int blockedDirs = 0;
+        double[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (double[] d : dirs) {
+            GiantessMacroLocomotion.FootprintEval eval = GiantessMacroLocomotion.evaluateFootprint(
+                    this.level(),
+                    this.getX() + d[0] * probeDist,
+                    this.getZ() + d[1] * probeDist,
+                    this.getY(), scale, maxClimb);
+            if (eval.blocked()) {
+                blockedDirs++;
+            }
+        }
+        return blockedDirs >= 3;
+    }
+
     private void tickBipedalGaitServer() {
-        BipedalGaitController.GaitPose pose = this.gaitController.tick(this);
+        int climbState = this.getClimbState();
+        BipedalGaitController.GaitPose pose;
+        if (climbState == CLIMB_BRACE || climbState == CLIMB_HOIST) {
+            double totalLift = this.activeMantlePlan != null
+                    ? Math.max(1.0D, this.activeMantlePlan.rimY() - this.climbStartY) : 1.0D;
+            float progress = climbState == CLIMB_HOIST
+                    ? (float) Mth.clamp((this.getY() - this.climbStartY) / totalLift, 0.0D, 1.0D)
+                    : 0.0F;
+            pose = this.gaitController.computeClimbingPose(progress, this.climbStateTicks);
+        } else {
+            pose = this.gaitController.tick(this);
+        }
 
         this.entityData.set(DATA_PELVIS_OFFSET_PX, pose.pelvisOffsetPx());
         this.entityData.set(DATA_LEFT_LEG_UPPER_ROT_X, pose.leftUpperRotX());
@@ -662,6 +961,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     private void tickGrabSystemServer() {
+        // 正在双手撑地攀爬脱困时，右臂 IK 由攀爬状态机独占，不提前覆盖清零
+        if (this.getClimbState() != CLIMB_NONE) {
+            return;
+        }
         int state = this.getGrabState();
         Entity grabbed = this.getGrabbedEntity();
 
@@ -776,13 +1079,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     private void updateAllSolidParts() {
         double pelvisPx = this.getPelvisOffsetPx();
+        double pelvisPivotY = 12.0D + pelvisPx;
+        float torsoPitch = this.getTorsoPitchDeg();
 
-        movePartPx(this.partHead, 0.0D, 24.0D + pelvisPx, 0.0D);
+        // 头部与躯干 4 柱均严格随 torsoPitch 绕骨盆枢轴前倾旋转，与渲染 100% 同步
+        moveTorsoPartCenterPx(this.partHead, 0.0D, 28.0D + pelvisPx, 0.0D, pelvisPivotY, torsoPitch);
 
-        movePartPx(this.partTorsoLeftLower, 2.0D, 12.0D + pelvisPx, 0.0D);
-        movePartPx(this.partTorsoRightLower, -2.0D, 12.0D + pelvisPx, 0.0D);
-        movePartPx(this.partTorsoLeftUpper, 2.0D, 18.0D + pelvisPx, 0.0D);
-        movePartPx(this.partTorsoRightUpper, -2.0D, 18.0D + pelvisPx, 0.0D);
+        moveTorsoPartCenterPx(this.partTorsoLeftLower, 2.0D, 15.0D + pelvisPx, 0.0D, pelvisPivotY, torsoPitch);
+        moveTorsoPartCenterPx(this.partTorsoRightLower, -2.0D, 15.0D + pelvisPx, 0.0D, pelvisPivotY, torsoPitch);
+        moveTorsoPartCenterPx(this.partTorsoLeftUpper, 2.0D, 21.0D + pelvisPx, 0.0D, pelvisPivotY, torsoPitch);
+        moveTorsoPartCenterPx(this.partTorsoRightUpper, -2.0D, 21.0D + pelvisPx, 0.0D, pelvisPivotY, torsoPitch);
 
         GiantessKinematics.LimbChainPx leftLeg = GiantessKinematics.solveLimbChain(
                 new Vec3(2.0D, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D,
@@ -799,11 +1105,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.partRightLegLowerA, this.partRightLegLowerB);
 
         float armSwing = this.getArmSwingFactor();
-        float leftArmUpperRotX = -22.0F * armSwing;
-        float leftArmLowerRotX = 8.0F + 14.0F * Math.max(0.0F, -armSwing);
-        GiantessKinematics.LimbChainPx leftArm = GiantessKinematics.solveLimbChain(
+        float leftIkWeight = this.getLeftArmIkWeight();
+        float leftArmUpperRotX = Mth.lerp(leftIkWeight, -22.0F * armSwing, this.getLeftArmIkUpperRotX());
+        float leftArmUpperRotY = Mth.lerp(leftIkWeight, 0.0F, this.getLeftArmIkUpperRotY());
+        float leftArmLowerRotX = Mth.lerp(leftIkWeight, 8.0F + 14.0F * Math.max(0.0F, -armSwing), this.getLeftArmIkLowerRotX());
+        GiantessKinematics.LimbChainPx leftArmLocal = GiantessKinematics.solveLimbChain(
                 new Vec3(5.5D, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D,
-                leftArmUpperRotX, 0.0F, leftArmLowerRotX);
+                leftArmUpperRotX, leftArmUpperRotY, leftArmLowerRotX);
+        GiantessKinematics.LimbChainPx leftArm = rotateLimbAroundPelvis(leftArmLocal, pelvisPivotY, torsoPitch);
         updateSegmentedLimb(leftArm,
                 this.partLeftArmUpperA, this.partLeftArmUpperB,
                 this.partLeftArmLowerA, this.partLeftArmLowerB);
@@ -813,14 +1122,33 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float rightArmUpperRotY = Mth.lerp(ikWeight, 0.0F, this.getRightArmIkUpperRotY());
         float rightArmLowerRotX = Mth.lerp(ikWeight, 8.0F + 14.0F * Math.max(0.0F, armSwing), this.getRightArmIkLowerRotX());
 
-        GiantessKinematics.LimbChainPx rightArm = GiantessKinematics.solveLimbChain(
+        GiantessKinematics.LimbChainPx rightArmLocal = GiantessKinematics.solveLimbChain(
                 new Vec3(-5.5D, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D,
                 rightArmUpperRotX, rightArmUpperRotY, rightArmLowerRotX);
+        GiantessKinematics.LimbChainPx rightArm = rotateLimbAroundPelvis(rightArmLocal, pelvisPivotY, torsoPitch);
         updateSegmentedLimb(rightArm,
                 this.partRightArmUpperA, this.partRightArmUpperB,
                 this.partRightArmLowerA, this.partRightArmLowerB);
 
         this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArm.endPosPx());
+    }
+
+    private void moveTorsoPartCenterPx(GiantessPartEntity part, double cx, double cy, double cz,
+                                       double pelvisPivotY, float torsoPitchDeg) {
+        Vec3 rotatedCenter = GiantessKinematics.rotateAroundPelvisX(new Vec3(cx, cy, cz), pelvisPivotY, torsoPitchDeg);
+        movePartPx(part, rotatedCenter.x, rotatedCenter.y - part.getBaseHeightPx() * 0.5D, rotatedCenter.z);
+    }
+
+    private static GiantessKinematics.LimbChainPx rotateLimbAroundPelvis(GiantessKinematics.LimbChainPx chain,
+                                                                         double pelvisPivotY, float torsoPitchDeg) {
+        if (Math.abs(torsoPitchDeg) < 1.0E-3F) {
+            return chain;
+        }
+        return new GiantessKinematics.LimbChainPx(
+                GiantessKinematics.rotateAroundPelvisX(chain.pivotPx(), pelvisPivotY, torsoPitchDeg),
+                GiantessKinematics.rotateAroundPelvisX(chain.midJointPx(), pelvisPivotY, torsoPitchDeg),
+                GiantessKinematics.rotateAroundPelvisX(chain.endPosPx(), pelvisPivotY, torsoPitchDeg)
+        );
     }
 
     private void updateSegmentedLimb(GiantessKinematics.LimbChainPx chain,
@@ -897,7 +1225,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            return this.giantess.isInWater()
+            return this.giantess.getClimbState() == CLIMB_NONE
+                    && this.giantess.isInWater()
                     && this.giantess.getFluidHeight(FluidTags.WATER) > this.giantess.getGiantessScale() * 0.85D;
         }
 
@@ -927,7 +1256,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            return this.giantess.getGrabState() == GRAB_IDLE && this.giantess.commandGotoTarget != null;
+            return this.giantess.getGrabState() == GRAB_IDLE
+                    && this.giantess.getClimbState() == CLIMB_NONE
+                    && this.giantess.commandGotoTarget != null;
         }
 
         @Override
@@ -963,7 +1294,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            if (this.giantess.getGrabState() != GRAB_IDLE || this.giantess.commandGotoTarget != null) {
+            if (this.giantess.getGrabState() != GRAB_IDLE
+                    || this.giantess.getClimbState() != CLIMB_NONE
+                    || this.giantess.commandGotoTarget != null) {
                 return false;
             }
             Player target = this.giantess.getFollowPlayer();
@@ -976,7 +1309,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canContinueToUse() {
-            if (this.giantess.getGrabState() != GRAB_IDLE || this.giantess.commandGotoTarget != null) {
+            if (this.giantess.getGrabState() != GRAB_IDLE
+                    || this.giantess.getClimbState() != CLIMB_NONE
+                    || this.giantess.commandGotoTarget != null) {
                 return false;
             }
             Player target = this.giantess.getFollowPlayer();
@@ -1018,6 +1353,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         @Override
         public boolean canUse() {
             if (this.giantess.getGrabState() != GRAB_IDLE
+                    || this.giantess.getClimbState() != CLIMB_NONE
                     || this.giantess.followPlayerUuid != null
                     || this.giantess.commandGotoTarget != null) {
                 return false;
@@ -1041,6 +1377,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         @Override
         public boolean canContinueToUse() {
             return this.giantess.getGrabState() == GRAB_IDLE
+                    && this.giantess.getClimbState() == CLIMB_NONE
                     && this.giantess.followPlayerUuid == null
                     && this.giantess.commandGotoTarget == null
                     && this.wanderTarget != null

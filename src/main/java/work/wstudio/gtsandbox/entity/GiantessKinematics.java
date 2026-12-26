@@ -198,13 +198,14 @@ public final class GiantessKinematics {
         // 2. 将目标差值逆旋回未外展前的矢状面 (x ≈ 0)
         Vec3 planeDiff = rotateZGeo(diff, -upperRotZDeg);
         double forward = -planeDiff.z;
-        double down = -planeDiff.y;
+        // 解剖学安全护栏：脚部绝不允许被地形拉扯到高于胯部（防止深坑卡滞时双腿向上畸形折叠进胸腔）
+        double down = Math.max(2.4D, -planeDiff.y);
         double planeDist = Math.hypot(forward, down);
         if (planeDist < 1.0E-4D) {
             return new LegIKResult(0.0F, upperRotZDeg, 0.0F);
         }
 
-        double minReach = Math.abs(upperLen - lowerLen) + 1.4D;
+        double minReach = Math.max(Math.abs(upperLen - lowerLen) + 1.4D, 2.6D);
         double maxReach = upperLen + lowerLen - 0.03D;
         double dist = Mth.clamp(planeDist, minReach, maxReach);
 
@@ -269,6 +270,20 @@ public final class GiantessKinematics {
         Vec3 endPos = midJoint.add(lowerVec);
 
         return new LimbChainPx(pivotPx, midJoint, endPos);
+    }
+
+    /**
+     * 绕骨盆枢轴 (0, pelvisPivotY, 0) 做躯干俯仰旋转（匹配 GeckoLib torso.setRotX(torsoRotXDeg * DEG_TO_RAD)）：
+     * - torsoRotXDeg < 0 表示躯干向前倾（向 -Z 方向倾斜）；
+     * - 传入 -torsoRotXDeg 可将模型空间目标点转换进躯干局部空间，供双手 IK 在前倾时仍零误差贴合世界坐标。
+     */
+    public static Vec3 rotateAroundPelvisX(Vec3 ptPx, double pelvisPivotY, float torsoRotXDeg) {
+        if (Math.abs(torsoRotXDeg) < 1.0E-3F) {
+            return ptPx;
+        }
+        Vec3 rel = new Vec3(ptPx.x, ptPx.y - pelvisPivotY, ptPx.z);
+        Vec3 rotated = rotateX(rel, torsoRotXDeg);
+        return new Vec3(rotated.x, rotated.y + pelvisPivotY, rotated.z);
     }
 
     /**
