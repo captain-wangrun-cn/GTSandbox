@@ -31,6 +31,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
 import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
+import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
 
 // The value here should match an entry in the META-INF/mods.toml file
@@ -60,8 +62,13 @@ public class Gtsandbox {
     public static final RegistryObject<Item> GIANTESS_DUMMY_SPAWN_EGG = ITEMS.register("giantess_dummy_spawn_egg",
             () -> new ForgeSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties()));
 
+    // 巨大娘控制终端：快速执行行为 + 指定目标 + 管理已放置实体（体型/TP/删除/音效）
+    public static final RegistryObject<Item> GIANTESS_CONTROLLER = ITEMS.register("giantess_controller",
+            () -> new GiantessControllerItem(new Item.Properties().stacksTo(1)));
+
     // Creates a creative tab with the id "gtsandbox:example_tab" for the example item, that is placed after the combat tab
-    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder().withTabsBefore(CreativeModeTabs.COMBAT).icon(() -> GIANTESS_DUMMY_SPAWN_EGG.get().getDefaultInstance()).displayItems((parameters, output) -> {
+    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder().withTabsBefore(CreativeModeTabs.COMBAT).icon(() -> GIANTESS_CONTROLLER.get().getDefaultInstance()).displayItems((parameters, output) -> {
+        output.accept(GIANTESS_CONTROLLER.get());
         output.accept(GIANTESS_DUMMY_SPAWN_EGG.get());
         output.accept(EXAMPLE_ITEM.get());
     }).build());
@@ -92,21 +99,15 @@ public class Gtsandbox {
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
-        // Some common setup code
-        LOGGER.info("HELLO FROM COMMON SETUP");
-        LOGGER.info("DIRT BLOCK >> {}", ForgeRegistries.BLOCKS.getKey(Blocks.DIRT));
-
-        if (Config.logDirtBlock) LOGGER.info("DIRT BLOCK >> {}", ForgeRegistries.BLOCKS.getKey(Blocks.DIRT));
-
-        LOGGER.info(Config.magicNumberIntroduction + Config.magicNumber);
-
-        Config.items.forEach((item) -> LOGGER.info("ITEM >> {}", item.toString()));
+        event.enqueueWork(ModNetwork::register);
+        LOGGER.info("GTSandbox common setup & network channel registered");
     }
 
     // Add the example block item to the building blocks tab
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS) event.accept(EXAMPLE_BLOCK_ITEM);
         if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) event.accept(GIANTESS_DUMMY_SPAWN_EGG);
+        if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) event.accept(GIANTESS_CONTROLLER);
     }
 
     // You can use SubscribeEvent and let the Event Bus discover methods to call

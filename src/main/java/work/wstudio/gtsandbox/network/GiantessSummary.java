@@ -1,0 +1,71 @@
+package work.wstudio.gtsandbox.network;
+
+import net.minecraft.network.FriendlyByteBuf;
+
+import java.util.UUID;
+
+/**
+ * 服务端同步给控制终端 GUI 的单个巨大娘实体快照。
+ */
+public record GiantessSummary(
+        UUID uuid,
+        String label,
+        float scale,
+        float soundScale,
+        double x,
+        double y,
+        double z,
+        double distance,
+        boolean following,
+        boolean hasGoto,
+        int grabState,
+        int climbState
+) {
+    public void write(FriendlyByteBuf buf) {
+        buf.writeUUID(this.uuid);
+        buf.writeUtf(this.label, 64);
+        buf.writeFloat(this.scale);
+        buf.writeFloat(this.soundScale);
+        buf.writeDouble(this.x);
+        buf.writeDouble(this.y);
+        buf.writeDouble(this.z);
+        buf.writeDouble(this.distance);
+        buf.writeBoolean(this.following);
+        buf.writeBoolean(this.hasGoto);
+        buf.writeVarInt(this.grabState);
+        buf.writeVarInt(this.climbState);
+    }
+
+    public static GiantessSummary read(FriendlyByteBuf buf) {
+        return new GiantessSummary(
+                buf.readUUID(),
+                buf.readUtf(64),
+                buf.readFloat(),
+                buf.readFloat(),
+                buf.readDouble(),
+                buf.readDouble(),
+                buf.readDouble(),
+                buf.readDouble(),
+                buf.readBoolean(),
+                buf.readBoolean(),
+                buf.readVarInt(),
+                buf.readVarInt()
+        );
+    }
+
+    public String getStatusText() {
+        if (this.climbState != 0) {
+            return "攀爬中";
+        }
+        if (this.grabState != 0) {
+            return "抓取中";
+        }
+        if (this.hasGoto) {
+            return "前往中";
+        }
+        if (this.following) {
+            return "跟随中";
+        }
+        return "待机";
+    }
+}

@@ -273,17 +273,35 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 绕骨盆枢轴 (0, pelvisPivotY, 0) 做躯干俯仰旋转（匹配 GeckoLib torso.setRotX(torsoRotXDeg * DEG_TO_RAD)）：
-     * - torsoRotXDeg < 0 表示躯干向前倾（向 -Z 方向倾斜）；
-     * - 传入 -torsoRotXDeg 可将模型空间目标点转换进躯干局部空间，供双手 IK 在前倾时仍零误差贴合世界坐标。
+     * 绕骨盆枢轴 (0, pelvisPivotY, 0) 做躯干 3D 俯仰+侧倾旋转（严格匹配 GeckoLib R_z(roll) * R_x(pitch)）：
+     * - torsoPitchDeg < 0：躯干前倾（上坡/奔跑/撑地）；> 0：后仰（下坡制动）
+     * - torsoRollDeg  > 0：躯干向模型左侧 (+X) 倾斜；< 0：向右侧 (-X) 倾斜
      */
-    public static Vec3 rotateAroundPelvisX(Vec3 ptPx, double pelvisPivotY, float torsoRotXDeg) {
-        if (Math.abs(torsoRotXDeg) < 1.0E-3F) {
+    public static Vec3 rotateAroundPelvis(Vec3 ptPx, double pelvisPivotY,
+                                          float torsoPitchDeg, float torsoRollDeg) {
+        if (Math.abs(torsoPitchDeg) < 1.0E-3F && Math.abs(torsoRollDeg) < 1.0E-3F) {
             return ptPx;
         }
         Vec3 rel = new Vec3(ptPx.x, ptPx.y - pelvisPivotY, ptPx.z);
-        Vec3 rotated = rotateX(rel, torsoRotXDeg);
+        Vec3 rotated = rotateZGeo(rotateX(rel, torsoPitchDeg), torsoRollDeg);
         return new Vec3(rotated.x, rotated.y + pelvisPivotY, rotated.z);
+    }
+
+    /**
+     * rotateAroundPelvis 的精确逆变换（R_x(-pitch) * R_z(-roll)），用于把世界目标点转入躯干局部空间做零误差双手 IK。
+     */
+    public static Vec3 inverseRotateAroundPelvis(Vec3 ptPx, double pelvisPivotY,
+                                                 float torsoPitchDeg, float torsoRollDeg) {
+        if (Math.abs(torsoPitchDeg) < 1.0E-3F && Math.abs(torsoRollDeg) < 1.0E-3F) {
+            return ptPx;
+        }
+        Vec3 rel = new Vec3(ptPx.x, ptPx.y - pelvisPivotY, ptPx.z);
+        Vec3 unrotated = rotateX(rotateZGeo(rel, -torsoRollDeg), -torsoPitchDeg);
+        return new Vec3(unrotated.x, unrotated.y + pelvisPivotY, unrotated.z);
+    }
+
+    public static Vec3 rotateAroundPelvisX(Vec3 ptPx, double pelvisPivotY, float torsoRotXDeg) {
+        return rotateAroundPelvis(ptPx, pelvisPivotY, torsoRotXDeg, 0.0F);
     }
 
     /**

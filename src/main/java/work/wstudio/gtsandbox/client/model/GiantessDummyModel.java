@@ -39,27 +39,45 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
                                     AnimationState<GiantessDummyEntity> animationState) {
         super.setCustomAnimations(animatable, instanceId, animationState);
 
-        // 1. 头部注视（LookAt）
+        float torsoPitchDeg = animatable.getTorsoPitchDeg();
+        float torsoRollDeg = animatable.getTorsoRollDeg();
+
+        // 1. 头部注视（LookAt）与「行走低头观察地面落脚点」平滑融合
+        //    注意：GeckoLib EntityModelData.headPitch 已取反，负角为低头；netHeadYaw 正角为向左看
         CoreGeoBone head = this.getAnimationProcessor().getBone("head");
         if (head != null) {
             EntityModelData entityData = animationState.getData(DataTickets.ENTITY_MODEL_DATA);
-            if (entityData != null) {
-                head.setRotX(entityData.headPitch() * Mth.DEG_TO_RAD);
-                head.setRotY(entityData.netHeadYaw() * Mth.DEG_TO_RAD);
-            }
+            float basePitchDeg = entityData != null ? entityData.headPitch() : 0.0F;
+            float baseYawDeg = entityData != null ? entityData.netHeadYaw() : 0.0F;
+
+            float watchW = animatable.getGrabState() == GiantessDummyEntity.GRAB_IDLE
+                    && animatable.getClimbState() == GiantessDummyEntity.CLIMB_NONE
+                    ? animatable.getHeadWatchWeight() : 0.0F;
+            float watchPitchDeg = Mth.clamp(-animatable.getHeadWatchPitchDeg() - torsoPitchDeg * 0.45F, -62.0F, 28.0F);
+            float watchYawDeg = animatable.getHeadWatchYawDeg();
+
+            float finalHeadPitch = Mth.lerp(watchW, basePitchDeg, watchPitchDeg);
+            float finalHeadYaw = Mth.lerp(watchW, baseYawDeg, watchYawDeg);
+
+            head.setRotX(finalHeadPitch * Mth.DEG_TO_RAD);
+            head.setRotY(finalHeadYaw * Mth.DEG_TO_RAD);
+            // 轻微抵消躯干侧倾，保持头部水平感（真人前庭稳定反射）
+            head.setRotZ(-torsoRollDeg * 0.45F * Mth.DEG_TO_RAD);
         }
 
-        // 2. 骨盆地形高度跟随 + 躯干前倾俯仰（双手撑地脱困 / 后续奔跑前倾统一通道）
+        // 2. 骨盆地形高度跟随 + 支撑脚侧向重心转移 + 躯干平衡俯仰/侧倾
         CoreGeoBone pelvis = this.getAnimationProcessor().getBone("pelvis");
         if (pelvis != null) {
+            pelvis.setPosX(pelvis.getPosX() + animatable.getPelvisShiftXPx());
             pelvis.setPosY(pelvis.getPosY() + animatable.getPelvisOffsetPx());
         }
         CoreGeoBone torso = this.getAnimationProcessor().getBone("torso");
         if (torso != null) {
-            torso.setRotX(torso.getRotX() + animatable.getTorsoPitchDeg() * Mth.DEG_TO_RAD);
+            torso.setRotX(torso.getRotX() + torsoPitchDeg * Mth.DEG_TO_RAD);
+            torso.setRotZ(torso.getRotZ() + torsoRollDeg * Mth.DEG_TO_RAD);
         }
 
-        // 3. 双脚分立 3D 下肢 2-Bone Leg IK 实时覆盖（含外展分腿 rotZ 与屈膝 rotX，渲染与碰撞箱严格统一）
+        // 3. 双脚分立 3D 下肢 2-Bone Leg IK 实时覆盖
         CoreGeoBone leftLegUpper = this.getAnimationProcessor().getBone("left_leg_upper");
         CoreGeoBone leftLegLower = this.getAnimationProcessor().getBone("left_leg_lower");
         if (leftLegUpper != null) {
@@ -86,46 +104,49 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             rightLegLower.setRotZ(0.0F);
         }
 
-        // 4. 左臂：步态反相摆臂 与 2-Bone Arm IK（双手撑地脱困等）按权重平滑混合
         float armSwing = animatable.getArmSwingFactor();
+        float bal = animatable.getBalanceArmLevel();
+
+        // 4. 左臂：步态反相摆臂 + 崎岖坡面张臂平衡 与 2-Bone Arm IK 按权重融合（与 21 碰撞箱公式 100% 统一）
         CoreGeoBone leftArmUpper = this.getAnimationProcessor().getBone("left_arm_upper");
         CoreGeoBone leftArmLower = this.getAnimationProcessor().getBone("left_arm_lower");
         float leftIkWeight = animatable.getLeftArmIkWeight();
         if (leftArmUpper != null) {
-            float walkRotX = leftArmUpper.getRotX() + (-22.0F * armSwing) * Mth.DEG_TO_RAD;
+            float walkRotX = (-22.0F * armSwing + 18.0F * bal) * Mth.DEG_TO_RAD;
+            float walkRotZ = -(3.0F + 38.0F * bal + 6.0F * Math.max(0.0F, -armSwing) * bal) * Mth.DEG_TO_RAD;
             float targetRotX = animatable.getLeftArmIkUpperRotX() * Mth.DEG_TO_RAD;
             float targetRotY = -animatable.getLeftArmIkUpperRotY() * Mth.DEG_TO_RAD;
-            leftArmUpper.setRotX(Mth.lerp(leftIkWeight, walkRotX, targetRotX));
-            leftArmUpper.setRotY(Mth.lerp(leftIkWeight, leftArmUpper.getRotY(), targetRotY));
-            leftArmUpper.setRotZ(Mth.lerp(leftIkWeight, leftArmUpper.getRotZ(), 0.0F));
+            leftArmUpper.setRotX(Mth.lerp(leftIkWeight, leftArmUpper.getRotX() + walkRotX, targetRotX));
+            leftArmUpper.setRotY(Mth.lerp(leftIkWeight, 0.0F, targetRotY));
+            leftArmUpper.setRotZ(Mth.lerp(leftIkWeight, walkRotZ, 0.0F));
         }
         if (leftArmLower != null) {
-            float walkLowerRotX = (8.0F + 14.0F * Math.max(0.0F, -armSwing)) * Mth.DEG_TO_RAD;
+            float walkLowerRotX = (8.0F + 14.0F * Math.max(0.0F, -armSwing) + 18.0F * bal) * Mth.DEG_TO_RAD;
             float targetLowerRotX = animatable.getLeftArmIkLowerRotX() * Mth.DEG_TO_RAD;
             leftArmLower.setRotX(Mth.lerp(leftIkWeight, walkLowerRotX, targetLowerRotX));
-            leftArmLower.setRotY(Mth.lerp(leftIkWeight, leftArmLower.getRotY(), 0.0F));
-            leftArmLower.setRotZ(Mth.lerp(leftIkWeight, leftArmLower.getRotZ(), 0.0F));
+            leftArmLower.setRotY(0.0F);
+            leftArmLower.setRotZ(0.0F);
         }
 
-        // 5. 右臂：步态反相摆臂 与 2-Bone Arm IK 按权重平滑混合
+        // 5. 右臂：步态反相摆臂 + 崎岖坡面张臂平衡 与 2-Bone Arm IK 按权重融合
         CoreGeoBone rightUpper = this.getAnimationProcessor().getBone("right_arm_upper");
         CoreGeoBone rightLower = this.getAnimationProcessor().getBone("right_arm_lower");
         float ikWeight = animatable.getRightArmIkWeight();
         if (rightUpper != null) {
-            float walkRotX = rightUpper.getRotX() + (22.0F * armSwing) * Mth.DEG_TO_RAD;
+            float walkRotX = (22.0F * armSwing + 18.0F * bal) * Mth.DEG_TO_RAD;
+            float walkRotZ = (3.0F + 38.0F * bal + 6.0F * Math.max(0.0F, armSwing) * bal) * Mth.DEG_TO_RAD;
             float targetRotX = animatable.getRightArmIkUpperRotX() * Mth.DEG_TO_RAD;
-            // GeckoLib 加载模型时对 X 轴取反，传入骨骼的 rotY 需取反以与世界坐标严格重合
             float targetRotY = -animatable.getRightArmIkUpperRotY() * Mth.DEG_TO_RAD;
-            rightUpper.setRotX(Mth.lerp(ikWeight, walkRotX, targetRotX));
-            rightUpper.setRotY(Mth.lerp(ikWeight, rightUpper.getRotY(), targetRotY));
-            rightUpper.setRotZ(Mth.lerp(ikWeight, rightUpper.getRotZ(), 0.0F));
+            rightUpper.setRotX(Mth.lerp(ikWeight, rightUpper.getRotX() + walkRotX, targetRotX));
+            rightUpper.setRotY(Mth.lerp(ikWeight, 0.0F, targetRotY));
+            rightUpper.setRotZ(Mth.lerp(ikWeight, walkRotZ, 0.0F));
         }
         if (rightLower != null) {
-            float walkLowerRotX = (8.0F + 14.0F * Math.max(0.0F, armSwing)) * Mth.DEG_TO_RAD;
+            float walkLowerRotX = (8.0F + 14.0F * Math.max(0.0F, armSwing) + 18.0F * bal) * Mth.DEG_TO_RAD;
             float targetLowerRotX = animatable.getRightArmIkLowerRotX() * Mth.DEG_TO_RAD;
             rightLower.setRotX(Mth.lerp(ikWeight, walkLowerRotX, targetLowerRotX));
-            rightLower.setRotY(Mth.lerp(ikWeight, rightLower.getRotY(), 0.0F));
-            rightLower.setRotZ(Mth.lerp(ikWeight, rightLower.getRotZ(), 0.0F));
+            rightLower.setRotY(0.0F);
+            rightLower.setRotZ(0.0F);
         }
     }
 }
