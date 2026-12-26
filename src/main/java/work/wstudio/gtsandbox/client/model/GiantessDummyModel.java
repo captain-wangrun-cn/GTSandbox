@@ -55,13 +55,13 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             pelvis.setPosY(pelvis.getPosY() + animatable.getPelvisOffsetPx());
         }
 
-        // 3. 双脚分立下肢 2-Bone Leg IK 实时覆盖（视觉双腿与物理碰撞箱、真实地面落脚点严格统一）
+        // 3. 双脚分立 3D 下肢 2-Bone Leg IK 实时覆盖（含外展分腿 rotZ 与屈膝 rotX，渲染与碰撞箱严格统一）
         CoreGeoBone leftLegUpper = this.getAnimationProcessor().getBone("left_leg_upper");
         CoreGeoBone leftLegLower = this.getAnimationProcessor().getBone("left_leg_lower");
         if (leftLegUpper != null) {
             leftLegUpper.setRotX(animatable.getLeftLegUpperRotX() * Mth.DEG_TO_RAD);
             leftLegUpper.setRotY(0.0F);
-            leftLegUpper.setRotZ(0.0F);
+            leftLegUpper.setRotZ(animatable.getLeftLegUpperRotZ() * Mth.DEG_TO_RAD);
         }
         if (leftLegLower != null) {
             leftLegLower.setRotX(animatable.getLeftLegLowerRotX() * Mth.DEG_TO_RAD);
@@ -74,7 +74,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (rightLegUpper != null) {
             rightLegUpper.setRotX(animatable.getRightLegUpperRotX() * Mth.DEG_TO_RAD);
             rightLegUpper.setRotY(0.0F);
-            rightLegUpper.setRotZ(0.0F);
+            rightLegUpper.setRotZ(animatable.getRightLegUpperRotZ() * Mth.DEG_TO_RAD);
         }
         if (rightLegLower != null) {
             rightLegLower.setRotX(animatable.getRightLegLowerRotX() * Mth.DEG_TO_RAD);

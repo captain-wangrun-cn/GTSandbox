@@ -8,19 +8,16 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 巨大娘双端一致的正向/逆向运动学（FK / 2-Bone Arm & Leg IK）、多段骨骼采样与避障计算器。
+ * 巨大娘双端一致的正向/逆向运动学（FK / 3D 2-Bone Arm & Leg IK）、多段骨骼采样与避障计算器。
  *
  * 坐标系严格对齐 Minecraft 右手系与 GeckoLib 4 骨骼矩阵（R_z * R_y * R_x）：
  * - 模型局部坐标（px）：脚底中心为原点，+X = 模型左侧，+Y = 上方，-Z = 模型正前方
- * - Minecraft 实体 yBodyRot = 0 时面朝 +Z（南）：
- *     forward = (-sin(yaw), 0,  cos(yaw))   对应模型 -Z
- *     left    = ( cos(yaw), 0,  sin(yaw))   对应模型 +X
- *     up      = ( 0,        1,  0       )   对应模型 +Y
- * - GeckoLib 旋转角正方向（右手螺旋）：
+ * - GeckoLib 旋转角约定（直接匹配 CoreGeoBone.setRotX/Y/Z）：
  *     rotX > 0：将下垂肢体 (0, -1, 0) 向模型正前方 (-Z) 抬起
  *       - 手肘向前屈：lowerRotX > 0
  *       - 膝盖向后弯：lowerRotX < 0
- *     rotY > 0：在 .geo 局部坐标中将 -Z 转向 -X（模型右侧）；传入 GeckoLib 骨骼时需取反 (-rotY)
+ *     rotZ > 0：将下垂肢体向模型右侧 (-X) 外展；rotZ < 0 向模型左侧 (+X) 外展
+ *     rotY > 0：在 .geo 局部坐标中将 -Z 转向 -X；传入 GeckoLib 骨骼时取反 (-rotY)
  */
 public final class GiantessKinematics {
 
@@ -35,19 +32,16 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 下肢 2-Bone Leg IK 解算结果（角度制，膝盖向前凸、小腿向后弯）。
+     * 3D 下肢 2-Bone Leg IK 解算结果（支持双腿横向岔开外展 rotZ + 前后高抬腿深屈膝 rotX）。
      */
-    public record LegIKResult(float upperRotXDeg, float lowerRotXDeg) {
-        public static final LegIKResult ZERO = new LegIKResult(0.0F, 0.0F);
+    public record LegIKResult(float upperRotXDeg, float upperRotZDeg, float lowerRotXDeg) {
+        public static final LegIKResult ZERO = new LegIKResult(0.0F, 0.0F, 0.0F);
     }
 
     /**
      * 双段肢体正向运动学结果：提供上段起止点与下段起止点，用于沿骨骼多段采样细化碰撞箱。
      */
     public record LimbChainPx(Vec3 pivotPx, Vec3 midJointPx, Vec3 endPosPx) {
-        /**
-         * 沿骨骼段 (start -> end) 在插值系数 t ∈ [0, 1] 处采样，并返回高度为 boxHeightPx 的碰撞箱底面中心（px）。
-         */
         public static Vec3 sampleSegmentBottomPx(Vec3 startPx, Vec3 endPx, double t, double boxHeightPx) {
             Vec3 center = startPx.lerp(endPx, t);
             return new Vec3(center.x, center.y - boxHeightPx * 0.5D, center.z);
@@ -78,7 +72,7 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 世界坐标 -> 模型局部像素坐标 (pxX, pxY, pxZ)（modelPxToWorld 的精确逆变换）。
+     * 世界坐标 -> 模型局部像素坐标 (pxX, pxY, pxZ)。
      */
     public static Vec3 worldToModelPx(GiantessDummyEntity entity, Vec3 worldPos) {
         double unit = entity.getGiantessScale() / 16.0D;
@@ -124,7 +118,22 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 上肢双骨骼逆向运动学（2-Bone Arm IK）：手肘自然向前屈（lowerRotX > 0）。
+     * 匹配 GeckoLib bone.setRotZ(deg * DEG_TO_RAD) 的 .geo 局部空间 Z 轴旋转：
+     * 因 GeckoLib 加载模型时将 X 取反，正角将下垂向量 (0, -L, 0) 转向 -X（模型右侧），负角转向 +X（模型左侧）。
+     */
+    public static Vec3 rotateZGeo(Vec3 v, float deg) {
+        float rad = deg * Mth.DEG_TO_RAD;
+        double cos = Mth.cos(rad);
+        double sin = Mth.sin(rad);
+        return new Vec3(
+                v.x * cos + v.y * sin,
+                -v.x * sin + v.y * cos,
+                v.z
+        );
+    }
+
+    /**
+     * 上肢 2-Bone Arm IK（手肘向前屈 lowerRotX > 0）。
      */
     public static ArmIKResult solveArm2BoneIK(Vec3 shoulderPx, Vec3 targetPx, double upperLen, double lowerLen) {
         Vec3 diff = targetPx.subtract(shoulderPx);
@@ -164,21 +173,40 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 下肢双骨骼逆向运动学（2-Bone Leg IK，在 Y-Z 矢状面解算）：
-     * 大腿向前抬 (+alpha)，膝盖向前凸，小腿向后自然屈膝 (-elbow/kneeBend)，严格零误差落脚。
+     * 3D 下肢 2-Bone Leg IK（严格匹配 GeckoLib R_z * R_x 骨骼层级）：
+     * - 根据脚底目标相对胯部的横向偏移 diff.x 计算自然外展/分腿角 upperRotZDeg；
+     * - 再将目标逆转回腿部矢状面解算大腿前抬 (+alpha) 与膝盖深屈 (-kneeBend)。
+     *
+     * @param isLeftLeg true 表示左腿（+X 侧，向外岔开为负 rotZ），false 表示右腿（-X 侧，向外岔开为正 rotZ）
      */
-    public static LegIKResult solveLeg2BoneIK(Vec3 hipPx, Vec3 footTargetPx, double upperLen, double lowerLen) {
+    public static LegIKResult solveLeg2BoneIK(Vec3 hipPx, Vec3 footTargetPx,
+                                              double upperLen, double lowerLen, boolean isLeftLeg) {
         Vec3 diff = footTargetPx.subtract(hipPx);
-        double forward = -diff.z;
-        double down = -diff.y;
-        double rawDist = Math.hypot(forward, down);
+        double rawDist = diff.length();
         if (rawDist < 1.0E-4D) {
             return LegIKResult.ZERO;
         }
 
+        // 1. 计算髋关节横向外展角 rotZ（让双腿在地形凹凸处可以自然分开各踩各的落脚点）
+        // 在 rotateZGeo(rotZ) 下，下垂点 (0, -r) -> (r * (-sin), -r * cos)，故 rotZ = atan2(-dx, -dy)
+        float rawRotZ = (float) Math.toDegrees(Math.atan2(-diff.x, Math.max(2.0D, -diff.y)));
+        // 限制外展最大 34°、内收最大 8°，既能明显岔开踩不同岩石，又绝不交叉穿模
+        float upperRotZDeg = isLeftLeg
+                ? Mth.clamp(rawRotZ, -34.0F, 8.0F)
+                : Mth.clamp(rawRotZ, -8.0F, 34.0F);
+
+        // 2. 将目标差值逆旋回未外展前的矢状面 (x ≈ 0)
+        Vec3 planeDiff = rotateZGeo(diff, -upperRotZDeg);
+        double forward = -planeDiff.z;
+        double down = -planeDiff.y;
+        double planeDist = Math.hypot(forward, down);
+        if (planeDist < 1.0E-4D) {
+            return new LegIKResult(0.0F, upperRotZDeg, 0.0F);
+        }
+
         double minReach = Math.abs(upperLen - lowerLen) + 1.4D;
         double maxReach = upperLen + lowerLen - 0.03D;
-        double dist = Mth.clamp(rawDist, minReach, maxReach);
+        double dist = Mth.clamp(planeDist, minReach, maxReach);
 
         float baseAngleDeg = (float) Math.toDegrees(Math.atan2(forward, down));
 
@@ -190,11 +218,10 @@ public final class GiantessKinematics {
                 / (2.0D * upperLen * lowerLen), -1.0D, 1.0D);
         float kneeBendDeg = 180.0F - (float) Math.toDegrees(Math.acos(cosBeta));
 
-        // 放宽大腿高抬 (+135°) 与深屈膝 (-145°)，让跨越高坡时的屈膝动作更舒展有张力
         float upperRotXDeg = Mth.clamp(baseAngleDeg + alphaDeg, -75.0F, 135.0F);
         float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -145.0F, 0.0F);
 
-        return new LegIKResult(upperRotXDeg, lowerRotXDeg);
+        return new LegIKResult(upperRotXDeg, upperRotZDeg, lowerRotXDeg);
     }
 
     /**
@@ -228,16 +255,27 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 双段肢体正向运动学，返回完整骨骼链路 (pivot -> midJoint -> endPos)，供多段细化碰撞箱采样使用。
+     * 完整双段肢体正向运动学（严格对齐 GeckoLib R_z * R_y * R_x 骨骼层级）：
+     * - 上臂使用 upperRotX / upperRotY / 0
+     * - 下肢使用 upperRotX / 0 / upperRotZ
      */
     public static LimbChainPx solveLimbChain(Vec3 pivotPx, double upperLenPx, double lowerLenPx,
-                                             float upperRotXDeg, float upperRotYDeg, float lowerRotXDeg) {
-        Vec3 upperVec = rotateY(rotateX(new Vec3(0.0D, -upperLenPx, 0.0D), upperRotXDeg), upperRotYDeg);
+                                             float upperRotXDeg, float upperRotYDeg, float upperRotZDeg,
+                                             float lowerRotXDeg) {
+        Vec3 upperVec = rotateZGeo(rotateY(rotateX(new Vec3(0.0D, -upperLenPx, 0.0D), upperRotXDeg), upperRotYDeg), upperRotZDeg);
         Vec3 midJoint = pivotPx.add(upperVec);
 
-        Vec3 lowerVec = rotateY(rotateX(new Vec3(0.0D, -lowerLenPx, 0.0D), upperRotXDeg + lowerRotXDeg), upperRotYDeg);
+        Vec3 lowerVec = rotateZGeo(rotateY(rotateX(new Vec3(0.0D, -lowerLenPx, 0.0D), upperRotXDeg + lowerRotXDeg), upperRotYDeg), upperRotZDeg);
         Vec3 endPos = midJoint.add(lowerVec);
 
         return new LimbChainPx(pivotPx, midJoint, endPos);
+    }
+
+    /**
+     * 无外展重载（用于上肢）。
+     */
+    public static LimbChainPx solveLimbChain(Vec3 pivotPx, double upperLenPx, double lowerLenPx,
+                                             float upperRotXDeg, float upperRotYDeg, float lowerRotXDeg) {
+        return solveLimbChain(pivotPx, upperLenPx, lowerLenPx, upperRotXDeg, upperRotYDeg, 0.0F, lowerRotXDeg);
     }
 }

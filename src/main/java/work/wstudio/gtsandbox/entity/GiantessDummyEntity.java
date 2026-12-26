@@ -1,10 +1,16 @@
 package work.wstudio.gtsandbox.entity;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -25,6 +31,8 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
@@ -78,9 +86,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_LEFT_LEG_UPPER_ROT_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_LEG_UPPER_ROT_Z =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_LEFT_LEG_LOWER_ROT_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_RIGHT_LEG_UPPER_ROT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_LEG_UPPER_ROT_Z =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_RIGHT_LEG_LOWER_ROT_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
@@ -126,6 +138,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private Vec3 smoothedIkTargetWorld = null;
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
     private float appliedScale = -1.0F;
+    private double lastSupportGroundY = 0.0D;
+    private boolean supportGroundInitialized = false;
     @Nullable
     private UUID followPlayerUuid = null;
     @Nullable
@@ -193,8 +207,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_IK_LOWER_ROT_X, 0.0F);
         this.entityData.define(DATA_PELVIS_OFFSET_PX, 0.0F);
         this.entityData.define(DATA_LEFT_LEG_UPPER_ROT_X, 0.0F);
+        this.entityData.define(DATA_LEFT_LEG_UPPER_ROT_Z, 0.0F);
         this.entityData.define(DATA_LEFT_LEG_LOWER_ROT_X, 0.0F);
         this.entityData.define(DATA_RIGHT_LEG_UPPER_ROT_X, 0.0F);
+        this.entityData.define(DATA_RIGHT_LEG_UPPER_ROT_Z, 0.0F);
         this.entityData.define(DATA_RIGHT_LEG_LOWER_ROT_X, 0.0F);
         this.entityData.define(DATA_ARM_SWING, 0.0F);
     }
@@ -254,13 +270,22 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Override
     public void travel(Vec3 travelVector) {
         float scale = this.getGiantessScale();
-        if (this.isInWater() && this.getFluidHeight(FluidTags.WATER) < scale * 0.85D) {
+        boolean deepWater = this.isInWater() && this.getFluidHeight(FluidTags.WATER) >= scale * 0.85D;
+
+        if (this.isInWater() && !deepWater) {
             Vec3 motion = this.getDeltaMovement();
-            this.move(MoverType.SELF, motion);
-            double nextY = this.onGround() ? 0.0D : (motion.y - 0.08D) * 0.98D;
+            // 浅海涉水屏蔽向上弹射与水阻力
+            double safeVy = Math.min(motion.y, 0.0D);
+            this.move(MoverType.SELF, new Vec3(motion.x, safeVy, motion.z));
+            double nextY = this.onGround() ? 0.0D : (safeVy - 0.08D) * 0.98D;
             this.setDeltaMovement(motion.x * 0.86D, nextY, motion.z * 0.86D);
             this.calculateEntityAnimation(false);
             return;
+        }
+        if (!deepWater && this.getDeltaMovement().y > 0.05D) {
+            // 陆地行走严禁异常向上弹起，保持千吨厚重贴地感
+            Vec3 m = this.getDeltaMovement();
+            this.setDeltaMovement(m.x, 0.0D, m.z);
         }
         super.travel(travelVector);
     }
@@ -377,6 +402,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_LEFT_LEG_UPPER_ROT_X);
     }
 
+    public float getLeftLegUpperRotZ() {
+        return this.entityData.get(DATA_LEFT_LEG_UPPER_ROT_Z);
+    }
+
     public float getLeftLegLowerRotX() {
         return this.entityData.get(DATA_LEFT_LEG_LOWER_ROT_X);
     }
@@ -385,8 +414,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_RIGHT_LEG_UPPER_ROT_X);
     }
 
+    public float getRightLegUpperRotZ() {
+        return this.entityData.get(DATA_RIGHT_LEG_UPPER_ROT_Z);
+    }
+
     public float getRightLegLowerRotX() {
         return this.entityData.get(DATA_RIGHT_LEG_LOWER_ROT_X);
+    }
+
+    public double getSupportGroundY() {
+        return this.supportGroundInitialized ? this.lastSupportGroundY : this.getY();
     }
 
     public float getArmSwingFactor() {
@@ -537,12 +574,51 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     private void tickBipedalGaitServer() {
         BipedalGaitController.GaitPose pose = this.gaitController.tick(this);
+        this.lastSupportGroundY = pose.supportGroundY();
+        this.supportGroundInitialized = true;
+
         this.entityData.set(DATA_PELVIS_OFFSET_PX, pose.pelvisOffsetPx());
         this.entityData.set(DATA_LEFT_LEG_UPPER_ROT_X, pose.leftUpperRotX());
+        this.entityData.set(DATA_LEFT_LEG_UPPER_ROT_Z, pose.leftUpperRotZ());
         this.entityData.set(DATA_LEFT_LEG_LOWER_ROT_X, pose.leftLowerRotX());
         this.entityData.set(DATA_RIGHT_LEG_UPPER_ROT_X, pose.rightUpperRotX());
+        this.entityData.set(DATA_RIGHT_LEG_UPPER_ROT_Z, pose.rightUpperRotZ());
         this.entityData.set(DATA_RIGHT_LEG_LOWER_ROT_X, pose.rightLowerRotX());
         this.entityData.set(DATA_ARM_SWING, pose.armSwingFactor());
+
+        if (pose.landedFootPos() != null) {
+            this.emitHeavyFootstepFeedback(pose.landedFootPos());
+        }
+    }
+
+    /**
+     * 巨脚踩实地面瞬间触发低沉厚重的脚步声与落脚扬尘粒子，强化千吨重量感。
+     */
+    private void emitHeavyFootstepFeedback(Vec3 footPos) {
+        if (!(this.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        float scale = this.getGiantessScale();
+        BlockPos below = BlockPos.containing(footPos.x, footPos.y - 0.3D, footPos.z);
+        BlockState groundState = serverLevel.getBlockState(below);
+        if (groundState.isAir()) {
+            groundState = Blocks.STONE.defaultBlockState();
+        }
+
+        float volume = Mth.clamp(0.8F + scale * 0.055F, 0.8F, 3.6F);
+        float pitch = Mth.clamp(0.62F - scale * 0.0065F, 0.28F, 0.62F);
+        serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                SoundEvents.GENERIC_BIG_FALL, SoundSource.NEUTRAL, volume, pitch);
+        serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
+                groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume * 0.85F, pitch);
+
+        int count = Mth.clamp(Math.round(scale * 0.65F), 6, 36);
+        double spread = Mth.clamp(scale * 0.09D, 0.5D, 4.0D);
+        serverLevel.sendParticles(
+                new BlockParticleOption(ParticleTypes.BLOCK, groundState),
+                footPos.x, footPos.y + 0.15D, footPos.z,
+                count, spread, 0.25D, spread, 0.15D
+        );
     }
 
     private void tickGrabSystemServer() {
@@ -670,14 +746,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         GiantessKinematics.LimbChainPx leftLeg = GiantessKinematics.solveLimbChain(
                 new Vec3(2.0D, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D,
-                this.getLeftLegUpperRotX(), 0.0F, this.getLeftLegLowerRotX());
+                this.getLeftLegUpperRotX(), 0.0F, this.getLeftLegUpperRotZ(), this.getLeftLegLowerRotX());
         updateSegmentedLimb(leftLeg,
                 this.partLeftLegUpperA, this.partLeftLegUpperB,
                 this.partLeftLegLowerA, this.partLeftLegLowerB);
 
         GiantessKinematics.LimbChainPx rightLeg = GiantessKinematics.solveLimbChain(
                 new Vec3(-2.0D, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D,
-                this.getRightLegUpperRotX(), 0.0F, this.getRightLegLowerRotX());
+                this.getRightLegUpperRotX(), 0.0F, this.getRightLegUpperRotZ(), this.getRightLegLowerRotX());
         updateSegmentedLimb(rightLeg,
                 this.partRightLegUpperA, this.partRightLegUpperB,
                 this.partRightLegLowerA, this.partRightLegLowerB);
@@ -826,7 +902,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return;
             }
             double stopDist = Math.max(3.0D, this.giantess.getGiantessScale() * 0.25D);
-            boolean stillMoving = this.giantess.getMacroLocomotion().stepToward(this.giantess, target, stopDist, 1.0D);
+            boolean stillMoving = this.giantess.getMacroLocomotion().stepToward(
+                    this.giantess, target, stopDist, 1.0D, this.giantess.getSupportGroundY());
             if (!stillMoving) {
                 this.giantess.commandGotoTarget = null;
             }
@@ -878,7 +955,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             this.giantess.getLookControl().setLookAt(target, 30.0F, 70.0F);
             double stopDist = Math.max(5.0D, this.giantess.getGiantessScale() * 0.60D);
-            this.giantess.getMacroLocomotion().stepToward(this.giantess, target.position(), stopDist, 1.0D);
+            this.giantess.getMacroLocomotion().stepToward(
+                    this.giantess, target.position(), stopDist, 1.0D, this.giantess.getSupportGroundY());
         }
     }
 
@@ -936,7 +1014,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             this.moveTicks++;
             double stopDist = Math.max(3.5D, this.giantess.getGiantessScale() * 0.35D);
-            boolean moving = this.giantess.getMacroLocomotion().stepToward(this.giantess, this.wanderTarget, stopDist, 0.72D);
+            boolean moving = this.giantess.getMacroLocomotion().stepToward(
+                    this.giantess, this.wanderTarget, stopDist, 0.72D, this.giantess.getSupportGroundY());
             if (!moving) {
                 this.wanderTarget = null;
                 this.cooldownTicks = 80 + this.giantess.getRandom().nextInt(100);
