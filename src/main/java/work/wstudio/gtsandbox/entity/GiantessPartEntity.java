@@ -3,11 +3,14 @@ package work.wstudio.gtsandbox.entity;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
@@ -52,6 +55,11 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
     @Override
     public boolean hurt(DamageSource source, float amount) {
         return !this.isInvulnerableTo(source) && this.getParent().hurtFromPart(this, source, amount);
+    }
+
+    @Override
+    public InteractionResult interact(Player player, InteractionHand hand) {
+        return this.getParent().interact(player, hand);
     }
 
     @Override
@@ -117,6 +125,7 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
 
         AABB newBox = this.getBoundingBox();
         GiantessDummyEntity parent = this.getParent();
+        Entity grabbed = parent.getGrabbedEntity();
 
         // 1. 站立跟随（Delta Sync）：扫描站在旧顶面上的实体，随部件一起平移
         AABB topDetectBox = new AABB(
@@ -129,7 +138,7 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
         );
 
         List<Entity> riders = this.level().getEntities(this, topDetectBox,
-                e -> e != parent && !(e instanceof GiantessPartEntity) && !e.noPhysics);
+                e -> e != parent && e != grabbed && !(e instanceof GiantessPartEntity) && !e.noPhysics);
 
         for (Entity entity : riders) {
             if (entity.getY() >= oldBox.maxY - 0.30D) {
@@ -141,7 +150,7 @@ public class GiantessPartEntity extends PartEntity<GiantessDummyEntity> {
 
         // 2. 防卡墙/防穿模推离：扫描被新位置吞入的实体，沿移动方向或最短轴温和推出
         List<Entity> overlapping = this.level().getEntities(this, newBox,
-                e -> e != parent && !(e instanceof GiantessPartEntity) && !e.noPhysics);
+                e -> e != parent && e != grabbed && !(e instanceof GiantessPartEntity) && !e.noPhysics);
 
         for (Entity entity : overlapping) {
             if (riders.contains(entity)) {
