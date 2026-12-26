@@ -7,25 +7,23 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 平衡优先全身协调步态控制器（Balance-First Gait + 零抽搐站姿锁 + 平衡摆臂 + 低头看路）：
+ * 物理重心驱动（True CoM-Driven）+ 摆动脚实时越障防穿模 + 零抽搐站姿锁步态控制器：
  *
- * 1. 彻底消除原地抽搐：
- *    - 左右脚候选域严格互不交叉（左 pxX >= 1.65，右 pxX <= -1.65），从根源杜绝双脚互相顶撞乒乓；
- *    - 单脚落地后强制冷却（STEP_COOLDOWN_TICKS），静止停稳后锁定双脚（仅当严重拉偏或大幅转向才微调）；
- * 2. 真人平衡优先逻辑（Balance-First）：
- *    - 落脚点综合评分：双脚中点必须对称包络身体重心（Support Polygon），不再出现两脚偏向同一侧的严重失衡；
- *    - 躯干动态平衡俯仰与侧倾：上坡前倾、下坡微后仰制动、单腿支撑或踩高低落差时骨盆向支撑脚微移并反向微调脊柱侧倾；
- *    - 行走双臂动态平衡：跨陡坡、踩崎岖岩石或双脚存在明显高低落差时，双臂自然向外展开并微微抬起保持平衡；
- *    - 头部小心观察地面：跨高低落差或复杂坡面时，头部顺滑低头瞥向即将踩下的目标落脚点，模拟真人看路。
+ * 1. 所有平衡动作均源于真实物理重心偏移（而非表演性抬手）：
+ *    - 平地/缓坡（|slope| < 0.22 且双脚落差小）下失衡度为 0，双臂完全放松自然摆动，绝不一直端着手臂；
+ *    - 仅当坡度较陡、双脚高度差明显或悬空失稳时，按真实配重物理方向不对称展开对侧手臂（哪边倾斜、反侧手臂展得更高）
+ *      并配合上坡前倾/下坡制动/骨盆侧移把重心拉回支撑面内；
+ * 2. 摆动脚实时地形净空防穿模：迈步途中每 tick 采样脚底正下方地形，遇到中途岩石/台阶棱边自动抬高膝盖跨过，不再从石头里穿过去；
+ * 3. 防瞬移误判滞空：连续下落 >= 6 tick 且速度 < -0.35 才柔和切入下落姿态（并交由实体层二阶关节惯性平滑驱动，彻底告别肢体瞬移飞舞）。
  */
 public class BipedalGaitController {
 
-    // 严格分离的左脚候选区（pxX 始终 >= 1.65，右脚对称 <= -1.65，物理保证两脚间距 >= 3.3 px，绝不互相干扰抽搐！）
+    // 左右脚严格分离候选区（左 pxX >= 1.65，右 <= -1.65），杜绝双脚互相挤压抽搐
     private static final double[][] LEFT_FOOTHOLD_OFFSETS_PX = {
             { 2.20D,  0.0D},  // 标准自然站位
-            { 1.70D,  0.0D},  // 贴边同高站位（沿台阶走时稳踩同层台面）
+            { 1.70D,  0.0D},  // 贴边同高站位
             { 1.85D, -1.7D},  // 贴边前落点
-            { 3.55D,  0.0D},  // 宽距三角稳固站位（山地/斜坡保持平衡）
+            { 3.55D,  0.0D},  // 宽距三角稳固站位
             { 3.15D, -1.9D},  // 外前落点
             { 2.15D, -2.1D},  // 正前落点
             { 4.10D,  1.0D},  // 宽外后落点
@@ -64,11 +62,11 @@ public class BipedalGaitController {
             float balanceTorsoRollDeg,
             float leftUpperRotX, float leftUpperRotZ, float leftLowerRotX,
             float rightUpperRotX, float rightUpperRotZ, float rightLowerRotX,
-            float armSwingFactor,
-            float balanceArmLevel,     // 0 = 放松自然摆臂；1 = 陡坡/崎岖路面张臂高抬保持平衡
-            float headWatchWeight,     // 0 = 自由环顾/看玩家；1 = 专注低头看落脚点
-            float headWatchPitchDeg,   // 正值 = 低头看地面
-            float headWatchYawDeg,     // 相对躯干的水平偏角
+            float leftArmTargetX, float leftArmTargetZ, float leftArmTargetLowerX,
+            float rightArmTargetX, float rightArmTargetZ, float rightArmTargetLowerX,
+            float headWatchWeight,
+            float headWatchPitchDeg,
+            float headWatchYawDeg,
             @Nullable Vec3 landedFootPos
     ) {
     }
@@ -80,7 +78,9 @@ public class BipedalGaitController {
     private float smoothedPelvisShiftXPx = 0.0F;
     private float smoothedTorsoPitchDeg = 0.0F;
     private float smoothedTorsoRollDeg = 0.0F;
-    private float smoothedBalanceArmLevel = 0.0F;
+    private float smoothedLeftBalAbduct = 0.0F;
+    private float smoothedRightBalAbduct = 0.0F;
+    private float smoothedBalForwardX = 0.0F;
     private float smoothedHeadWatchWeight = 0.0F;
     private float smoothedHeadWatchPitch = 0.0F;
     private float smoothedHeadWatchYaw = 0.0F;
@@ -91,6 +91,7 @@ public class BipedalGaitController {
     private float lastScale = -1.0F;
     private float idleAnchorYaw = 0.0F;
     private int idleTicks = 0;
+    private int airborneTicks = 0;
 
     public GaitPose tick(GiantessDummyEntity entity, float forwardSlopeRatio) {
         float scale = entity.getGiantessScale();
@@ -108,6 +109,33 @@ public class BipedalGaitController {
             this.rightFoot.cooldownTicks--;
         }
 
+        // 统计连续真实悬空下落帧数，杜绝走 2 格小下坡时瞬间误判进入滞空姿态！
+        if (!entity.onGround() && entity.getDeltaMovement().y < -0.32D) {
+            this.airborneTicks++;
+        } else {
+            this.airborneTicks = 0;
+        }
+
+        if (this.airborneTicks >= 6) {
+            this.smoothedPelvisOffsetPx = Mth.lerp(0.14F, this.smoothedPelvisOffsetPx, 0.0F);
+            this.smoothedPelvisShiftXPx = Mth.lerp(0.14F, this.smoothedPelvisShiftXPx, 0.0F);
+            this.smoothedTorsoPitchDeg = Mth.lerp(0.12F, this.smoothedTorsoPitchDeg, -7.0F);
+            this.smoothedTorsoRollDeg = Mth.lerp(0.12F, this.smoothedTorsoRollDeg, 0.0F);
+            this.smoothedHeadWatchWeight = Mth.lerp(0.14F, this.smoothedHeadWatchWeight, 0.70F);
+            this.smoothedHeadWatchPitch = Mth.lerp(0.14F, this.smoothedHeadWatchPitch, 36.0F);
+            this.smoothedHeadWatchYaw = Mth.lerp(0.14F, this.smoothedHeadWatchYaw, 0.0F);
+            return new GaitPose(
+                    this.smoothedPelvisOffsetPx, this.smoothedPelvisShiftXPx,
+                    this.smoothedTorsoPitchDeg, this.smoothedTorsoRollDeg,
+                    14.0F, -9.0F, -26.0F,
+                    8.0F, 9.0F, -18.0F,
+                    16.0F, -32.0F, 22.0F,
+                    16.0F, 32.0F, 22.0F,
+                    this.smoothedHeadWatchWeight, this.smoothedHeadWatchPitch, this.smoothedHeadWatchYaw,
+                    null
+            );
+        }
+
         double actualDx = entity.getX() - entity.xo;
         double actualDz = entity.getZ() - entity.zo;
         Vec3 horizVel = new Vec3(actualDx, 0.0D, actualDz);
@@ -119,27 +147,6 @@ public class BipedalGaitController {
             this.idleAnchorYaw = entity.yBodyRot;
         } else {
             this.idleTicks++;
-        }
-
-        // 悬空下落中：双腿自然微垂准备落地缓冲，不强行吸附地面也不抽搐
-        if (!entity.onGround() && entity.getDeltaMovement().y < -0.22D) {
-            this.smoothedPelvisOffsetPx = Mth.lerp(0.18F, this.smoothedPelvisOffsetPx, 0.0F);
-            this.smoothedPelvisShiftXPx = Mth.lerp(0.18F, this.smoothedPelvisShiftXPx, 0.0F);
-            this.smoothedTorsoPitchDeg = Mth.lerp(0.16F, this.smoothedTorsoPitchDeg, -8.0F);
-            this.smoothedTorsoRollDeg = Mth.lerp(0.16F, this.smoothedTorsoRollDeg, 0.0F);
-            this.smoothedBalanceArmLevel = Mth.lerp(0.20F, this.smoothedBalanceArmLevel, 0.85F);
-            this.smoothedHeadWatchWeight = Mth.lerp(0.20F, this.smoothedHeadWatchWeight, 0.75F);
-            this.smoothedHeadWatchPitch = Mth.lerp(0.20F, this.smoothedHeadWatchPitch, 38.0F);
-            this.smoothedHeadWatchYaw = Mth.lerp(0.20F, this.smoothedHeadWatchYaw, 0.0F);
-            return new GaitPose(
-                    this.smoothedPelvisOffsetPx, this.smoothedPelvisShiftXPx,
-                    this.smoothedTorsoPitchDeg, this.smoothedTorsoRollDeg,
-                    16.0F, -10.0F, -28.0F,
-                    8.0F, 10.0F, -18.0F,
-                    0.0F, this.smoothedBalanceArmLevel,
-                    this.smoothedHeadWatchWeight, this.smoothedHeadWatchPitch, this.smoothedHeadWatchYaw,
-                    null
-            );
         }
 
         double strideThreshold = Math.max(1.15D, scale * 0.40D);
@@ -155,7 +162,7 @@ public class BipedalGaitController {
             this.resetToGround(entity);
         }
 
-        // 1. 严格互斥交替迈步 + 静止站姿锁（彻底消灭原地抽搐！）
+        // 1. 严格互斥交替迈步 + 静止站姿锁
         if (!this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
             Vec3 leftLocalCur = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
             Vec3 rightLocalCur = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
@@ -175,12 +182,10 @@ public class BipedalGaitController {
                 rightNeeds = this.rightFoot.cooldownTicks == 0
                         && (rightErr > strideThreshold || rightVertErr > vertTrigger);
             } else {
-                // 静止状态锁：只有当脚严重拉偏离胯下（或原地大幅转身 > 24°）时才微调一次，随后稳稳锁定绝不抽搐！
                 float yawDelta = Math.abs(Mth.wrapDegrees(entity.yBodyRot - this.idleAnchorYaw));
                 boolean allowIdleAdjust = this.idleTicks < 40 || yawDelta > 24.0F;
                 double leftHipOffset = Math.hypot(leftLocalCur.x - 2.2D, leftLocalCur.z);
                 double rightHipOffset = Math.hypot(rightLocalCur.x + 2.2D, rightLocalCur.z);
-                // 静止态容许高达 4.2 px 的自然分腿站姿而不瞎挪脚
                 leftNeeds = allowIdleAdjust && this.leftFoot.cooldownTicks == 0
                         && leftHipOffset > 4.2D && leftErr > Math.max(1.5D, scale * 0.34D);
                 rightNeeds = allowIdleAdjust && this.rightFoot.cooldownTicks == 0
@@ -207,17 +212,17 @@ public class BipedalGaitController {
             }
         }
 
-        // 2. 推进摆动脚轨迹并捕获落地
+        // 2. 推进摆动脚轨迹（含实时脚底地形净空检测，自动抬膝跨过中途凸起岩石防穿模！）
         float stepDurationTicks = Mth.clamp(9.0F + scale * 0.28F, 10.0F, 26.0F);
         float stepDelta = 1.0F / stepDurationTicks;
         double baseArcHeight = Math.max(0.9D, scale * 0.24D);
 
         Vec3 landedPos = null;
-        if (this.advanceFoot(this.leftFoot, bestLeft, stepDelta, baseArcHeight, scale)) {
+        if (this.advanceFoot(entity, this.leftFoot, bestLeft, stepDelta, baseArcHeight, scale)) {
             landedPos = this.leftFoot.currentWorldPos;
             this.leftFoot.cooldownTicks = STEP_COOLDOWN_TICKS;
         }
-        if (this.advanceFoot(this.rightFoot, bestRight, stepDelta, baseArcHeight, scale)) {
+        if (this.advanceFoot(entity, this.rightFoot, bestRight, stepDelta, baseArcHeight, scale)) {
             landedPos = this.rightFoot.currentWorldPos;
             this.rightFoot.cooldownTicks = STEP_COOLDOWN_TICKS;
         }
@@ -227,7 +232,7 @@ public class BipedalGaitController {
         }
         this.landingDipPx = Mth.lerp(0.18F, this.landingDipPx, 0.0F);
 
-        // 3. 真人级稳态重心 + 支撑脚侧向重心转移（Pelvis Lateral Shift）
+        // 3. 稳态重心高度 + 支撑多边形物理重心平移
         Vec3 leftFootPx = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
         Vec3 rightFootPx = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
 
@@ -253,87 +258,111 @@ public class BipedalGaitController {
         float targetPelvisPx = (float) Mth.clamp(rawTargetPelvis, -5.5D, 3.0D);
         this.smoothedPelvisOffsetPx = Mth.lerp(0.14F, this.smoothedPelvisOffsetPx, targetPelvisPx);
 
-        // 重心侧移（单脚支撑时骨盆向着地支撑脚微微平移，让脊柱重心压在支撑腿上方！）
-        float targetShiftX = 0.0F;
+        // 计算支撑多边形中心（单脚支撑时压向着地支撑脚，双脚着地时压向双脚中点）
+        double supportCenterX;
         if (this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
-            // 右脚支撑（-X 侧），重心微向右脚移动
             float phase = Mth.sin(this.leftFoot.stepProgress * Mth.PI);
-            targetShiftX = -0.65F * phase;
+            supportCenterX = Mth.lerp(phase, (leftFootPx.x + rightFootPx.x) * 0.5D, rightFootPx.x * 0.45D);
         } else if (this.rightFoot.isStepping() && !this.leftFoot.isStepping()) {
-            // 左脚支撑（+X 侧），重心微向左脚移动
             float phase = Mth.sin(this.rightFoot.stepProgress * Mth.PI);
-            targetShiftX = 0.65F * phase;
+            supportCenterX = Mth.lerp(phase, (leftFootPx.x + rightFootPx.x) * 0.5D, leftFootPx.x * 0.45D);
         } else {
-            // 双脚着地时，重心微调向双脚水平中点靠拢，消除严重重心偏移感
-            double midX = (leftFootPx.x + rightFootPx.x) * 0.5D;
-            targetShiftX = (float) Mth.clamp(midX * 0.35D, -0.75D, 0.75D);
+            supportCenterX = (leftFootPx.x + rightFootPx.x) * 0.5D;
         }
+        float targetShiftX = (float) Mth.clamp(supportCenterX * 0.45D, -0.80D, 0.80D);
         this.smoothedPelvisShiftXPx = Mth.lerp(0.14F, this.smoothedPelvisShiftXPx, targetShiftX);
 
-        // 4. 动态平衡：躯干俯仰（上坡前倾 / 下坡后仰）+ 侧倾补偿 + 双臂平衡展开
-        double footHeightDiff = Math.abs(leftGroundY - rightGroundY);
-        float unevenFactor = (float) Mth.clamp(footHeightDiff / Math.max(1.5D, scale * 0.16D), 0.0D, 1.0D);
-        float slopeAbs = Math.abs(forwardSlopeRatio);
+        // 4. 真实物理重心失衡评估（彻底去除“平地假装抬手”，严格按配重力学驱动！）
+        //    - 前后坡度死区：|slope| < 0.22（约 12° 以内平地/缓坡）视为完全平稳，不触发抬手
+        float absSlope = Math.abs(forwardSlopeRatio);
+        float steepSlopeNeed = Mth.clamp((absSlope - 0.22F) / 0.50F, 0.0F, 1.0F);
 
-        // 上坡前倾（负角向 -Z 倾），下坡轻微后仰制动（正角向 +Z 仰），行进时叠加轻微自然前倾
-        float walkForwardLean = isMoving ? -3.0F : 0.0F;
+        //    - 左右脚高差死区：< 0.08 * scale 的小起伏视为平稳，只有明显跨高低差才需要配重平衡
+        double footHeightDiff = Math.abs(leftGroundY - rightGroundY);
+        float rawUneven = (float) (footHeightDiff / Math.max(1.5D, scale * 0.16D));
+        float unevenNeed = Mth.clamp((rawUneven - 0.38F) / 0.62F, 0.0F, 1.0F);
+
+        //    - 侧向重心偏置量：正值表示重心偏左(+X)/右脚高把重心推向左侧；负值表示重心偏右(-X)
+        float lateralBiasLeft = (float) Mth.clamp(
+                (rightGroundPxY - leftGroundPxY) * 0.55D + (this.smoothedPelvisShiftXPx - supportCenterX * 0.5D) * 0.35D,
+                -1.2D, 1.2D);
+        float lateralNeed = Mth.clamp((Math.abs(lateralBiasLeft) - 0.28F) / 0.72F, 0.0F, 1.0F);
+
+        // 躯干俯仰：始终服务于把质心压回脚掌支撑面（上坡前倾对抗后翻，下坡微后仰对抗前冲）
+        float walkLean = isMoving ? -2.2F : 0.0F;
         float slopePitch = forwardSlopeRatio > 0.0F
                 ? -forwardSlopeRatio * 18.0F
-                : -forwardSlopeRatio * 12.0F;
-        float targetTorsoPitch = Mth.clamp(walkForwardLean + slopePitch, -15.0F, 9.0F);
+                : -forwardSlopeRatio * 13.0F;
+        float targetTorsoPitch = Mth.clamp(walkLean + slopePitch, -16.0F, 10.0F);
         this.smoothedTorsoPitchDeg = Mth.lerp(0.12F, this.smoothedTorsoPitchDeg, targetTorsoPitch);
 
-        // 侧倾平衡：若左脚踩得明显高于右脚（或单脚支撑），上半身向高处/反侧做轻微脊柱平衡代偿
-        // rotateZGeo 正角向 +X（左）倾，负角向 -X（右）倾
-        float heightTilt = (float) Mth.clamp((rightGroundPxY - leftGroundPxY) * 2.2D, -6.5D, 6.5D);
-        float stepCounterRoll = -this.smoothedPelvisShiftXPx * 4.5F;
-        float targetTorsoRoll = Mth.clamp(heightTilt + stepCounterRoll, -8.5F, 8.5F);
+        // 脊柱侧倾：反向拉回侧向重心偏移（重心向哪边倾，脊柱微向反侧代偿稳住重心）
+        float targetTorsoRoll = Mth.clamp(-lateralBiasLeft * 6.5F, -8.5F, 8.5F);
         this.smoothedTorsoRollDeg = Mth.lerp(0.12F, this.smoothedTorsoRollDeg, targetTorsoRoll);
 
-        // 双臂平衡展开程度（0 = 正常摆臂；坡度越陡 / 双脚落差越大 / 正在复杂路面单腿跨步时，双臂越明显张开抬起！）
-        boolean anyStepping = this.leftFoot.isStepping() || this.rightFoot.isStepping();
-        float terrainChallenge = Mth.clamp(slopeAbs * 1.45F + unevenFactor * 0.85F, 0.0F, 1.0F);
-        float targetBalanceArm = anyStepping
-                ? Mth.clamp(terrainChallenge * 1.05F + (isMoving ? 0.10F : 0.0F), 0.0F, 1.0F)
-                : terrainChallenge * 0.55F;
-        this.smoothedBalanceArmLevel = Mth.lerp(0.12F, this.smoothedBalanceArmLevel, targetBalanceArm);
+        // 不对称配重双臂：平地平稳行走时 leftBalAbduct == rightBalAbduct == 0（完全自然下垂摆臂）！
+        // 走陡坡或侧倾失衡时，反侧手臂作为配重锤展开更大角度将质心拉回支撑面！
+        float baseAbduct = Mth.clamp(steepSlopeNeed * 0.85F + unevenNeed * 0.65F + lateralNeed * 0.45F, 0.0F, 1.0F);
+        float rightCounterExtra = Mth.clamp(lateralBiasLeft * 0.55F, 0.0F, 0.55F) * Math.max(unevenNeed, lateralNeed);
+        float leftCounterExtra = Mth.clamp(-lateralBiasLeft * 0.55F, 0.0F, 0.55F) * Math.max(unevenNeed, lateralNeed);
 
-        // 5. 头部小心看路：在崎岖地形/坡面迈步时，低头瞥向即将落下的脚点，模拟真人走路观察地面
+        float targetLeftAbduct = Mth.clamp(baseAbduct * 36.0F + leftCounterExtra * 22.0F, 0.0F, 48.0F);
+        float targetRightAbduct = Mth.clamp(baseAbduct * 36.0F + rightCounterExtra * 22.0F, 0.0F, 48.0F);
+        // 陡上坡双臂略向前探拉重心，陡下坡双臂略向后伸平衡前倾惯性，平地为 0
+        float targetBalForwardX = steepSlopeNeed > 0.01F
+                ? (forwardSlopeRatio > 0.0F ? 16.0F * steepSlopeNeed : -12.0F * steepSlopeNeed)
+                : 0.0F;
+
+        this.smoothedLeftBalAbduct = Mth.lerp(0.12F, this.smoothedLeftBalAbduct, targetLeftAbduct);
+        this.smoothedRightBalAbduct = Mth.lerp(0.12F, this.smoothedRightBalAbduct, targetRightAbduct);
+        this.smoothedBalForwardX = Mth.lerp(0.12F, this.smoothedBalForwardX, targetBalForwardX);
+
+        // 5. 头部看路：仅在坡度较陡或即将跨过明显高度差时低头观察目标落脚点，平地自然看前方/玩家
         FootState activeStepFoot = this.leftFoot.isStepping() ? this.leftFoot
                 : (this.rightFoot.isStepping() ? this.rightFoot : null);
         float targetWatchWeight = 0.0F;
         float targetWatchPitch = 0.0F;
         float targetWatchYaw = 0.0F;
-        if (activeStepFoot != null && (terrainChallenge > 0.16F || isMoving)) {
+        if (activeStepFoot != null) {
             double stepVertChange = Math.abs(activeStepFoot.stepTargetPos.y - activeStepFoot.stepStartPos.y);
-            float caution = Mth.clamp(terrainChallenge * 0.85F
-                    + (float) (stepVertChange / Math.max(1.2D, scale * 0.12D)) * 0.70F, 0.0F, 1.0F);
-            // 平地行走时偶尔轻微看路（~0.22），跨坡/高低差时专注低头看落脚点（最高 0.88）
-            targetWatchWeight = Mth.clamp(0.18F + caution * 0.72F, 0.0F, 0.88F);
-
-            Vec3 eyePx = new Vec3(this.smoothedPelvisShiftXPx, 28.0D + this.smoothedPelvisOffsetPx, 0.0D);
-            Vec3 targetFootPx = GiantessKinematics.worldToModelPx(entity, activeStepFoot.stepTargetPos);
-            Vec3 toFoot = targetFootPx.subtract(eyePx);
-            double horizD = Math.max(1.0D, Math.hypot(toFoot.x, toFoot.z));
-            // 正 pitch 为低头，限制在自然舒适的 [16°, 52°]
-            targetWatchPitch = (float) Mth.clamp(Math.toDegrees(Math.atan2(-toFoot.y, horizD)) * 0.72D, 16.0D, 52.0D);
-            // 在模型局部系中 -Z 是正前，+X 是左（对应偏左看，netHeadYaw 正负由模型侧校验）
-            targetWatchYaw = (float) Mth.clamp(Math.toDegrees(Math.atan2(toFoot.x, Math.max(1.5D, -toFoot.z))) * 0.55D, -28.0D, 28.0D);
+            float stepCaution = Mth.clamp((float) ((stepVertChange - scale * 0.06D) / Math.max(1.0D, scale * 0.14D)), 0.0F, 1.0F);
+            float totalCaution = Mth.clamp(steepSlopeNeed * 0.85F + unevenNeed * 0.65F + stepCaution * 0.85F, 0.0F, 1.0F);
+            if (totalCaution > 0.12F) {
+                targetWatchWeight = Mth.clamp(totalCaution * 0.88F, 0.0F, 0.88F);
+                Vec3 eyePx = new Vec3(this.smoothedPelvisShiftXPx, 28.0D + this.smoothedPelvisOffsetPx, 0.0D);
+                Vec3 targetFootPx = GiantessKinematics.worldToModelPx(entity, activeStepFoot.stepTargetPos);
+                Vec3 toFoot = targetFootPx.subtract(eyePx);
+                double horizD = Math.max(1.0D, Math.hypot(toFoot.x, toFoot.z));
+                targetWatchPitch = (float) Mth.clamp(Math.toDegrees(Math.atan2(-toFoot.y, horizD)) * 0.72D, 16.0D, 52.0D);
+                targetWatchYaw = (float) Mth.clamp(Math.toDegrees(Math.atan2(toFoot.x, Math.max(1.5D, -toFoot.z))) * 0.55D, -28.0D, 28.0D);
+            }
         }
         this.smoothedHeadWatchWeight = Mth.lerp(0.12F, this.smoothedHeadWatchWeight, targetWatchWeight);
         this.smoothedHeadWatchPitch = Mth.lerp(0.14F, this.smoothedHeadWatchPitch, targetWatchPitch);
         this.smoothedHeadWatchYaw = Mth.lerp(0.14F, this.smoothedHeadWatchYaw, targetWatchYaw);
 
-        // 6. 3D 2-Bone Leg IK（髋部计入重心侧移 pelvisShiftXPx，保证大腿与骨盆无缝衔接）
+        // 6. 3D 2-Bone Leg IK + 自然反相摆臂叠加真实配重外展
         Vec3 leftHipPx = new Vec3(2.0D + this.smoothedPelvisShiftXPx, 12.0D + this.smoothedPelvisOffsetPx, 0.0D);
         Vec3 rightHipPx = new Vec3(-2.0D + this.smoothedPelvisShiftXPx, 12.0D + this.smoothedPelvisOffsetPx, 0.0D);
 
         GiantessKinematics.LegIKResult leftIK = GiantessKinematics.solveLeg2BoneIK(leftHipPx, leftFootPx, 6.0D, 6.0D, true);
         GiantessKinematics.LegIKResult rightIK = GiantessKinematics.solveLeg2BoneIK(rightHipPx, rightFootPx, 6.0D, 6.0D, false);
 
+        boolean anyStepping = this.leftFoot.isStepping() || this.rightFoot.isStepping();
         float swingEnable = (isMoving || anyStepping) ? 1.0F : 0.0F;
         float rawArmSwing = Mth.clamp((float) ((rightFootPx.z - leftFootPx.z) / 6.5D), -1.25F, 1.25F) * swingEnable;
-        this.smoothedArmSwing = Mth.lerp(0.22F, this.smoothedArmSwing, rawArmSwing);
+        this.smoothedArmSwing = Mth.lerp(0.20F, this.smoothedArmSwing, rawArmSwing);
+
+        float leftBalRatio = this.smoothedLeftBalAbduct / 48.0F;
+        float rightBalRatio = this.smoothedRightBalAbduct / 48.0F;
+
+        float leftArmX = -22.0F * this.smoothedArmSwing + this.smoothedBalForwardX;
+        float leftArmZ = -(3.0F + this.smoothedLeftBalAbduct);
+        float leftArmLowerX = 8.0F + 14.0F * Math.max(0.0F, -this.smoothedArmSwing) + 16.0F * leftBalRatio;
+
+        float rightArmX = 22.0F * this.smoothedArmSwing + this.smoothedBalForwardX;
+        float rightArmZ = 3.0F + this.smoothedRightBalAbduct;
+        float rightArmLowerX = 8.0F + 14.0F * Math.max(0.0F, this.smoothedArmSwing) + 16.0F * rightBalRatio;
 
         return new GaitPose(
                 this.smoothedPelvisOffsetPx,
@@ -342,8 +371,8 @@ public class BipedalGaitController {
                 this.smoothedTorsoRollDeg,
                 leftIK.upperRotXDeg(), leftIK.upperRotZDeg(), leftIK.lowerRotXDeg(),
                 rightIK.upperRotXDeg(), rightIK.upperRotZDeg(), rightIK.lowerRotXDeg(),
-                this.smoothedArmSwing,
-                this.smoothedBalanceArmLevel,
+                leftArmX, leftArmZ, leftArmLowerX,
+                rightArmX, rightArmZ, rightArmLowerX,
                 this.smoothedHeadWatchWeight,
                 this.smoothedHeadWatchPitch,
                 this.smoothedHeadWatchYaw,
@@ -351,9 +380,6 @@ public class BipedalGaitController {
         );
     }
 
-    /**
-     * 双手撑地爬出深坑/海沟时的下肢蹬爬姿态。
-     */
     public GaitPose computeClimbingPose(float hoistProgress, float climbTicks) {
         float phase = climbTicks * 0.22F;
         float leftDrive = Mth.clamp(hoistProgress * 1.4F, 0.0F, 1.0F);
@@ -366,14 +392,16 @@ public class BipedalGaitController {
         this.smoothedPelvisOffsetPx = Mth.lerp(0.20F, this.smoothedPelvisOffsetPx, -0.6F);
         this.smoothedPelvisShiftXPx = Mth.lerp(0.20F, this.smoothedPelvisShiftXPx, 0.0F);
         this.smoothedArmSwing = Mth.lerp(0.25F, this.smoothedArmSwing, 0.0F);
-        this.smoothedBalanceArmLevel = Mth.lerp(0.25F, this.smoothedBalanceArmLevel, 0.0F);
+        this.smoothedLeftBalAbduct = Mth.lerp(0.25F, this.smoothedLeftBalAbduct, 0.0F);
+        this.smoothedRightBalAbduct = Mth.lerp(0.25F, this.smoothedRightBalAbduct, 0.0F);
 
         return new GaitPose(
                 this.smoothedPelvisOffsetPx, 0.0F,
                 0.0F, 0.0F,
                 leftUpperX, -10.0F, leftLowerX,
                 rightUpperX, 10.0F, rightLowerX,
-                0.0F, 0.0F,
+                0.0F, -3.0F, 8.0F,
+                0.0F, 3.0F, 8.0F,
                 0.0F, 0.0F, 0.0F,
                 null
         );
@@ -410,14 +438,9 @@ public class BipedalGaitController {
         this.smoothedPelvisShiftXPx = 0.0F;
         this.landingDipPx = 0.0F;
         this.idleAnchorYaw = entity.yBodyRot;
+        this.airborneTicks = 0;
     }
 
-    /**
-     * 平衡优先落点搜索：
-     * - 严格限制左脚在 +X >= 1.65 侧、右脚在 -X <= -1.65 侧，绝不互相挤压抽搐；
-     * - 剔除深埋在山体岩壁内的落脚点，防止脚踩进崖壁带偏身体；
-     * - 优先让新落脚点与另一只脚对称包络身体重心（支撑多边形平衡），同时优先贴合预定路线高度。
-     */
     private static Vec3 findBestFoothold(GiantessDummyEntity entity, boolean isLeft,
                                          Vec3 leadOffset, @Nullable Vec3 otherFootWorld, float scale) {
         Level level = entity.level();
@@ -438,7 +461,6 @@ public class BipedalGaitController {
             double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(level, candAnchor.x, candAnchor.z, entity.getY(), scale);
             Vec3 candPos = new Vec3(candAnchor.x, groundY, candAnchor.z);
 
-            // 检查落点上方脚踝/小腿位置是否被实心山壁卡住，避免把脚插进山体
             BlockPos shinPos = BlockPos.containing(candAnchor.x, groundY + Math.max(1.5D, scale * 0.18D), candAnchor.z);
             boolean insideRockWall = GiantessMacroLocomotion.isSolidTerrain(level, shinPos, scale);
 
@@ -451,7 +473,7 @@ public class BipedalGaitController {
 
             double score = 100.0D - roughness * (7.5D / Math.max(1.0D, scale * 0.1D));
             if (insideRockWall) {
-                score -= 180.0D;
+                score -= 200.0D;
             }
 
             double heightDelta = Math.abs(groundY - entity.getY());
@@ -465,11 +487,10 @@ public class BipedalGaitController {
                 double footLevelDiff = Math.abs(groundY - otherFootWorld.y);
                 score -= (footLevelDiff / heightScaleNorm) * 6.5D;
 
-                // 支撑多边形平衡分：奖励两脚中点尽量靠近身体预期重心，杜绝两脚同向偏斜失衡！
                 double midX = (candPos.x + otherFootWorld.x) * 0.5D;
                 double midZ = (candPos.z + otherFootWorld.z) * 0.5D;
                 double comOffset = Math.hypot(midX - desiredCenterWorld.x, midZ - desiredCenterWorld.z);
-                score -= (comOffset / Math.max(1.0D, scale * 0.15D)) * 7.5D;
+                score -= (comOffset / Math.max(1.0D, scale * 0.15D)) * 8.0D;
             }
 
             double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(level, candAnchor.x, candAnchor.z, groundY);
@@ -501,7 +522,11 @@ public class BipedalGaitController {
         foot.stepProgress = 0.0F;
     }
 
-    private boolean advanceFoot(FootState foot, Vec3 latestBest, float stepDelta, double baseArcHeight, float scale) {
+    /**
+     * 推进摆动脚并实时检测脚下中途地形高度：遇到凸起石块/台阶棱边自动抬高膝盖越过，消除腿部穿模！
+     */
+    private boolean advanceFoot(GiantessDummyEntity entity, FootState foot, Vec3 latestBest,
+                                float stepDelta, double baseArcHeight, float scale) {
         if (!foot.isStepping()) {
             return false;
         }
@@ -520,6 +545,17 @@ public class BipedalGaitController {
         double peakClearanceY = Math.max(foot.stepStartPos.y, foot.stepTargetPos.y) + baseArcHeight;
         double arcWave = Mth.sin(t * Mth.PI);
         double y = Mth.lerp(arcWave, linearY, Math.min(peakClearanceY, linearY + scale * 0.45D));
+
+        // 实时脚底防穿模净空：在迈步中段（t ∈ [0.08, 0.94]）抬高脚掌越过中途任何凸起地形
+        if (t > 0.08F && t < 0.94F) {
+            double midGroundY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                    entity.level(), x, z, Math.max(linearY, entity.getY()), scale);
+            double clearance = Math.max(0.30D, baseArcHeight * 0.40D) * arcWave;
+            double minSafeY = Math.min(midGroundY + clearance, entity.getY() + scale * 0.62D);
+            if (minSafeY > y) {
+                y = minSafeY;
+            }
+        }
 
         foot.currentWorldPos = new Vec3(x, y, z);
 

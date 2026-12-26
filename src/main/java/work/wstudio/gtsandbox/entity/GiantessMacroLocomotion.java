@@ -14,13 +14,13 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Arrays;
 
 /**
- * 超大体型宏观粗网格寻路 + 上半身防穿山体检测 + 真实尺度海沟桥接 + 零悬空重力地形引擎：
+ * 超大体型宏观粗网格寻路 + 宽肩躯干防穿山体 + 严格实心台沿攀爬校验 + 全深度重力引擎：
  *
- * 1. 彻底修复高空悬空不落地：sampleSolidGroundY 向下搜索空气时贯穿至真实海底/世界底面，绝不把空气当成隐形地板；
- * 2. 上半身/胸肩防穿模山体：evaluateFootprint 新增腰/胸/肩 3 层躯干外轮廓实心山壁碰撞检测，
- *    不再出现脚在外面、胸口和肩膀插进山体里的穿模；
- * 3. 真实尺度脚印桥接与深坑规避：窄海沟由两侧实心边沿承托跨越，宽深坑由双手撑地脱困（且严格校验落点下方有宽阔实心高地）；
- * 4. 输出实时前后坡度（terrainSlopeRatio）供步态平衡系统驱动躯干俯仰与双臂平衡展开。
+ * 1. 攀爬防误触发（杜绝“小土坡虚空跳马”）：
+ *    - 仅允许对高度超过正常迈步上限（>= maxClimb * 0.95，即高于膝盖的真峭壁/深坑壁）发起双手撑地攀爬；
+ *    - 强制验证左右双掌下方均有真实实心方块且落点在手臂实际水平可达距离内，绝不虚空撑手！
+ * 2. 防穿模山体升级：腰/胸/肩三层防穿山检测覆盖至肩外缘（scale * 0.30），防止双臂与肩膀顺主体插入山岩；
+ * 3. 全深度重力地面搜寻：悬空时贯穿至世界底面，绝不滞空。
  */
 public class GiantessMacroLocomotion {
 
@@ -43,7 +43,7 @@ public class GiantessMacroLocomotion {
     private int avoidSign = 1;
     private double smoothedGroundY = Double.NaN;
     private float lastDesiredYaw = 0.0F;
-    private float smoothedForwardSlope = 0.0F; // 正值=上坡，负值=下坡，范围 [-1, 1]
+    private float smoothedForwardSlope = 0.0F; // 正值=上坡，负值=下坡
 
     public record FootprintEval(boolean blocked, double groundY, double centerY, boolean hasRealGround) {
     }
@@ -88,20 +88,21 @@ public class GiantessMacroLocomotion {
             return false;
         }
 
+        // 仅在真正被障碍截停且几乎无位移时累计 stuckTicks（小坡慢行绝不误判为卡死）
         double movedHoriz = Math.hypot(pos.x - entity.xo, pos.z - entity.zo);
-        if (entity.horizontalCollision || movedHoriz < 0.03D) {
+        if (entity.horizontalCollision && movedHoriz < 0.025D) {
             this.stuckTicks++;
             if (this.stuckTicks % 32 == 0) {
                 this.avoidSign = -this.avoidSign;
             }
         } else {
-            this.stuckTicks = Math.max(0, this.stuckTicks - 2);
+            this.stuckTicks = Math.max(0, this.stuckTicks - 3);
         }
 
         float scale = entity.getGiantessScale();
         Level level = entity.level();
 
-        double lookAheadDist = Mth.clamp(scale * 0.42D, 3.0D, 24.0D);
+        double lookAheadDist = Mth.clamp(scale * 0.44D, 3.0D, 25.0D);
         double maxClimb = getMaxClimb(scale);
         double safeDrop = maxClimb * 0.80D;
         double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
@@ -118,10 +119,10 @@ public class GiantessMacroLocomotion {
             float candYaw = desiredYaw + offsetDeg;
             Vec3 dir = Vec3.directionFromRotation(0.0F, candYaw);
 
-            double nearX = pos.x + dir.x * (lookAheadDist * 0.36D);
-            double nearZ = pos.z + dir.z * (lookAheadDist * 0.36D);
-            double midX = pos.x + dir.x * (lookAheadDist * 0.70D);
-            double midZ = pos.z + dir.z * (lookAheadDist * 0.70D);
+            double nearX = pos.x + dir.x * (lookAheadDist * 0.38D);
+            double nearZ = pos.z + dir.z * (lookAheadDist * 0.38D);
+            double midX = pos.x + dir.x * (lookAheadDist * 0.72D);
+            double midZ = pos.z + dir.z * (lookAheadDist * 0.72D);
             double farX = pos.x + dir.x * lookAheadDist;
             double farZ = pos.z + dir.z * lookAheadDist;
 
@@ -139,10 +140,10 @@ public class GiantessMacroLocomotion {
 
             double score = 100.0D - Math.abs(offsetDeg) * 1.05D;
             if (nearEval.blocked() || !nearEval.hasRealGround()) {
-                score -= 750.0D;
+                score -= 780.0D;
             }
             if (maxNeededClimb > maxClimb) {
-                score -= 580.0D + (maxNeededClimb - maxClimb) * 20.0D;
+                score -= 600.0D + (maxNeededClimb - maxClimb) * 20.0D;
             } else if (maxNeededClimb > 0.0D) {
                 score -= maxNeededClimb * 0.75D;
             }
@@ -153,7 +154,7 @@ public class GiantessMacroLocomotion {
                 score -= 420.0D + (waterDepth - maxWadeDepth) * 12.0D;
             }
             if (this.stuckTicks >= 6 && offsetDeg * this.avoidSign > 0.0F) {
-                score += 22.0D;
+                score += 24.0D;
             }
 
             if (score > bestScore) {
@@ -189,12 +190,6 @@ public class GiantessMacroLocomotion {
         return true;
     }
 
-    /**
-     * 统一执行巨人在陆地与浅海上的地形移动：
-     * - 上半身/胸肩防穿山体检测 + 山壁平滑滑行；
-     * - 彻底消除悬空：若下方无地面或落差很大，真实重力必将其稳稳拉回地面；
-     * - 同步估算前后地形坡度，驱动躯干平衡前倾/后仰与双臂平衡动作。
-     */
     public void moveGiantOverTerrain(GiantessDummyEntity entity) {
         Level level = entity.level();
         float scale = entity.getGiantessScale();
@@ -238,26 +233,23 @@ public class GiantessMacroLocomotion {
             targetEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb);
         }
 
-        // 计算朝向方向上的地形坡度，供平衡控制器决定上坡前倾/下坡后仰
+        // 计算行进方向真实地形坡度（正=上坡，负=下坡）
         Vec3 heading = Vec3.directionFromRotation(0.0F, entity.yBodyRot);
         double slopeSpan = Mth.clamp(scale * 0.30D, 1.5D, 14.0D);
         double aheadY = sampleFootSurfaceY(level, nextX + heading.x * slopeSpan, nextZ + heading.z * slopeSpan, pos.y, scale);
         double behindY = sampleFootSurfaceY(level, nextX - heading.x * slopeSpan, nextZ - heading.z * slopeSpan, pos.y, scale);
         float rawSlope = (float) Mth.clamp((aheadY - behindY) / (slopeSpan * 2.0D), -1.0D, 1.0D);
-        this.smoothedForwardSlope = Mth.lerp(0.14F, this.smoothedForwardSlope, rawSlope);
+        this.smoothedForwardSlope = Mth.lerp(0.12F, this.smoothedForwardSlope, rawSlope);
 
         double rawGroundY = targetEval.groundY();
         if (Double.isNaN(this.smoothedGroundY) || !targetEval.hasRealGround()
                 || Math.abs(rawGroundY - this.smoothedGroundY) > maxClimb * 1.2D) {
             this.smoothedGroundY = rawGroundY;
+        } else if (rawGroundY < pos.y - 1.5D) {
+            this.smoothedGroundY = rawGroundY;
         } else {
-            // 若下方地面显著低于当前高度（失足悬空），直接追踪真实地面让重力接管，绝不滞空！
-            if (rawGroundY < pos.y - 1.5D) {
-                this.smoothedGroundY = rawGroundY;
-            } else {
-                double alpha = rawGroundY >= this.smoothedGroundY ? 0.22D : 0.32D;
-                this.smoothedGroundY = Mth.lerp(alpha, this.smoothedGroundY, rawGroundY);
-            }
+            double alpha = rawGroundY >= this.smoothedGroundY ? 0.22D : 0.32D;
+            this.smoothedGroundY = Mth.lerp(alpha, this.smoothedGroundY, rawGroundY);
         }
 
         double desiredY = this.smoothedGroundY;
@@ -266,7 +258,6 @@ public class GiantessMacroLocomotion {
         boolean onGround;
 
         if (!targetEval.hasRealGround() || heightDiff < -0.06D) {
-            // 真实重力加速降落（最大下落速度合理放开，高空失足稳健落回大地/海底）
             double maxDropPerTick = Mth.clamp(scale * 0.03D + 0.35D, 0.45D, 1.65D);
             vy = Math.max(vy - 0.08D, -maxDropPerTick);
             nextY = pos.y + vy;
@@ -313,27 +304,33 @@ public class GiantessMacroLocomotion {
     }
 
     /**
-     * 扫描四周高处实心高地台沿，规划「双手撑地爬出深坑/高台」方案：
-     * 严格校验翻上后的落脚点下方有宽阔实心高地且不会把身体卡进山体，杜绝爬上浮空尖刺或悬空起飞。
+     * 严格版双手撑地台沿搜索（彻底消灭“低坡误触发”与“虚空跳马”）：
+     * - 自动触发时要求台沿高度 >= maxClimb * 0.95（高于膝盖、双腿确实迈不上去的真峭壁/深坑）；
+     * - 手动指令触发时也要求高度 >= scale * 0.28（至少过膝盖）且双掌真实按在实心台沿方块上，绝不虚空撑手！
      */
     @Nullable
-    public static MantlePlan findMantleLedge(GiantessDummyEntity entity, float preferredYaw) {
+    public static MantlePlan findMantleLedge(GiantessDummyEntity entity, float preferredYaw, boolean manualTrigger) {
         Level level = entity.level();
         float scale = entity.getGiantessScale();
         Vec3 pos = entity.position();
 
-        // 悬空下落期间绝不允许触发攀爬（防止在半空二次抓空起飞）
         if (!entity.onGround() && entity.getDeltaMovement().y < -0.15D) {
             return null;
         }
 
-        double minRimLift = Math.max(2.0D, scale * 0.16D);
-        double maxRimLift = Math.max(4.0D, scale * 1.45D);
-        double handLateral = Mth.clamp(scale * 0.28D, 0.8D, 13.0D);
+        double maxClimb = getMaxClimb(scale);
+        // 自动模式绝不攀爬双腿本来就能迈上去的小山坡！
+        double minRimLift = manualTrigger
+                ? Math.max(3.0D, scale * 0.28D)
+                : Math.max(maxClimb * 0.95D, scale * 0.44D);
+        double maxRimLift = Math.max(minRimLift + 2.0D, scale * 1.42D);
+
+        double handLateral = Mth.clamp(scale * 0.26D, 0.8D, 12.5D);
+        // 台沿必须在双臂真实前伸可达距离内（不再在 30 格外就对着空气撑手）
         double[] scanRadii = {
-                Mth.clamp(scale * 0.26D, 2.0D, 13.0D),
-                Mth.clamp(scale * 0.44D, 3.2D, 22.0D),
-                Mth.clamp(scale * 0.62D, 4.5D, 30.0D)
+                Mth.clamp(scale * 0.22D, 1.6D, 11.0D),
+                Mth.clamp(scale * 0.34D, 2.5D, 17.0D),
+                Mth.clamp(scale * 0.44D, 3.2D, 22.0D)
         };
 
         MantlePlan bestPlan = null;
@@ -357,18 +354,7 @@ public class GiantessMacroLocomotion {
                     continue;
                 }
 
-                // 严格校验台沿后方落脚点拥有宽阔、无穿山阻挡的真实高地，避免爬上 1 格细山尖导致跌落悬空
-                double standDist = dist + Mth.clamp(scale * 0.24D, 1.8D, 11.0D);
-                double standX = pos.x + forward.x * standDist;
-                double standZ = pos.z + forward.z * standDist;
-                FootprintEval standEval = evaluateFootprint(level, standX, standZ, rimY, scale, getMaxClimb(scale));
-                if (standEval.blocked() || !standEval.hasRealGround()) {
-                    continue;
-                }
-                if (Math.abs(standEval.groundY() - rimY) > Math.max(3.0D, scale * 0.22D)) {
-                    continue;
-                }
-
+                // 严格校验左右两只手掌下方都有真实存在的实心台沿方块，拒绝虚空撑手！
                 double lhX = edgeX + leftDir.x * handLateral;
                 double lhZ = edgeZ + leftDir.z * handLateral;
                 double rhX = edgeX - leftDir.x * handLateral;
@@ -376,21 +362,33 @@ public class GiantessMacroLocomotion {
 
                 double lhY = sampleHighRimY(level, lhX, lhZ, rimY - 2.0D, scale, maxRimLift);
                 double rhY = sampleHighRimY(level, rhX, rhZ, rimY - 2.0D, scale, maxRimLift);
-                if (Double.isNaN(lhY) || Math.abs(lhY - rimY) > Math.max(2.5D, scale * 0.22D)) {
-                    lhY = rimY;
-                }
-                if (Double.isNaN(rhY) || Math.abs(rhY - rimY) > Math.max(2.5D, scale * 0.22D)) {
-                    rhY = rimY;
+                double maxHandDelta = Math.max(2.0D, scale * 0.14D);
+                if (Double.isNaN(lhY) || Double.isNaN(rhY)
+                        || Math.abs(lhY - rimY) > maxHandDelta
+                        || Math.abs(rhY - rimY) > maxHandDelta) {
+                    continue;
                 }
 
-                double score = 100.0D - Math.abs(offsetDeg) * 0.45D - dist * 0.9D - lift * 0.35D;
+                // 验证翻上台沿后的落脚点拥有宽阔、无穿山阻挡的实心高地
+                double standDist = dist + Mth.clamp(scale * 0.24D, 1.8D, 11.0D);
+                double standX = pos.x + forward.x * standDist;
+                double standZ = pos.z + forward.z * standDist;
+                FootprintEval standEval = evaluateFootprint(level, standX, standZ, rimY, scale, maxClimb);
+                if (standEval.blocked() || !standEval.hasRealGround()) {
+                    continue;
+                }
+                if (Math.abs(standEval.groundY() - rimY) > Math.max(3.0D, scale * 0.20D)) {
+                    continue;
+                }
+
+                double score = 100.0D - Math.abs(offsetDeg) * 0.45D - dist * 1.1D - lift * 0.25D;
                 if (score > bestScore) {
                     bestScore = score;
                     double targetY = Math.max(rimY, standEval.groundY());
                     bestPlan = new MantlePlan(
                             candYaw,
-                            new Vec3(lhX, lhY + 0.15D, lhZ),
-                            new Vec3(rhX, rhY + 0.15D, rhZ),
+                            new Vec3(lhX, lhY + 0.10D, lhZ),
+                            new Vec3(rhX, rhY + 0.10D, rhZ),
                             new Vec3(standX, targetY, standZ),
                             targetY
                     );
@@ -400,9 +398,6 @@ public class GiantessMacroLocomotion {
         return bestPlan;
     }
 
-    /**
-     * 寻找深坑/崖壁上方实心台沿高度，若找不到则返回 Double.NaN（绝不伪造高度）。
-     */
     private static double sampleHighRimY(Level level, double x, double z,
                                          double refY, float scale, double maxLift) {
         int bx = Mth.floor(x);
@@ -441,11 +436,6 @@ public class GiantessMacroLocomotion {
         return Double.NaN;
     }
 
-    /**
-     * 真实尺度 5x5 脚印桥接 + 腰/胸/肩 3 层躯干防穿山体检测：
-     * - 脚印覆盖真实站宽（50x 约 17x17 格），窄海沟自动桥接；
-     * - 若下半身或腰/胸/肩任意一圈外轮廓碰上实心山体岩壁，直接判定阻挡，彻底杜绝身体穿进山里！
-     */
     public static FootprintEval evaluateFootprint(Level level, double cx, double cz,
                                                   double refY, float scale, double maxClimb) {
         double stanceHalfW = Mth.clamp(scale * 0.18D, 0.45D, 8.5D);
@@ -483,21 +473,19 @@ public class GiantessMacroLocomotion {
             groundY = heights[idx];
         }
 
-        // 上半身防穿山体检测：按实际躯干宽度在腰/胸/肩三层扫描 8 方位实心山岩（自动跳过树木/树叶）
         boolean torsoHitsMountain = hasTorsoMountainCollision(level, cx, cz, Math.max(refY, groundY), scale);
-        // 脚部下缘有 >= 4 列绝壁 或 胸肩外轮廓碰到山壁即阻挡（大幅收紧，避免半个身子嵌入山体）
         boolean blocked = blockedCount >= 4 || torsoHitsMountain;
 
         return new FootprintEval(blocked, groundY, centerY, hasRealGround);
     }
 
     /**
-     * 检测巨人的真实躯干外轮廓（腰部、胸部、肩部三层高度）是否会侵入实心山体岩壁。
+     * 检测躯干与肩部外轮廓（涵盖至肩外缘 scale * 0.30）是否侵入实心山壁，防止胸肩和手臂跟着主体插入山体。
      */
     private static boolean hasTorsoMountainCollision(Level level, double cx, double cz,
                                                      double baseGroundY, float scale) {
-        double bodyRadius = Mth.clamp(scale * 0.25D, 0.45D, 12.5D);
-        double[] heightFractions = {0.72D, 1.15D, 1.52D}; // 约对应腰部、胸部、双肩
+        double bodyRadius = Mth.clamp(scale * 0.29D, 0.50D, 14.5D);
+        double[] heightFractions = {0.68D, 1.12D, 1.50D};
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 1;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -510,7 +498,6 @@ public class GiantessMacroLocomotion {
                 int bz = Mth.floor(cz + dir[1] * bodyRadius);
                 pos.set(bx, checkY, bz);
                 if (isSolidTerrain(level, pos, scale)) {
-                    // 确认不是孤立单格浮空方砖，而是连续至少 2 格的真实山岩墙体
                     pos.set(bx, Math.min(maxY, checkY + 1), bz);
                     boolean thick = isSolidTerrain(level, pos, scale);
                     if (!thick && checkY > minY) {
@@ -529,9 +516,6 @@ public class GiantessMacroLocomotion {
         return false;
     }
 
-    /**
-     * 按真实脚掌面积（5 点脚掌垫）采样单只脚的稳固着地面高度。
-     */
     public static double sampleFootSurfaceY(Level level, double x, double z, double refY, float scale) {
         double padR = Mth.clamp(scale * 0.095D, 0.0D, 4.5D);
         if (padR < 0.45D) {
@@ -592,10 +576,6 @@ public class GiantessMacroLocomotion {
         return Mth.clamp(scale * 0.46D, 2.0D, 24.0D);
     }
 
-    /**
-     * 扫描 (x, z) 处的真实固体地表顶面 Y：
-     * 向下穿透开放空气时一直搜寻至世界底面，绝不在半空中把 refY 伪造成隐形地板！
-     */
     public static double sampleSolidGroundY(Level level, double x, double z, double refY, float scale) {
         double res = sampleSolidGroundYOrNaN(level, x, z, refY, scale);
         return Double.isNaN(res) ? level.getMinBuildHeight() : res;
@@ -642,7 +622,6 @@ public class GiantessMacroLocomotion {
             return baseY + searchUp + 1.0D;
         }
 
-        // 向下完整搜索至真实地面/海底（彻底杜绝 44 格高空处返回 refY 导致悬空踏空！）
         for (int y = baseY - 1; y >= minY; y--) {
             pos.set(bx, y, bz);
             if (isSolidTerrain(level, pos, scale)) {
