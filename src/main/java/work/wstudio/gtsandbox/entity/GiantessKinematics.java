@@ -176,7 +176,7 @@ public final class GiantessKinematics {
             return LegIKResult.ZERO;
         }
 
-        double minReach = Math.abs(upperLen - lowerLen) + 1.2D;
+        double minReach = Math.abs(upperLen - lowerLen) + 1.4D;
         double maxReach = upperLen + lowerLen - 0.03D;
         double dist = Mth.clamp(rawDist, minReach, maxReach);
 
@@ -190,9 +190,9 @@ public final class GiantessKinematics {
                 / (2.0D * upperLen * lowerLen), -1.0D, 1.0D);
         float kneeBendDeg = 180.0F - (float) Math.toDegrees(Math.acos(cosBeta));
 
-        // 膝盖向前凸：大腿增加 +alphaDeg，小腿向后折 -kneeBendDeg
-        float upperRotXDeg = Mth.clamp(baseAngleDeg + alphaDeg, -75.0F, 115.0F);
-        float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -135.0F, 0.0F);
+        // 放宽大腿高抬 (+135°) 与深屈膝 (-145°)，让跨越高坡时的屈膝动作更舒展有张力
+        float upperRotXDeg = Mth.clamp(baseAngleDeg + alphaDeg, -75.0F, 135.0F);
+        float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -145.0F, 0.0F);
 
         return new LegIKResult(upperRotXDeg, lowerRotXDeg);
     }

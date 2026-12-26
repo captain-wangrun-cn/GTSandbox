@@ -23,8 +23,8 @@ public class ModEntities {
                     .of(GiantessDummyEntity::new, MobCategory.CREATURE)
                     // 默认按 10 倍缩放，运行时由 GiantessDummyEntity.getDimensions 动态随 scale 缩放
                     .sized(3.6F, 20.0F)
-                    // 追踪距离 32 区块 (512 格)，适配 40x~60x 超巨型体型远距可见
-                    .clientTrackingRange(32)
+                    // 追踪距离 64 区块 (1024 格)，彻底防止超巨型体型在远景视距内消失
+                    .clientTrackingRange(64)
                     .updateInterval(2)
                     .build("giantess_dummy"));
 

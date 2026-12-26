@@ -7,6 +7,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -19,7 +21,8 @@ import java.util.Optional;
 /**
  * 调试与躯体测试指令：
  * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（2 ~ 60，即 4 格 ～ 120 格高）
- * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（便于测试双脚分立行走与跨地形）
+ * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（宏观粗网格寻路 + 涉水跨坡）
+ * - /gtsandbox goto         让巨大娘大步走到你准星瞄准的位置（最长 240 格，便于上帝视角观察翻山跨海）
  * - /gtsandbox grab         让附近最近的巨大娘伸手抓起你
  * - /gtsandbox release      让巨大娘温柔把你放回地面
  * - /gtsandbox throw        让巨大娘把你轻轻抛出去
@@ -39,33 +42,47 @@ public class ModCommands {
                                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                                     if (nearest.isEmpty()) {
-                                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
                                         return 0;
                                     }
                                     float scale = FloatArgumentType.getFloat(ctx, "value");
                                     nearest.get().setGiantessScale(scale);
                                     int blocksHigh = Math.round(scale * 2.0F);
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            String.format("§d[GTSandbox] 体型已调整为 %.1fx（约 %d 格高，21 碰撞箱已同步缩放）", scale, blocksHigh)), false);
+                                            String.format("§d[GTSandbox] 体型已调整为 %.1fx（约 %d 格高，步幅/步高/碰撞箱已全量同步）", scale, blocksHigh)), false);
                                     return 1;
                                 })))
                 .then(Commands.literal("follow").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
                         return 0;
                     }
                     boolean following = nearest.get().toggleFollowPlayer(player);
                     ctx.getSource().sendSuccess(() -> Component.literal(
-                            following ? "§a[GTSandbox] 已开启跟随模式（双脚分立行走中）" : "§7[GTSandbox] 已关闭跟随模式"), false);
+                            following ? "§a[GTSandbox] 已开启宏观跟随（涉水跨坡模式）" : "§7[GTSandbox] 已关闭跟随模式"), false);
+                    return 1;
+                }))
+                .then(Commands.literal("goto").executes(ctx -> {
+                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                    if (nearest.isEmpty()) {
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                        return 0;
+                    }
+                    HitResult hit = player.pick(240.0D, 0.0F, false);
+                    Vec3 dest = hit.getLocation();
+                    nearest.get().setCommandGotoTarget(dest);
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            String.format("§b[GTSandbox] 正在大步前往 (%.0f, %.0f, %.0f)", dest.x, dest.y, dest.z)), false);
                     return 1;
                 }))
                 .then(Commands.literal("grab").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
                         return 0;
                     }
                     nearest.get().startGrabbing(player);
@@ -76,7 +93,7 @@ public class ModCommands {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
                         return 0;
                     }
                     nearest.get().startPlacingDown();
@@ -87,7 +104,7 @@ public class ModCommands {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
                     if (nearest.isEmpty()) {
-                        ctx.getSource().sendFailure(Component.literal("附近 160 格内没有巨大娘实体"));
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
                         return 0;
                     }
                     nearest.get().releaseImmediately(true);
@@ -98,7 +115,7 @@ public class ModCommands {
     }
 
     private static Optional<GiantessDummyEntity> findNearest(ServerPlayer player) {
-        AABB searchBox = player.getBoundingBox().inflate(160.0D);
+        AABB searchBox = player.getBoundingBox().inflate(320.0D);
         return player.level().getEntitiesOfClass(GiantessDummyEntity.class, searchBox)
                 .stream()
                 .min(Comparator.comparingDouble(e -> e.distanceToSqr(player)));
