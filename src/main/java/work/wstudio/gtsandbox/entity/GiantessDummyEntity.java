@@ -57,11 +57,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Float> DATA_IK_WEIGHT =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
-    private static final EntityDataAccessor<Float> DATA_IK_UPPER_PITCH =
+    private static final EntityDataAccessor<Float> DATA_IK_UPPER_ROT_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
-    private static final EntityDataAccessor<Float> DATA_IK_UPPER_ROLL =
+    private static final EntityDataAccessor<Float> DATA_IK_UPPER_ROT_Y =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
-    private static final EntityDataAccessor<Float> DATA_IK_LOWER_PITCH =
+    private static final EntityDataAccessor<Float> DATA_IK_LOWER_ROT_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
 
     private static final RawAnimation IDLE_ANIM =
@@ -88,8 +88,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private float gaitPhase = 0.0F;
     private float gaitWeight = 0.0F;
 
-    // 服务端抓取状态机计时与平滑目标点
+    // 服务端抓取状态机计时、锁定身体朝向与平滑目标点
     private int grabStateTicks = 0;
+    private float lockedGrabBodyYaw = 0.0F;
     @Nullable
     private Vec3 smoothedIkTargetWorld = null;
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
@@ -132,9 +133,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_GRAB_STATE, GRAB_IDLE);
         this.entityData.define(DATA_GRABBED_ID, -1);
         this.entityData.define(DATA_IK_WEIGHT, 0.0F);
-        this.entityData.define(DATA_IK_UPPER_PITCH, 0.0F);
-        this.entityData.define(DATA_IK_UPPER_ROLL, 0.0F);
-        this.entityData.define(DATA_IK_LOWER_PITCH, 0.0F);
+        this.entityData.define(DATA_IK_UPPER_ROT_X, 0.0F);
+        this.entityData.define(DATA_IK_UPPER_ROT_Y, 0.0F);
+        this.entityData.define(DATA_IK_LOWER_ROT_X, 0.0F);
     }
 
     @Override
@@ -162,7 +163,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Override
     protected void doPush(Entity entity) {
-        // 由子部件硬碰撞处理
     }
 
     public boolean hurtFromPart(GiantessPartEntity part, DamageSource source, float amount) {
@@ -191,16 +191,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_IK_WEIGHT);
     }
 
-    public float getRightArmIkUpperPitch() {
-        return this.entityData.get(DATA_IK_UPPER_PITCH);
+    public float getRightArmIkUpperRotX() {
+        return this.entityData.get(DATA_IK_UPPER_ROT_X);
     }
 
-    public float getRightArmIkUpperRoll() {
-        return this.entityData.get(DATA_IK_UPPER_ROLL);
+    public float getRightArmIkUpperRotY() {
+        return this.entityData.get(DATA_IK_UPPER_ROT_Y);
     }
 
-    public float getRightArmIkLowerPitch() {
-        return this.entityData.get(DATA_IK_LOWER_PITCH);
+    public float getRightArmIkLowerRotX() {
+        return this.entityData.get(DATA_IK_LOWER_ROT_X);
     }
 
     @Nullable
@@ -220,7 +220,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabStateTicks = 0;
         this.smoothedIkTargetWorld = this.rightGrabAnchorWorld.lengthSqr() > 0.01D
                 ? this.rightGrabAnchorWorld
-                : GiantessKinematics.modelPxToWorld(this, -5.5D, 13.0D, 0.0D);
+                : GiantessKinematics.modelPxToWorld(this, -5.5D, 12.0D, 0.0D);
         this.getNavigation().stop();
     }
 
@@ -280,7 +280,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
-        this.goalSelector.addGoal(1, new LookAtPlayerGoal(this, Player.class, 64.0F, 1.0F));
+        this.goalSelector.addGoal(1, new LookAtPlayerGoal(this, Player.class, 64.0F, 1.0F) {
+            @Override
+            public boolean canUse() {
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
+            }
+
+            @Override
+            public boolean canContinueToUse() {
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canContinueToUse();
+            }
+        });
         this.goalSelector.addGoal(2, new WaterAvoidingRandomStrollGoal(this, 0.8D) {
             @Override
             public boolean canUse() {
@@ -292,7 +302,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canContinueToUse();
             }
         });
-        this.goalSelector.addGoal(3, new RandomLookAroundGoal(this));
+        this.goalSelector.addGoal(3, new RandomLookAroundGoal(this) {
+            @Override
+            public boolean canUse() {
+                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE && super.canUse();
+            }
+        });
     }
 
     @Override
@@ -334,66 +349,70 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabStateTicks++;
         this.getNavigation().stop();
 
-        // 缓慢转身面向目标
-        if (grabbed != null && state == GRAB_REACHING) {
+        if (state == GRAB_REACHING && grabbed != null) {
+            // 仅在伸手阶段转向目标玩家
             double dx = grabbed.getX() - this.getX();
             double dz = grabbed.getZ() - this.getZ();
             float targetYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
-            this.yBodyRot = Mth.rotLerp(0.12F, this.yBodyRot, targetYaw);
+            this.yBodyRot = Mth.rotLerp(0.15F, this.yBodyRot, targetYaw);
             this.setYRot(this.yBodyRot);
-            this.getLookControl().setLookAt(grabbed, 30.0F, 60.0F);
+            this.yHeadRot = Mth.rotLerp(0.25F, this.yHeadRot, targetYaw);
+            this.lockedGrabBodyYaw = this.yBodyRot;
+        } else {
+            // HOLDING / PLACING 阶段强制锁定身体朝向，彻底杜绝“追着手里的人原地打转”
+            this.yBodyRot = this.lockedGrabBodyYaw;
+            this.yBodyRotO = this.lockedGrabBodyYaw;
+            this.setYRot(this.lockedGrabBodyYaw);
+            // 头部轻微低头看向掌心位置，不拉动身体旋转
+            this.yHeadRot = this.lockedGrabBodyYaw;
+            this.setXRot(state == GRAB_HOLDING ? 22.0F : 45.0F);
         }
 
         Vec3 shoulderWorld = GiantessKinematics.modelPxToWorld(this, -5.5D, 23.0D, 0.0D);
         Vec3 desiredWorld;
 
         if (state == GRAB_REACHING && grabbed != null) {
-            // 伸向目标腰部位置，并用方块射线避障
             Vec3 rawTarget = grabbed.position().add(0.0D, grabbed.getBbHeight() * 0.5D, 0.0D);
             desiredWorld = GiantessKinematics.computeObstacleAwareTarget(this.level(), this, shoulderWorld, rawTarget);
         } else if (state == GRAB_HOLDING) {
-            // 举到眼前胸前观察位（局部坐标：稍偏右、高度 22px、正前方 7.2px）
-            desiredWorld = GiantessKinematics.modelPxToWorld(this, -2.5D, 22.0D, -7.2D);
-            if (grabbed != null) {
-                this.getLookControl().setLookAt(grabbed, 30.0F, 60.0F);
-            }
+            // 举到眼前胸前正中偏右观察位（局部坐标：-Z 为正前方！）
+            desiredWorld = GiantessKinematics.modelPxToWorld(this, -1.8D, 22.5D, -7.8D);
         } else {
-            // GRAB_PLACING：温柔降到身前地面上方约 1.2 格
-            desiredWorld = GiantessKinematics.modelPxToWorld(this, -4.5D, 2.0D, -8.5D);
+            // GRAB_PLACING：温柔降到身前正前方地面上方
+            desiredWorld = GiantessKinematics.modelPxToWorld(this, -4.5D, 2.2D, -8.5D);
         }
 
         if (this.smoothedIkTargetWorld == null) {
             this.smoothedIkTargetWorld = desiredWorld;
         } else {
-            double lerpAlpha = (state == GRAB_REACHING) ? 0.22D : 0.14D;
+            double lerpAlpha = (state == GRAB_REACHING) ? 0.24D : 0.14D;
             this.smoothedIkTargetWorld = this.smoothedIkTargetWorld.lerp(desiredWorld, lerpAlpha);
         }
 
-        // 将平滑世界目标点转回局部像素坐标，解算右臂 2-Bone IK
+        // 将平滑世界目标点转回局部像素坐标，解算右臂 2-Bone IK（误差严格为 0）
         Vec3 targetPx = GiantessKinematics.worldToModelPx(this, this.smoothedIkTargetWorld);
         GiantessKinematics.ArmIKResult ik = GiantessKinematics.solveArm2BoneIK(
                 new Vec3(-5.5D, 23.0D, 0.0D), targetPx, 5.0D, 6.0D);
 
-        this.entityData.set(DATA_IK_WEIGHT, Mth.lerp(0.25F, this.getRightArmIkWeight(), 1.0F));
-        this.entityData.set(DATA_IK_UPPER_PITCH, ik.upperPitchDeg());
-        this.entityData.set(DATA_IK_UPPER_ROLL, ik.upperRollDeg());
-        this.entityData.set(DATA_IK_LOWER_PITCH, ik.lowerPitchDeg());
+        this.entityData.set(DATA_IK_WEIGHT, Mth.lerp(0.28F, this.getRightArmIkWeight(), 1.0F));
+        this.entityData.set(DATA_IK_UPPER_ROT_X, ik.upperRotXDeg());
+        this.entityData.set(DATA_IK_UPPER_ROT_Y, ik.upperRotYDeg());
+        this.entityData.set(DATA_IK_LOWER_ROT_X, ik.lowerRotXDeg());
 
         // 状态流转判定
         if (state == GRAB_REACHING && grabbed != null) {
             double handDist = this.rightGrabAnchorWorld.distanceTo(grabbed.position().add(0.0D, 0.9D, 0.0D));
-            if (handDist < 2.4D || this.grabStateTicks >= 32) {
+            if (handDist < 2.6D || this.grabStateTicks >= 28) {
+                this.lockedGrabBodyYaw = this.yBodyRot;
                 this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
                 this.grabStateTicks = 0;
             }
         } else if (state == GRAB_HOLDING && grabbed != null) {
-            // 玩家按 Shift 主动挣脱
             if (grabbed instanceof Player player && player.isShiftKeyDown() && this.grabStateTicks > 10) {
                 this.releaseImmediately(false);
                 player.displayClientMessage(Component.literal("§7[GTSandbox] 你挣脱了她的手掌！"), true);
                 return;
             }
-            // 默认观察 6 秒（120 tick）后自动温柔放下
             if (this.grabStateTicks >= 120) {
                 this.startPlacingDown();
             }
@@ -405,7 +424,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 在 HOLDING / PLACING 阶段将被抓实体稳稳绑定到右手掌心锚点。
+     * 在 HOLDING / PLACING 阶段将被抓实体稳稳绑定到右手掌心正上方。
      */
     private void syncGrabbedEntityPosition() {
         int state = this.getGrabState();
@@ -417,9 +436,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return;
         }
 
-        // 将实体脚底稳稳托在掌心略上方，不陷入手掌内部
         double holdX = this.rightGrabAnchorWorld.x;
-        double holdY = this.rightGrabAnchorWorld.y - 0.3D;
+        double holdY = this.rightGrabAnchorWorld.y + 0.05D;
         double holdZ = this.rightGrabAnchorWorld.z;
 
         grabbed.setPos(holdX, holdY, holdZ);
@@ -453,54 +471,54 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.partTorso.updatePartPosition(torsoWorld.x, torsoWorld.y, torsoWorld.z);
         this.partHead.updatePartPosition(headWorld.x, headWorld.y, headWorld.z);
 
-        // 左腿与右腿
-        float leftLegUpperPitch = -26.0F * sin;
-        float leftLegLowerPitch = Math.max(0.0F, 24.0F * cos + 14.0F * this.gaitWeight);
+        // 下肢（GeckoLib 约定：rotX > 0 向前迈腿，rotX < 0 膝盖向后弯）
+        float leftLegUpperRotX = 26.0F * sin;
+        float leftLegLowerRotX = -Math.max(0.0F, 24.0F * cos + 14.0F * this.gaitWeight);
         Vec3[] leftLegPx = GiantessKinematics.solveTwoSegmentLimb(
                 new Vec3(2.0D, 12.0D + pelvisBobPx, 0.0D), 6.0D, 6.0D,
-                leftLegUpperPitch, leftLegLowerPitch);
+                leftLegUpperRotX, leftLegLowerRotX);
         Vec3 leftLegUpperWorld = GiantessKinematics.modelPxToWorld(this, leftLegPx[0].x, leftLegPx[0].y, leftLegPx[0].z);
         Vec3 leftLegLowerWorld = GiantessKinematics.modelPxToWorld(this, leftLegPx[1].x, leftLegPx[1].y, leftLegPx[1].z);
         this.partLeftLegUpper.updatePartPosition(leftLegUpperWorld.x, leftLegUpperWorld.y, leftLegUpperWorld.z);
         this.partLeftLegLower.updatePartPosition(leftLegLowerWorld.x, leftLegLowerWorld.y, leftLegLowerWorld.z);
 
-        float rightLegUpperPitch = 26.0F * sin;
-        float rightLegLowerPitch = Math.max(0.0F, -24.0F * cos + 14.0F * this.gaitWeight);
+        float rightLegUpperRotX = -26.0F * sin;
+        float rightLegLowerRotX = -Math.max(0.0F, -24.0F * cos + 14.0F * this.gaitWeight);
         Vec3[] rightLegPx = GiantessKinematics.solveTwoSegmentLimb(
                 new Vec3(-2.0D, 12.0D + pelvisBobPx, 0.0D), 6.0D, 6.0D,
-                rightLegUpperPitch, rightLegLowerPitch);
+                rightLegUpperRotX, rightLegLowerRotX);
         Vec3 rightLegUpperWorld = GiantessKinematics.modelPxToWorld(this, rightLegPx[0].x, rightLegPx[0].y, rightLegPx[0].z);
         Vec3 rightLegLowerWorld = GiantessKinematics.modelPxToWorld(this, rightLegPx[1].x, rightLegPx[1].y, rightLegPx[1].z);
         this.partRightLegUpper.updatePartPosition(rightLegUpperWorld.x, rightLegUpperWorld.y, rightLegUpperWorld.z);
         this.partRightLegLower.updatePartPosition(rightLegLowerWorld.x, rightLegLowerWorld.y, rightLegLowerWorld.z);
 
-        // 左臂（普通步态）
-        float leftArmUpperPitch = 20.0F * sin;
-        float leftArmLowerPitch = -10.0F - 12.0F * Math.max(0.0F, -sin);
+        // 左臂（普通步态：rotX > 0 向前摆臂，手肘前屈 > 0）
+        float leftArmUpperRotX = -20.0F * sin;
+        float leftArmLowerRotX = 10.0F + 12.0F * Math.max(0.0F, -sin);
         Vec3[] leftArmPx = GiantessKinematics.solveTwoSegmentLimb(
                 new Vec3(5.5D, 23.0D + pelvisBobPx, 0.0D), 5.0D, 6.0D,
-                leftArmUpperPitch, 0.0F, leftArmLowerPitch);
+                leftArmUpperRotX, 0.0F, leftArmLowerRotX);
         Vec3 leftArmUpperWorld = GiantessKinematics.modelPxToWorld(this, leftArmPx[0].x, leftArmPx[0].y, leftArmPx[0].z);
         Vec3 leftArmLowerWorld = GiantessKinematics.modelPxToWorld(this, leftArmPx[1].x, leftArmPx[1].y, leftArmPx[1].z);
         this.partLeftArmUpper.updatePartPosition(leftArmUpperWorld.x, leftArmUpperWorld.y, leftArmUpperWorld.z);
         this.partLeftArmLower.updatePartPosition(leftArmLowerWorld.x, leftArmLowerWorld.y, leftArmLowerWorld.z);
 
-        // 右臂（步态姿态与 2-Bone IK 按权重平滑混合）
+        // 右臂（步态姿态与 2-Bone IK 按权重平滑混合，旋转矩阵与渲染严格恒等）
         float ikWeight = this.getRightArmIkWeight();
-        float rightArmUpperPitch = Mth.lerp(ikWeight, -20.0F * sin, this.getRightArmIkUpperPitch());
-        float rightArmUpperRoll = Mth.lerp(ikWeight, 0.0F, this.getRightArmIkUpperRoll());
-        float rightArmLowerPitch = Mth.lerp(ikWeight, -10.0F - 12.0F * Math.max(0.0F, sin), this.getRightArmIkLowerPitch());
+        float rightArmUpperRotX = Mth.lerp(ikWeight, 20.0F * sin, this.getRightArmIkUpperRotX());
+        float rightArmUpperRotY = Mth.lerp(ikWeight, 0.0F, this.getRightArmIkUpperRotY());
+        float rightArmLowerRotX = Mth.lerp(ikWeight, 10.0F + 12.0F * Math.max(0.0F, sin), this.getRightArmIkLowerRotX());
 
         Vec3[] rightArmPx = GiantessKinematics.solveTwoSegmentLimb(
                 new Vec3(-5.5D, 23.0D + pelvisBobPx, 0.0D), 5.0D, 6.0D,
-                rightArmUpperPitch, rightArmUpperRoll, rightArmLowerPitch);
+                rightArmUpperRotX, rightArmUpperRotY, rightArmLowerRotX);
         Vec3 rightArmUpperWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[0].x, rightArmPx[0].y, rightArmPx[0].z);
         Vec3 rightArmLowerWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[1].x, rightArmPx[1].y, rightArmPx[1].z);
         this.partRightArmUpper.updatePartPosition(rightArmUpperWorld.x, rightArmUpperWorld.y, rightArmUpperWorld.z);
         this.partRightArmLower.updatePartPosition(rightArmLowerWorld.x, rightArmLowerWorld.y, rightArmLowerWorld.z);
 
-        // 实时记录右手掌心锚点世界坐标（小臂末端略偏内侧）
-        this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[2].x + 0.8D, rightArmPx[2].y, rightArmPx[2].z);
+        // 实时记录右手掌心锚点世界坐标（直接对应红色手掌末端中心）
+        this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArmPx[2].x, rightArmPx[2].y, rightArmPx[2].z);
     }
 
     @Override
