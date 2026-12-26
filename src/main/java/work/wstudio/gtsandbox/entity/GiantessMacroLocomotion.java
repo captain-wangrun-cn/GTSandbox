@@ -55,6 +55,7 @@ public class GiantessMacroLocomotion {
     private float targetMoveYaw = 0.0F;
     private boolean yawInitialized = false;
     private int stuckTicks = 0;
+    private int steepApproachTicks = 0;
     private int avoidSign = 1;
     private double smoothedGroundY = Double.NaN;
     private float lastDesiredYaw = 0.0F;
@@ -90,6 +91,10 @@ public class GiantessMacroLocomotion {
         return this.stuckTicks;
     }
 
+    public int getSteepApproachTicks() {
+        return this.steepApproachTicks;
+    }
+
     public float getLastDesiredYaw() {
         return this.lastDesiredYaw;
     }
@@ -100,6 +105,7 @@ public class GiantessMacroLocomotion {
 
     public void resetStuckAndGround(double groundY) {
         this.stuckTicks = 0;
+        this.steepApproachTicks = 0;
         this.smoothedGroundY = groundY;
         this.clearMacroPath();
     }
@@ -232,20 +238,38 @@ public class GiantessMacroLocomotion {
             }
         }
 
-        // 将期望航向交由实体的「体型惯性转身系统」沉稳转动，避免瞬间甩头甩身
+        // ==================== 2.5 检测前方是否为“必须攀岩的高陡山壁/斜坡” ====================
+        Vec3 directDir = Vec3.directionFromRotation(0.0F, desiredYaw);
+        double probeDistNear = Mth.clamp(scale * 0.28D, 1.8D, 13.0D);
+        double probeDistFar = Mth.clamp(scale * 0.50D, 3.0D, 23.0D);
+        double directNearY = sampleHighSlopeSurfaceY(level, pos.x + directDir.x * probeDistNear, pos.z + directDir.z * probeDistNear, pos.y, scale);
+        double directFarY = sampleHighSlopeSurfaceY(level, pos.x + directDir.x * probeDistFar, pos.z + directDir.z * probeDistFar, pos.y, scale);
+        double directPeakLift = Math.max(directNearY - pos.y, directFarY - pos.y);
+        boolean goalIsHigher = targetPos.y > pos.y + Math.max(3.0D, maxClimb * 0.72D);
+        boolean steepCliffAhead = directPeakLift >= Math.max(maxClimb * 0.90D, scale * 0.38D);
+        if (goalIsHigher && steepCliffAhead) {
+            this.steepApproachTicks++;
+        } else {
+            this.steepApproachTicks = Math.max(0, this.steepApproachTicks - 2);
+        }
+
+        // 将期望航向交由实体的「转髋迈步 + 体型惯性转身系统」沉稳转动
         if (!this.yawInitialized) {
             this.targetMoveYaw = entity.yBodyRot;
             this.yawInitialized = true;
         }
-        this.targetMoveYaw = bestYaw;
+        // 当明确面向陡崖且终点在高处准备起攀时，优先正对山崖方便双手抓稳攀岩
+        this.targetMoveYaw = (goalIsHigher && steepCliffAhead && this.steepApproachTicks >= 6) ? desiredYaw : bestYaw;
         entity.setDesiredMoveBodyYaw(this.targetMoveYaw);
 
         double baseBlocksPerTick = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
         baseBlocksPerTick = Mth.clamp(baseBlocksPerTick, 0.11D, 1.25D);
 
-        // 大幅转向期间自然放缓前进速度（真人转弯不会一边90°横移一边猛冲）
+        // 大幅转向期间先停步做“单腿转髋踩实 -> 带转身体”，绝不横着螃蟹滑步！
         float yawAlignErr = Math.abs(Mth.wrapDegrees(this.targetMoveYaw - entity.yBodyRot));
-        double turnSlowFactor = Mth.clamp(1.0D - (yawAlignErr - 25.0D) / 115.0D, 0.35D, 1.0D);
+        double turnSlowFactor = yawAlignErr > 42.0F
+                ? 0.03D
+                : Mth.clamp(1.0D - (yawAlignErr - 18.0D) / 30.0D, 0.08D, 1.0D);
         baseBlocksPerTick *= turnSlowFactor;
 
         double slowZone = Math.max(3.0D, scale * 0.35D);
@@ -358,10 +382,12 @@ public class GiantessMacroLocomotion {
                 if (info == null) {
                     double wx = startPos.x + ngx * cellSize;
                     double wz = startPos.z + ngz * cellSize;
-                    double gy = sampleFootSurfaceY(level, wx, wz, cur.groundY, scale);
+                    double gy = sampleHighSlopeSurfaceY(level, wx, wz, cur.groundY, scale);
                     double wd = sampleWaterDepth(level, wx, wz, gy);
-                    // 粗网格检测山体躯干阻挡，避开高耸实心山体
-                    boolean wallHit = hasTorsoMountainCollision(level, wx, wz, gy, scale, d[0], d[1]).blocked;
+                    // 仅对“平走高度段”判定山体躯干阻挡；若该格明显高于当前高度则属于可攀岩山坡，留给攀岩边代价权衡！
+                    boolean isClimbSlope = (gy - cur.groundY) > maxClimb * 0.85D;
+                    boolean wallHit = !isClimbSlope
+                            && hasTorsoMountainCollision(level, wx, wz, gy, scale, d[0], d[1]).blocked;
                     info = new CellInfo(gy, wd, wallHit);
                     cellCache.put(nKey, info);
                 }
@@ -371,13 +397,18 @@ public class GiantessMacroLocomotion {
 
                 double climb = info.groundY - cur.groundY;
                 double drop = cur.groundY - info.groundY;
-                if (climb > maxClimb || drop > maxStepDown) {
+                // 允许 A* 在目标位于高山顶时规划“攀岩陡坡边”（上限 scale * 1.20/格），优先走缓坡，无缓坡则果断贴近崖底起攀！
+                double maxRockClimbPerCell = Math.max(maxClimb * 2.2D, scale * 1.20D);
+                if (climb > maxRockClimbPerCell || drop > maxStepDown) {
                     continue;
                 }
 
                 double stepDist = (d[0] != 0 && d[1] != 0) ? 1.414D : 1.0D;
                 double terrainPenalty = 0.0D;
-                if (climb > 0.0D) {
+                if (climb > maxClimb) {
+                    // 陡坡攀岩代价高于普通平路：有好走的山脊缓坡优先绕走，真要上山顶则直接引路至岩壁起攀！
+                    terrainPenalty += 4.2D + ((climb - maxClimb) / Math.max(1.0D, scale * 0.4D)) * 3.2D;
+                } else if (climb > 0.0D) {
                     terrainPenalty += (climb / Math.max(1.0D, maxClimb)) * 1.1D;
                 }
                 if (drop > easyDrop) {
@@ -849,6 +880,47 @@ public class GiantessMacroLocomotion {
 
     public static double getMaxClimb(float scale) {
         return Mth.clamp(scale * 0.46D, 2.0D, 24.0D);
+    }
+
+    /**
+     * 攀岩/高山 A* 专用的高程采样：能穿透高于普通跨步极限的山体坡面，准确读出高处山腰/山顶表面高度。
+     */
+    public static double sampleHighSlopeSurfaceY(Level level, double x, double z, double refY, float scale) {
+        int bx = Mth.floor(x);
+        int bz = Mth.floor(z);
+        int minY = level.getMinBuildHeight();
+        int maxY = level.getMaxBuildHeight() - 1;
+        int searchUp = Mth.clamp(Mth.ceil(scale * 1.45F) + 8, 12, 88);
+        int baseY = Mth.clamp(Mth.floor(refY + 0.05D), minY, maxY);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(bx, baseY, bz);
+
+        if (isSolidTerrain(level, pos, scale)) {
+            int upperLimit = Math.min(maxY, baseY + searchUp);
+            int requiredAir = scale >= 6.0F ? 3 : 2;
+            int y = baseY;
+            while (y <= upperLimit) {
+                pos.set(bx, y, bz);
+                if (!isSolidTerrain(level, pos, scale)) {
+                    boolean openTop = true;
+                    for (int k = 1; k < requiredAir && (y + k) <= maxY; k++) {
+                        pos.set(bx, y + k, bz);
+                        if (isSolidTerrain(level, pos, scale)) {
+                            y = y + k;
+                            openTop = false;
+                            break;
+                        }
+                    }
+                    if (openTop) {
+                        pos.set(bx, y - 1, bz);
+                        VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
+                        return (y - 1) + (shape.isEmpty() ? 1.0D : shape.max(Direction.Axis.Y));
+                    }
+                }
+                y++;
+            }
+            return baseY + searchUp + 1.0D;
+        }
+        return sampleFootSurfaceY(level, x, z, refY, scale);
     }
 
     public static double sampleSolidGroundY(Level level, double x, double z, double refY, float scale) {

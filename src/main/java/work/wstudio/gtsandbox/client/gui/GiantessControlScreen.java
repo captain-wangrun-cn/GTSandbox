@@ -23,9 +23,9 @@ import java.util.UUID;
 public class GiantessControlScreen extends Screen {
 
     private static final int PANEL_W = 396;
-    private static final int PANEL_H = 248;
+    private static final int PANEL_H = 276;
     private static final int LEFT_W = 142;
-    private static final int ITEMS_PER_PAGE = 7;
+    private static final int ITEMS_PER_PAGE = 8;
 
     private List<GiantessSummary> summaries = new ArrayList<>();
     @Nullable
@@ -111,7 +111,7 @@ public class GiantessControlScreen extends Screen {
         boolean hasSel = sel != null;
 
         // 1. 体型快速调整（预设 + 微调）
-        int yScale = top + 58;
+        int yScale = top + 53;
         float[] scalePresets = {5.0F, 10.0F, 20.0F, 35.0F, 50.0F, 60.0F};
         int presetW = 30;
         for (int i = 0; i < scalePresets.length; i++) {
@@ -140,8 +140,24 @@ public class GiantessControlScreen extends Screen {
         plusBtn.active = hasSel;
         this.addRenderableWidget(plusBtn);
 
-        // 2. 脚步声传播倍率调节
-        int ySound = top + 92;
+        // 2. 模型外观切换（默认体素白模 / 日式动漫 YSM 风）
+        int yModel = top + 87;
+        int modelBtnW = (rightW - 4) / GiantessDummyEntity.MODEL_PRESETS.length;
+        String currentModel = sel != null ? GiantessDummyEntity.normalizeModelPreset(sel.modelPreset()) : GiantessDummyEntity.DEFAULT_MODEL_PRESET;
+        for (int i = 0; i < GiantessDummyEntity.MODEL_PRESETS.length; i++) {
+            String preset = GiantessDummyEntity.MODEL_PRESETS[i];
+            int idx = i;
+            boolean activePreset = hasSel && preset.equals(currentModel);
+            String label = (activePreset ? "§a▶ " : "§f") + GiantessDummyEntity.getModelPresetDisplayName(preset);
+            Button b = Button.builder(Component.literal(label), btn ->
+                    sendAction(sel, ModNetwork.ACTION_SET_MODEL, idx, true, false)
+            ).bounds(rightX + i * (modelBtnW + 4), yModel, modelBtnW, 18).build();
+            b.active = hasSel;
+            this.addRenderableWidget(b);
+        }
+
+        // 3. 脚步声传播倍率调节
+        int ySound = top + 121;
         float[] soundPresets = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F};
         String[] soundLabels = {"静音", "0.5x", "默认", "2.0x", "3.5x"};
         int sndW = 45;
@@ -154,25 +170,25 @@ public class GiantessControlScreen extends Screen {
             this.addRenderableWidget(b);
         }
 
-        // 3. 行为快捷执行（2 行）
-        int yAct1 = top + 126;
+        // 4. 行为快捷执行（2 行）
+        int yAct1 = top + 155;
         int w3 = (rightW - 6) / 3;
-        addActionButton(rightX, yAct1, w3, 20, "走到准星", sel, ModNetwork.ACTION_GOTO_LOOK, true);
-        addActionButton(rightX + w3 + 3, yAct1, w3, 20,
+        addActionButton(rightX, yAct1, w3, 19, "走到准星", sel, ModNetwork.ACTION_GOTO_LOOK, true);
+        addActionButton(rightX + w3 + 3, yAct1, w3, 19,
                 sel != null && sel.following() ? "§a关闭跟随" : "开启跟随", sel, ModNetwork.ACTION_TOGGLE_FOLLOW, false);
-        addActionButton(rightX + (w3 + 3) * 2, yAct1, w3, 20, "停止移动", sel, ModNetwork.ACTION_STOP, false);
+        addActionButton(rightX + (w3 + 3) * 2, yAct1, w3, 19, "停止移动", sel, ModNetwork.ACTION_STOP, false);
 
-        int yAct2 = top + 150;
+        int yAct2 = top + 178;
         int w4 = (rightW - 9) / 4;
-        addActionButton(rightX, yAct2, w4, 20, "抓取", sel, ModNetwork.ACTION_GRAB, true);
-        addActionButton(rightX + w4 + 3, yAct2, w4, 20, "放下", sel, ModNetwork.ACTION_RELEASE, true);
-        addActionButton(rightX + (w4 + 3) * 2, yAct2, w4, 20, "抛出", sel, ModNetwork.ACTION_THROW, true);
-        addActionButton(rightX + (w4 + 3) * 3, yAct2, w4, 20, "双手攀爬", sel, ModNetwork.ACTION_CLIMB, true);
+        addActionButton(rightX, yAct2, w4, 19, "抓取", sel, ModNetwork.ACTION_GRAB, true);
+        addActionButton(rightX + w4 + 3, yAct2, w4, 19, "放下", sel, ModNetwork.ACTION_RELEASE, true);
+        addActionButton(rightX + (w4 + 3) * 2, yAct2, w4, 19, "抛出", sel, ModNetwork.ACTION_THROW, true);
+        addActionButton(rightX + (w4 + 3) * 3, yAct2, w4, 19, "双手攀爬", sel, ModNetwork.ACTION_CLIMB, true);
 
-        // 4. 实体管理（传送与删除）
-        int yMgmt = top + 184;
-        addActionButton(rightX, yMgmt, w3, 20, "传到我前方", sel, ModNetwork.ACTION_TP_TO_PLAYER, true);
-        addActionButton(rightX + w3 + 3, yMgmt, w3, 20, "传到她身边", sel, ModNetwork.ACTION_TP_PLAYER_TO_HER, true);
+        // 5. 实体管理（传送与删除）
+        int yMgmt = top + 213;
+        addActionButton(rightX, yMgmt, w3, 19, "传到我前方", sel, ModNetwork.ACTION_TP_TO_PLAYER, true);
+        addActionButton(rightX + w3 + 3, yMgmt, w3, 19, "传到她身边", sel, ModNetwork.ACTION_TP_PLAYER_TO_HER, true);
 
         String delLabel = this.confirmDelete ? "§4再点确认删除!" : "§c删除实体";
         Button delBtn = Button.builder(Component.literal(delLabel), btn -> {
@@ -186,11 +202,11 @@ public class GiantessControlScreen extends Screen {
                 this.confirmDelete = false;
                 sendAction(sel, ModNetwork.ACTION_DELETE, 0.0F, true, false);
             }
-        }).bounds(rightX + (w3 + 3) * 2, yMgmt, w3, 20).build();
+        }).bounds(rightX + (w3 + 3) * 2, yMgmt, w3, 19).build();
         delBtn.active = hasSel;
         this.addRenderableWidget(delBtn);
 
-        // 5. 绑定手持道具普通右键快捷模式
+        // 6. 绑定手持道具普通右键快捷模式
         int yQuick = top + PANEL_H - 28;
         String modeLabel = "§e右键快捷模式：§f" + GiantessControllerItem.getQuickModeName(this.quickMode) + " §7(点此切换)";
         this.addRenderableWidget(Button.builder(Component.literal(modeLabel), btn -> {
@@ -260,18 +276,20 @@ public class GiantessControlScreen extends Screen {
         if (sel != null) {
             String header = String.format("§f%s  §d%.1fx(%d格)  §a[%s]",
                     sel.label(), sel.scale(), Math.round(sel.scale() * 2.0F), sel.getStatusText());
-            String coords = String.format("§7坐标: (%.0f, %.0f, %.0f)  距离: %.0f格  脚步声: %.1fx",
-                    sel.x(), sel.y(), sel.z(), sel.distance(), sel.soundScale());
-            g.drawString(this.font, header, rightX, top + 12, 0xFFFFFF);
-            g.drawString(this.font, coords, rightX, top + 25, 0xCCCCCC);
+            String coords = String.format("§7(%.0f,%.0f,%.0f) 距%.0fm 声%.1fx 模型:%s",
+                    sel.x(), sel.y(), sel.z(), sel.distance(), sel.soundScale(),
+                    GiantessDummyEntity.getModelPresetDisplayName(sel.modelPreset()));
+            g.drawString(this.font, header, rightX, top + 11, 0xFFFFFF);
+            g.drawString(this.font, coords, rightX, top + 24, 0xCCCCCC);
         } else {
             g.drawString(this.font, "§7未选中任何巨人实体", rightX, top + 14, 0xAAAAAA);
         }
 
-        g.drawString(this.font, "§e体型调整 (scale)", rightX, top + 46, 0xFFFFFF);
-        g.drawString(this.font, "§e脚步声传播倍率", rightX, top + 80, 0xFFFFFF);
-        g.drawString(this.font, "§e快捷行为执行", rightX, top + 114, 0xFFFFFF);
-        g.drawString(this.font, "§e实体管理 (TP / 删除)", rightX, top + 173, 0xFFFFFF);
+        g.drawString(this.font, "§e体型调整 (scale)", rightX, top + 42, 0xFFFFFF);
+        g.drawString(this.font, "§e模型外观 (默认体素白模)", rightX, top + 76, 0xFFFFFF);
+        g.drawString(this.font, "§e脚步声传播倍率", rightX, top + 110, 0xFFFFFF);
+        g.drawString(this.font, "§e快捷行为执行", rightX, top + 144, 0xFFFFFF);
+        g.drawString(this.font, "§e实体管理 (TP / 删除)", rightX, top + 202, 0xFFFFFF);
 
         super.render(g, mouseX, mouseY, partialTick);
     }

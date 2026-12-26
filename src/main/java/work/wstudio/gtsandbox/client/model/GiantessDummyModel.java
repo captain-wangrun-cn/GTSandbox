@@ -12,26 +12,37 @@ import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
 public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
-    private static final ResourceLocation MODEL_RES =
+    private static final ResourceLocation DUMMY_MODEL_RES =
             new ResourceLocation(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
-    private static final ResourceLocation TEXTURE_RES =
+    private static final ResourceLocation DUMMY_TEXTURE_RES =
             new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
-    private static final ResourceLocation ANIMATION_RES =
+    private static final ResourceLocation DUMMY_ANIMATION_RES =
             new ResourceLocation(Gtsandbox.MODID, "animations/giantess_dummy.animation.json");
+
+    private static final ResourceLocation ANIME_MODEL_RES =
+            new ResourceLocation(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
+    private static final ResourceLocation ANIME_TEXTURE_RES =
+            new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
+    private static final ResourceLocation ANIME_ANIMATION_RES =
+            new ResourceLocation(Gtsandbox.MODID, "animations/giantess_anime.animation.json");
+
+    private static boolean isAnimeModel(GiantessDummyEntity animatable) {
+        return animatable != null && GiantessDummyEntity.MODEL_ANIME.equals(animatable.getModelPreset());
+    }
 
     @Override
     public ResourceLocation getModelResource(GiantessDummyEntity animatable) {
-        return MODEL_RES;
+        return isAnimeModel(animatable) ? ANIME_MODEL_RES : DUMMY_MODEL_RES;
     }
 
     @Override
     public ResourceLocation getTextureResource(GiantessDummyEntity animatable) {
-        return TEXTURE_RES;
+        return isAnimeModel(animatable) ? ANIME_TEXTURE_RES : DUMMY_TEXTURE_RES;
     }
 
     @Override
     public ResourceLocation getAnimationResource(GiantessDummyEntity animatable) {
-        return ANIMATION_RES;
+        return isAnimeModel(animatable) ? ANIME_ANIMATION_RES : DUMMY_ANIMATION_RES;
     }
 
     @Override
@@ -50,9 +61,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             float baseYawDeg = entityData != null ? entityData.netHeadYaw() : 0.0F;
 
             float watchW = animatable.getGrabState() == GiantessDummyEntity.GRAB_IDLE
-                    && animatable.getClimbState() == GiantessDummyEntity.CLIMB_NONE
                     ? animatable.getHeadWatchWeight() : 0.0F;
-            float watchPitchDeg = Mth.clamp(-animatable.getHeadWatchPitchDeg() - torsoPitchDeg * 0.45F, -62.0F, 28.0F);
+            float watchPitchDeg = Mth.clamp(-animatable.getHeadWatchPitchDeg() - torsoPitchDeg * 0.45F, -62.0F, 52.0F);
             float watchYawDeg = animatable.getHeadWatchYawDeg();
 
             float finalHeadPitch = Mth.lerp(watchW, basePitchDeg, watchPitchDeg);
@@ -75,12 +85,12 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             torso.setRotZ(torso.getRotZ() + torsoRollDeg * Mth.DEG_TO_RAD);
         }
 
-        // 3. 双腿 3D 2-Bone Leg IK（经服务端二阶弹簧阻尼关节惯性滤波，无瞬移抽搐）
+        // 3. 双腿 3D 2-Bone Leg IK（含髋部转角 rotY：转髋迈步转身 + 攀岩外展防穿模，经服务端关节惯性滤波）
         CoreGeoBone leftLegUpper = this.getAnimationProcessor().getBone("left_leg_upper");
         CoreGeoBone leftLegLower = this.getAnimationProcessor().getBone("left_leg_lower");
         if (leftLegUpper != null) {
             leftLegUpper.setRotX(animatable.getLeftLegUpperRotX() * Mth.DEG_TO_RAD);
-            leftLegUpper.setRotY(0.0F);
+            leftLegUpper.setRotY(-animatable.getLeftLegUpperRotY() * Mth.DEG_TO_RAD);
             leftLegUpper.setRotZ(animatable.getLeftLegUpperRotZ() * Mth.DEG_TO_RAD);
         }
         if (leftLegLower != null) {
@@ -93,7 +103,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone rightLegLower = this.getAnimationProcessor().getBone("right_leg_lower");
         if (rightLegUpper != null) {
             rightLegUpper.setRotX(animatable.getRightLegUpperRotX() * Mth.DEG_TO_RAD);
-            rightLegUpper.setRotY(0.0F);
+            rightLegUpper.setRotY(-animatable.getRightLegUpperRotY() * Mth.DEG_TO_RAD);
             rightLegUpper.setRotZ(animatable.getRightLegUpperRotZ() * Mth.DEG_TO_RAD);
         }
         if (rightLegLower != null) {

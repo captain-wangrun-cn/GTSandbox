@@ -32,10 +32,10 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 3D 下肢 2-Bone Leg IK 解算结果（支持双腿横向岔开外展 rotZ + 前后高抬腿深屈膝 rotX）。
+     * 3D 下肢 2-Bone Leg IK 解算结果（支持双腿横向岔开外展 rotZ + 髋部内外旋 rotY + 前后高抬腿深屈膝 rotX）。
      */
-    public record LegIKResult(float upperRotXDeg, float upperRotZDeg, float lowerRotXDeg) {
-        public static final LegIKResult ZERO = new LegIKResult(0.0F, 0.0F, 0.0F);
+    public record LegIKResult(float upperRotXDeg, float upperRotYDeg, float upperRotZDeg, float lowerRotXDeg) {
+        public static final LegIKResult ZERO = new LegIKResult(0.0F, 0.0F, 0.0F, 0.0F);
     }
 
     /**
@@ -49,15 +49,16 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 模型局部像素坐标 (pxX, pxY, pxZ) -> 世界坐标。
+     * 按指定朝向角 yawDeg 将模型局部像素坐标转换为世界坐标（用于转髋迈步预瞄新朝向落脚点）。
      */
-    public static Vec3 modelPxToWorld(GiantessDummyEntity entity, double pxX, double pxY, double pxZ) {
+    public static Vec3 modelPxToWorldAtYaw(GiantessDummyEntity entity, float yawDeg,
+                                           double pxX, double pxY, double pxZ) {
         double unit = entity.getGiantessScale() / 16.0D;
         double lx = pxX * unit;
         double ly = pxY * unit;
         double lz = pxZ * unit;
 
-        float yawRad = entity.yBodyRot * Mth.DEG_TO_RAD;
+        float yawRad = yawDeg * Mth.DEG_TO_RAD;
         double cos = Mth.cos(yawRad);
         double sin = Mth.sin(yawRad);
 
@@ -65,6 +66,13 @@ public final class GiantessKinematics {
         double wy = entity.getY() + ly;
         double wz = entity.getZ() + (lx * sin - lz * cos);
         return new Vec3(wx, wy, wz);
+    }
+
+    /**
+     * 模型局部像素坐标 (pxX, pxY, pxZ) -> 世界坐标。
+     */
+    public static Vec3 modelPxToWorld(GiantessDummyEntity entity, double pxX, double pxY, double pxZ) {
+        return modelPxToWorldAtYaw(entity, entity.yBodyRot, pxX, pxY, pxZ);
     }
 
     public static Vec3 modelPxToWorld(GiantessDummyEntity entity, Vec3 px) {
@@ -173,36 +181,40 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 3D 下肢 2-Bone Leg IK（严格匹配 GeckoLib R_z * R_x 骨骼层级）：
-     * - 根据脚底目标相对胯部的横向偏移 diff.x 计算自然外展/分腿角 upperRotZDeg；
+     * 3D 下肢 2-Bone Leg IK（严格匹配 GeckoLib R_z * R_y * R_x 骨骼层级）：
+     * - 支持指定髋部内外旋角 hipYawDeg（转髋迈步时脚先转到新朝向，踩实后再带转身体；攀岩时膝盖微外展避开岩壁）；
+     * - 根据脚底目标相对旋转后腿平面的横向偏移计算自然外展角 upperRotZDeg；
      * - 再将目标逆转回腿部矢状面解算大腿前抬 (+alpha) 与膝盖深屈 (-kneeBend)。
      *
      * @param isLeftLeg true 表示左腿（+X 侧，向外岔开为负 rotZ），false 表示右腿（-X 侧，向外岔开为正 rotZ）
+     * @param hipYawDeg 髋部水平转角（+ 向右转，- 向左转，传入 GeckoLib 骨骼时取反）
      */
     public static LegIKResult solveLeg2BoneIK(Vec3 hipPx, Vec3 footTargetPx,
-                                              double upperLen, double lowerLen, boolean isLeftLeg) {
+                                              double upperLen, double lowerLen,
+                                              boolean isLeftLeg, float hipYawDeg) {
         Vec3 diff = footTargetPx.subtract(hipPx);
         double rawDist = diff.length();
         if (rawDist < 1.0E-4D) {
             return LegIKResult.ZERO;
         }
 
-        // 1. 计算髋关节横向外展角 rotZ（让双腿在地形凹凸处可以自然分开各踩各的落脚点）
-        // 在 rotateZGeo(rotZ) 下，下垂点 (0, -r) -> (r * (-sin), -r * cos)，故 rotZ = atan2(-dx, -dy)
-        float rawRotZ = (float) Math.toDegrees(Math.atan2(-diff.x, Math.max(2.0D, -diff.y)));
-        // 限制外展最大 34°、内收最大 8°，既能明显岔开踩不同岩石，又绝不交叉穿模
+        float upperRotYDeg = Mth.clamp(hipYawDeg, -54.0F, 54.0F);
+
+        // 1. 先逆旋髋部转角估算纯侧向偏移，避免转髋前迈时被误判为大幅侧劈叉
+        Vec3 yawAligned = rotateY(diff, -upperRotYDeg);
+        float rawRotZ = (float) Math.toDegrees(Math.atan2(-yawAligned.x, Math.max(2.0D, -yawAligned.y)));
         float upperRotZDeg = isLeftLeg
                 ? Mth.clamp(rawRotZ, -34.0F, 8.0F)
                 : Mth.clamp(rawRotZ, -8.0F, 34.0F);
 
-        // 2. 将目标差值逆旋回未外展前的矢状面 (x ≈ 0)
-        Vec3 planeDiff = rotateZGeo(diff, -upperRotZDeg);
+        // 2. 精确按 R_y(-rotY) * R_z(-rotZ) 逆旋回该腿自己的矢状面（膝盖始终沿脚尖朝向自然弯曲！）
+        Vec3 planeDiff = rotateY(rotateZGeo(diff, -upperRotZDeg), -upperRotYDeg);
         double forward = -planeDiff.z;
         // 解剖学安全护栏：脚部绝不允许被地形拉扯到高于胯部（防止深坑卡滞时双腿向上畸形折叠进胸腔）
-        double down = Math.max(2.4D, -planeDiff.y);
+        double down = Math.max(2.2D, -planeDiff.y);
         double planeDist = Math.hypot(forward, down);
         if (planeDist < 1.0E-4D) {
-            return new LegIKResult(0.0F, upperRotZDeg, 0.0F);
+            return new LegIKResult(0.0F, upperRotYDeg, upperRotZDeg, 0.0F);
         }
 
         double minReach = Math.max(Math.abs(upperLen - lowerLen) + 1.4D, 2.6D);
@@ -219,10 +231,15 @@ public final class GiantessKinematics {
                 / (2.0D * upperLen * lowerLen), -1.0D, 1.0D);
         float kneeBendDeg = 180.0F - (float) Math.toDegrees(Math.acos(cosBeta));
 
-        float upperRotXDeg = Mth.clamp(baseAngleDeg + alphaDeg, -75.0F, 135.0F);
-        float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -145.0F, 0.0F);
+        float upperRotXDeg = Mth.clamp(baseAngleDeg + alphaDeg, -75.0F, 138.0F);
+        float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -148.0F, 0.0F);
 
-        return new LegIKResult(upperRotXDeg, upperRotZDeg, lowerRotXDeg);
+        return new LegIKResult(upperRotXDeg, upperRotYDeg, upperRotZDeg, lowerRotXDeg);
+    }
+
+    public static LegIKResult solveLeg2BoneIK(Vec3 hipPx, Vec3 footTargetPx,
+                                              double upperLen, double lowerLen, boolean isLeftLeg) {
+        return solveLeg2BoneIK(hipPx, footTargetPx, upperLen, lowerLen, isLeftLeg, 0.0F);
     }
 
     /**

@@ -164,6 +164,29 @@ public class ModCommands {
                     ctx.getSource().sendSuccess(() -> Component.literal("§b[GTSandbox] 已抛出！"), false);
                     return 1;
                 }))
+                .then(Commands.literal("model")
+                        .then(Commands.literal("dummy").executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Optional<GiantessDummyEntity> nearest = findNearest(player);
+                            if (nearest.isEmpty()) {
+                                ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                                return 0;
+                            }
+                            nearest.get().setModelPreset(GiantessDummyEntity.MODEL_DUMMY);
+                            ctx.getSource().sendSuccess(() -> Component.literal("§d[GTSandbox] 已切换为：体素白模"), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("anime").executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            Optional<GiantessDummyEntity> nearest = findNearest(player);
+                            if (nearest.isEmpty()) {
+                                ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                                return 0;
+                            }
+                            nearest.get().setModelPreset(GiantessDummyEntity.MODEL_ANIME);
+                            ctx.getSource().sendSuccess(() -> Component.literal("§d[GTSandbox] 已切换为：日式动漫 (YSM)"), false);
+                            return 1;
+                        })))
         );
     }
 

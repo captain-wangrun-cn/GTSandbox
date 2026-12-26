@@ -12,6 +12,7 @@ public record GiantessSummary(
         String label,
         float scale,
         float soundScale,
+        String modelPreset,
         double x,
         double y,
         double z,
@@ -26,6 +27,7 @@ public record GiantessSummary(
         buf.writeUtf(this.label, 64);
         buf.writeFloat(this.scale);
         buf.writeFloat(this.soundScale);
+        buf.writeUtf(this.modelPreset, 32);
         buf.writeDouble(this.x);
         buf.writeDouble(this.y);
         buf.writeDouble(this.z);
@@ -42,6 +44,7 @@ public record GiantessSummary(
                 buf.readUtf(64),
                 buf.readFloat(),
                 buf.readFloat(),
+                buf.readUtf(32),
                 buf.readDouble(),
                 buf.readDouble(),
                 buf.readDouble(),

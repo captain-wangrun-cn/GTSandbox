@@ -57,6 +57,7 @@ public final class ModNetwork {
     public static final int ACTION_TP_TO_PLAYER = 11;
     public static final int ACTION_TP_PLAYER_TO_HER = 12;
     public static final int ACTION_DELETE = 13;
+    public static final int ACTION_SET_MODEL = 14;
 
     private static int nextPacketId = 0;
 
@@ -110,6 +111,7 @@ public final class ModNetwork {
                     label,
                     g.getGiantessScale(),
                     g.getFootstepSoundScale(),
+                    g.getModelPreset(),
                     g.getX(), g.getY(), g.getZ(),
                     Math.sqrt(g.distanceToSqr(player)),
                     g.isFollowingPlayer(),
@@ -377,6 +379,13 @@ public final class ModNetwork {
                             GiantessControllerItem.clearSelected(controller);
                         }
                         player.displayClientMessage(Component.literal("§c[控制终端] 已删除实体：" + label), true);
+                    }
+                    case ACTION_SET_MODEL -> {
+                        String preset = GiantessDummyEntity.getModelPresetByIndex(Math.round(msg.floatValue));
+                        target.setModelPreset(preset);
+                        player.displayClientMessage(Component.literal(
+                                "§d[控制终端] " + label + " 模型外观已切换为："
+                                        + GiantessDummyEntity.getModelPresetDisplayName(preset)), true);
                     }
                     default -> {
                     }
