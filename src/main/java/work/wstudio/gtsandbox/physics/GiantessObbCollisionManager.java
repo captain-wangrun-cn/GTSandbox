@@ -6,11 +6,13 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
-import work.wstudio.gtsandbox.entity.GiantessPartEntity;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 真·3D 旋转 OBB 刚体物理碰撞与防抖落自由行走携带总控中心：
@@ -38,14 +40,20 @@ public final class GiantessObbCollisionManager {
         public static final OccupancyInfo EMPTY = new OccupancyInfo(false, false, false);
     }
 
+    public record ObbRayHit(
+            Vec3 hitPos,
+            OrientedBox box,
+            double distSqr
+    ) {
+    }
+
     /**
      * 核心实体碰撞钩子：在原版方块/实体碰撞得出 {@code resolvedMove} 后，
      * 再对附近全部巨大娘的 12 块真·3D 旋转 OBB 执行连续子步 SAT 碰撞与斜坡攀行解算。
      */
     public static Vec3 collideWithGiantessObbs(Entity entity, AABB startBox, Vec3 resolvedMove) {
         if (entity == null || entity.noPhysics
-                || entity instanceof GiantessDummyEntity
-                || entity instanceof GiantessPartEntity) {
+                || entity instanceof GiantessDummyEntity) {
             return resolvedMove;
         }
         Level level = entity.level();
@@ -165,7 +173,7 @@ public final class GiantessObbCollisionManager {
 
         AABB scanBox = rig.getTotalBroadPhase().inflate(1.2D, detectMargin + 0.6D, 1.2D);
         List<Entity> nearby = level.getEntities(giantess, scanBox,
-                e -> e != giantess && e != grabbed && !(e instanceof GiantessPartEntity) && !e.noPhysics);
+                e -> e != giantess && e != grabbed && !e.noPhysics);
 
         boolean playerOnHead = false;
         boolean playerOnShoulder = false;
@@ -299,5 +307,155 @@ public final class GiantessObbCollisionManager {
         if (vel.y < 0.0D) {
             entity.setDeltaMovement(vel.x, 0.0D, vel.z);
         }
+    }
+
+    /**
+     * 对单个巨大娘的 12 块真·3D 旋转 OBB 执行射线求交，返回距离 {@code start} 最近的命中点。
+     */
+    @Nullable
+    public static ObbRayHit clipGiantessObbs(GiantessDummyEntity giantess, Vec3 start, Vec3 end, double inflate) {
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return null;
+        }
+        AABB broad = rig.getTotalBroadPhase().inflate(Math.max(0.0D, inflate) + 0.15D);
+        if (!broad.contains(start) && broad.clip(start, end).isEmpty()) {
+            return null;
+        }
+
+        Vec3 bestHit = null;
+        OrientedBox bestBox = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (OrientedBox obb : rig.getCurrentBoxes()) {
+            Vec3 hit = obb.clipRay(start, end, inflate);
+            if (hit != null) {
+                double d2 = start.distanceToSqr(hit);
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestHit = hit;
+                    bestBox = obb;
+                }
+            }
+        }
+        return bestHit != null ? new ObbRayHit(bestHit, bestBox, bestDistSq) : null;
+    }
+
+    /**
+     * 全局真·3D 旋转 OBB 射线命中查询：
+     * 供 {@code ProjectileUtilObbMixin} 统一接管箭矢、投掷物、准星瞄准、近战挥击与右键交互，
+     * 彻底取代过时的 21 个轴对齐子部件方盒与突兀中轴白柱！
+     *
+     * @param useEntityPickRadius true 表示玩家准星交互（叠加 entity.getPickRadius()），false 表示投射物固定 margin
+     * @param maxDistSqr          允许的最大命中距离平方（若原版已命中更近的其他普通实体则自动传入其距离）
+     */
+    @Nullable
+    public static EntityHitResult findClosestGiantessRayHit(
+            Level level,
+            @Nullable Entity shooter,
+            Vec3 start,
+            Vec3 end,
+            AABB searchBox,
+            Predicate<Entity> filter,
+            double inflate,
+            boolean useEntityPickRadius,
+            double maxDistSqr) {
+        if (level == null || maxDistSqr < 0.0D) {
+            return null;
+        }
+
+        // 外扩粗筛盒以覆盖 60x 躺卧/伸臂时远离原点坐标的肢体 OBB
+        AABB broadSearch = searchBox.minmax(new AABB(start, end)).inflate(64.0D);
+        List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
+                GiantessDummyEntity.class,
+                broadSearch,
+                g -> g != shooter && g.isAlive() && g.getObbRig().isInitialized()
+        );
+        if (giantesses.isEmpty()) {
+            return null;
+        }
+
+        GiantessDummyEntity bestEntity = null;
+        Vec3 bestHitPos = null;
+        double bestDistSq = maxDistSqr;
+
+        for (GiantessDummyEntity giantess : giantesses) {
+            if (!filter.test(giantess)) {
+                continue;
+            }
+            double pad = useEntityPickRadius ? (inflate + giantess.getPickRadius()) : inflate;
+            ObbRayHit hit = clipGiantessObbs(giantess, start, end, pad);
+            if (hit != null && hit.distSqr() < bestDistSq) {
+                bestDistSq = hit.distSqr();
+                bestEntity = giantess;
+                bestHitPos = hit.hitPos();
+            }
+        }
+
+        return bestEntity != null ? new EntityHitResult(bestEntity, bestHitPos) : null;
+    }
+
+    /**
+     * 返回世界坐标点 {@code point} 到巨大娘全身 12 块旋转 OBB 的最短距离平方（用于服务端交互距离校验）。
+     */
+    public static double distanceToGiantessObbsSqr(GiantessDummyEntity giantess, Vec3 point) {
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return giantess.getBoundingBox().distanceToSqr(point);
+        }
+        double minDistSq = Double.MAX_VALUE;
+        for (OrientedBox obb : rig.getCurrentBoxes()) {
+            double d2 = obb.distanceToSqr(point);
+            if (d2 < minDistSq) {
+                minDistSq = d2;
+                if (minDistSq <= 1.0E-6D) {
+                    return 0.0D;
+                }
+            }
+        }
+        return minDistSq;
+    }
+
+    /**
+     * 校验玩家视线是否够得着巨大娘任意一块 3D 旋转 OBB 表面（替代原版对中轴细柱主 AABB 的距离校验）。
+     */
+    public static boolean canPlayerReachGiantess(Player player, GiantessDummyEntity giantess, double extraPadding) {
+        double baseReach = player.getAttributeValue(net.minecraftforge.common.ForgeMod.ENTITY_REACH.get());
+        double maxReach = baseReach + extraPadding + giantess.getPickRadius() + 0.35D;
+        return distanceToGiantessObbsSqr(giantess, player.getEyePosition()) < maxReach * maxReach;
+    }
+
+    /**
+     * 供 {@code ProjectileUtilObbMixin} 使用的过滤器包装器：
+     * 让原版 AABB 射线遍历跳过 {@code GiantessDummyEntity}（避免命中空心主 AABB 角落），
+     * 在返回阶段再解包出原始过滤器执行精确的 12 块真·3D 旋转 OBB 射线求交！
+     */
+    private static final class SkipGiantessFilter implements Predicate<Entity> {
+        final Predicate<Entity> original;
+
+        SkipGiantessFilter(Predicate<Entity> original) {
+            this.original = original;
+        }
+
+        @Override
+        public boolean test(Entity entity) {
+            if (entity instanceof GiantessDummyEntity) {
+                return false;
+            }
+            return this.original == null || this.original.test(entity);
+        }
+    }
+
+    public static Predicate<Entity> wrapFilterSkippingGiantess(Predicate<Entity> filter) {
+        if (filter instanceof SkipGiantessFilter) {
+            return filter;
+        }
+        return new SkipGiantessFilter(filter);
+    }
+
+    public static Predicate<Entity> unwrapFilter(Predicate<Entity> filter) {
+        if (filter instanceof SkipGiantessFilter wrapped) {
+            return wrapped.original != null ? wrapped.original : e -> true;
+        }
+        return filter != null ? filter : e -> true;
     }
 }

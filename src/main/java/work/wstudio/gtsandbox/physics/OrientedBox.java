@@ -308,6 +308,78 @@ public final class OrientedBox {
     }
 
     /**
+     * 精确 3D 射线与本旋转 OBB 求交（Kay-Kajiya 局部空间 Slab 算法）：
+     * 供箭矢、投掷物、准星瞄准、近战挥拳与右键交互 100% 对齐旋转刚体表面。
+     *
+     * @param start   射线起点（世界坐标）
+     * @param end     射线终点（世界坐标）
+     * @param inflate 表面外扩容差（如箭矢 0.3F、实体 pickRadius）
+     * @return 世界空间最近命中点；未命中返回 {@code null}
+     */
+    @Nullable
+    public Vec3 clipRay(Vec3 start, Vec3 end, double inflate) {
+        double pad = Math.max(0.0D, inflate);
+        Vec3 dir = end.subtract(start);
+        Vec3 o = this.worldToLocal(start);
+
+        double hxPad = this.hx + pad;
+        double hyPad = this.hy + pad;
+        double hzPad = this.hz + pad;
+
+        // 若射线起点已在 OBB 内部，与原版 AABB.contains 保持一致直接命中起点
+        if (Math.abs(o.x) <= hxPad && Math.abs(o.y) <= hyPad && Math.abs(o.z) <= hzPad) {
+            return start;
+        }
+
+        double dx = dir.x * this.axisX.x + dir.y * this.axisX.y + dir.z * this.axisX.z;
+        double dy = dir.x * this.axisY.x + dir.y * this.axisY.y + dir.z * this.axisY.z;
+        double dz = dir.x * this.axisZ.x + dir.y * this.axisZ.y + dir.z * this.axisZ.z;
+
+        double tMin = 0.0D;
+        double tMax = 1.0D;
+
+        double[] orig = {o.x, o.y, o.z};
+        double[] d = {dx, dy, dz};
+        double[] h = {hxPad, hyPad, hzPad};
+
+        for (int i = 0; i < 3; i++) {
+            if (Math.abs(d[i]) < 1.0E-9D) {
+                if (orig[i] < -h[i] || orig[i] > h[i]) {
+                    return null;
+                }
+            } else {
+                double inv = 1.0D / d[i];
+                double t1 = (-h[i] - orig[i]) * inv;
+                double t2 = (h[i] - orig[i]) * inv;
+                if (t1 > t2) {
+                    double tmp = t1;
+                    t1 = t2;
+                    t2 = tmp;
+                }
+                tMin = Math.max(tMin, t1);
+                tMax = Math.min(tMax, t2);
+                if (tMin > tMax) {
+                    return null;
+                }
+            }
+        }
+
+        return start.add(dir.scale(tMin));
+    }
+
+    /**
+     * 计算世界空间任意点到本旋转 OBB 表面的最短距离平方（点在 OBB 内部时返回 0.0）。
+     * 用于服务端交互/近战距离精确校验（绕开原版细柱主 AABB 导致的远端肢体点击失效）。
+     */
+    public double distanceToSqr(Vec3 point) {
+        Vec3 local = this.worldToLocal(point);
+        double dx = Math.max(0.0D, Math.abs(local.x) - this.hx);
+        double dy = Math.max(0.0D, Math.abs(local.y) - this.hy);
+        double dz = Math.max(0.0D, Math.abs(local.z) - this.hz);
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    /**
      * 辅助旋转：将局部方向向量按实体朝向 yawDeg 变换到世界方向（匹配 GiantessKinematics.modelPxToWorldAtYaw）。
      */
     public static Vec3 modelDirToWorld(float bodyYawDeg, Vec3 localDir) {

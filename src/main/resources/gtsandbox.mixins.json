@@ -5,7 +5,12 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "gtsandbox.refmap.json",
   "mixins": [
-    "EntityObbCollisionMixin"
+    "EntityObbCollisionMixin",
+    "ProjectileUtilObbMixin",
+    "ServerInteractObbMixin"
+  ],
+  "client": [
+    "EntityRenderDispatcherObbMixin"
   ],
   "injectors": {
     "defaultRequire": 1
