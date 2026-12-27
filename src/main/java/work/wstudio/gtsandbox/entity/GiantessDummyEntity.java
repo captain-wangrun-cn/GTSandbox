@@ -71,6 +71,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final String DEFAULT_MODEL_PRESET = MODEL_DUMMY;
     public static final String[] MODEL_PRESETS = {MODEL_DUMMY, MODEL_ANIME};
 
+    // 步伐模式：日常默认 AUTO（平缓中远距自动触发 B 类轻快直立跑），A 类压迫感大步跑仅由指令触发！
+    public static final int PACE_AUTO = 0;
+    public static final int PACE_WALK = 1;
+    public static final int PACE_JOG = 2;
+    public static final int PACE_STRIDE_RUN = 3;
+    public static final int PACE_COUNT = 4;
+
     public static final int GRAB_IDLE = 0;
     public static final int GRAB_REACHING = 1;
     public static final int GRAB_HOLDING = 2;
@@ -85,6 +92,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<String> DATA_MODEL_PRESET =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Integer> DATA_PACE_MODE =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_GRAB_STATE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_GRABBED_ID =
@@ -203,6 +212,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private UUID followPlayerUuid = null;
     @Nullable
     private Vec3 commandGotoTarget = null;
+    // 一次性远程奔袭指令（A 类压迫感大步跑，抵达目标或停止后自动回归日常步伐）
+    private boolean oneShotRushActive = false;
+    // 日常漫步偶发轻快小跑标记（仅在 PACE_AUTO 下触发 B 类直立跑）
+    private boolean wanderJogging = false;
 
     // 攀岩式四肢交替攀登冷却
     private int climbCooldownTicks = 0;
@@ -348,6 +361,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         super.defineSynchedData();
         this.entityData.define(DATA_SCALE, DEFAULT_SCALE);
         this.entityData.define(DATA_MODEL_PRESET, DEFAULT_MODEL_PRESET);
+        this.entityData.define(DATA_PACE_MODE, PACE_AUTO);
         this.entityData.define(DATA_GRAB_STATE, GRAB_IDLE);
         this.entityData.define(DATA_GRABBED_ID, -1);
         this.entityData.define(DATA_CLIMB_STATE, CLIMB_NONE);
@@ -402,6 +416,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         tag.putFloat("GiantessScale", this.getGiantessScale());
         tag.putFloat("FootstepSoundScale", this.footstepSoundScale);
         tag.putString("ModelPreset", this.getModelPreset());
+        tag.putInt("PaceMode", this.getPaceMode());
     }
 
     @Override
@@ -415,6 +430,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         if (tag.contains("ModelPreset")) {
             this.setModelPreset(tag.getString("ModelPreset"));
+        }
+        if (tag.contains("PaceMode")) {
+            this.setPaceMode(tag.getInt("PaceMode"));
         }
     }
 
@@ -522,6 +540,43 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public void setModelPreset(@Nullable String preset) {
         this.entityData.set(DATA_MODEL_PRESET, normalizeModelPreset(preset));
+    }
+
+    public int getPaceMode() {
+        return Mth.clamp(this.entityData.get(DATA_PACE_MODE), PACE_AUTO, PACE_STRIDE_RUN);
+    }
+
+    public void setPaceMode(int mode) {
+        int clamped = Mth.clamp(mode, PACE_AUTO, PACE_STRIDE_RUN);
+        this.entityData.set(DATA_PACE_MODE, clamped);
+        if (clamped != PACE_STRIDE_RUN) {
+            this.oneShotRushActive = false;
+        }
+    }
+
+    /**
+     * 返回当前移动指令下实际请求执行的步伐模式：
+     * 若正处于一次性远程奔袭任务（/gtsandbox rush 或面板「奔袭准星」），临时生效 A 类压迫感大步跑。
+     */
+    public int getActiveCommandPaceMode() {
+        return this.oneShotRushActive ? PACE_STRIDE_RUN : this.getPaceMode();
+    }
+
+    public boolean isOneShotRushActive() {
+        return this.oneShotRushActive;
+    }
+
+    public boolean isWanderJogging() {
+        return this.wanderJogging;
+    }
+
+    public static String getPaceModeDisplayName(int mode) {
+        return switch (Mth.clamp(mode, PACE_AUTO, PACE_STRIDE_RUN)) {
+            case PACE_WALK -> "步行";
+            case PACE_JOG -> "日常跑(B)";
+            case PACE_STRIDE_RUN -> "压迫大步(A)";
+            default -> "自动(B)";
+        };
     }
 
     private void applyScaleParams(float scale) {
@@ -765,6 +820,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public boolean toggleFollowPlayer(Player player) {
         this.commandGotoTarget = null;
+        this.oneShotRushActive = false;
         if (this.followPlayerUuid != null && this.followPlayerUuid.equals(player.getUUID())) {
             this.followPlayerUuid = null;
             return false;
@@ -775,6 +831,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public void setCommandGotoTarget(Vec3 target) {
         this.followPlayerUuid = null;
+        this.oneShotRushActive = false;
+        this.commandGotoTarget = target;
+        this.macroLocomotion.clearMacroPath();
+    }
+
+    /**
+     * 远程迁徙/奔袭指令（A 类压迫感大步跑）：全力大步奔向目标点，抵达后自动恢复日常步伐模式。
+     */
+    public void setCommandRushTarget(Vec3 target) {
+        this.followPlayerUuid = null;
+        this.oneShotRushActive = true;
         this.commandGotoTarget = target;
         this.macroLocomotion.clearMacroPath();
     }
@@ -791,8 +858,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void stopMovement() {
         this.followPlayerUuid = null;
         this.commandGotoTarget = null;
+        this.oneShotRushActive = false;
+        this.wanderJogging = false;
         this.hasDesiredMoveYaw = false;
         this.macroLocomotion.clearMacroPath();
+        this.macroLocomotion.decayMomentumWhenIdle();
         // 若正在半山腰攀岩，停止前进意图但让双手双脚继续稳稳扒住岩壁不凭空松手跌落！
         this.climbController.stopActiveClimbIntent();
         this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
@@ -1024,6 +1094,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (this.rotInertiaInitialized) {
                 this.yBodyRot = this.jBodyYaw.value;
             }
+            if (!this.hasDesiredMoveYaw) {
+                this.macroLocomotion.decayMomentumWhenIdle();
+            }
             this.tickClimbAndGaitServer();
             this.tickGrabSystemServer();
             this.applyHeavyTurningInertiaServer();
@@ -1211,10 +1284,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return;
         }
 
-        // 正常行走/站立/流畅一步转髋起步步态
+        // 正常行走/站立/流畅一步转髋起步/重心驱动双模式奔跑步态
         float rawTargetBodyYaw = this.computeRawTargetBodyYaw();
         BipedalGaitController.GaitPose pose = this.gaitController.tick(
-                this, this.macroLocomotion.getForwardSlopeRatio(), rawTargetBodyYaw, this.hasDesiredMoveYaw);
+                this,
+                this.macroLocomotion.getForwardSlopeRatio(),
+                rawTargetBodyYaw,
+                this.hasDesiredMoveYaw,
+                this.macroLocomotion.getForwardAccelNorm(),
+                this.macroLocomotion.getEffectiveRunBlend(),
+                this.macroLocomotion.getEffectiveRunStyle());
 
         this.gaitAllowedBodyYaw = pose.allowedBodyYawDeg();
         this.hasGaitAllowedBodyYaw = true;
@@ -1313,12 +1392,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     private void applyUnifiedJointInertiaServer() {
         float scale = this.getGiantessScale();
-        // 体型越大，惯性越厚重、角速度上限越克制（10x 敏捷自然，50x 沉稳有力）
+        // 体型越大，惯性越厚重、角速度上限越克制；进入奔跑态时适度提升关节响应刚度，防止高步频奔跑肢体滞后发飘
         float sizeT = Mth.clamp((scale - 8.0F) / 48.0F, 0.0F, 1.0F);
-        float stiffness = Mth.lerp(sizeT, 0.28F, 0.16F);
+        float runW = this.macroLocomotion.getEffectiveRunBlend();
+        float runAgilityMul = Mth.lerp(runW, 1.0F, 1.38F);
+        float stiffness = Mth.lerp(sizeT, 0.28F, 0.16F) * runAgilityMul;
         float damping = Mth.lerp(sizeT, 0.60F, 0.66F);
-        float maxDegPerTick = Mth.lerp(sizeT, 16.0F, 9.5F);
-        float torsoMaxDeg = Mth.lerp(sizeT, 6.0F, 3.2F);
+        float maxDegPerTick = Mth.lerp(sizeT, 16.0F, 9.5F) * runAgilityMul;
+        float torsoMaxDeg = Mth.lerp(sizeT, 6.0F, 3.2F) * Mth.lerp(runW, 1.0F, 1.35F);
 
         float torsoPitch = this.jTorsoPitch.step(this.desiredTorsoPitch, stiffness * 0.75F, damping, torsoMaxDeg);
         float torsoRoll = this.jTorsoRoll.step(this.desiredTorsoRoll, stiffness * 0.75F, damping, torsoMaxDeg);
@@ -1454,9 +1535,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
 
         // OpenAL 线性衰减距离 = max(volume, 1.0) * 16 格，音高有效区间 [0.50, 2.0]
-        float hearingRadius = this.getFootstepHearingRadiusBlocks();
+        // 按奔跑状态区分脚步声压迫感：B 类日常跑轻快干脆，A 类压迫大步跑传播半径扩至 1.35x 并增强低频震撼感！
+        float runW = this.macroLocomotion.getEffectiveRunBlend();
+        boolean strideRun = runW > 0.35F && this.macroLocomotion.getEffectiveRunStyle() == PACE_STRIDE_RUN;
+        boolean jogRun = runW > 0.35F && !strideRun;
+        float paceVolMul = strideRun ? 1.35F : (jogRun ? 1.08F : 1.0F);
+        float hearingRadius = this.getFootstepHearingRadiusBlocks() * paceVolMul;
         float baseVolume = hearingRadius / 16.0F;
         float lowPitch = Mth.clamp(0.78F - scale * 0.0056F, 0.50F, 0.78F);
+        if (jogRun) {
+            lowPitch = Mth.clamp(lowPitch * 1.06F, 0.52F, 0.86F);
+        } else if (strideRun) {
+            lowPitch = Mth.clamp(lowPitch * 0.92F, 0.50F, 0.74F);
+        }
 
         double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, footPos.x, footPos.z, footPos.y);
         if (waterDepth >= 0.5D) {
@@ -1466,14 +1557,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
                     SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, baseVolume * 0.90F, lowPitch);
         } else {
-            // 陆地重踏：劫掠兽重步主音 + 脚下材质步声 + 大体型叠加监守者低频重响
+            // 陆地重踏：劫掠兽重步主音 + 脚下材质步声 + 大体型/压迫大步跑叠加监守者低频重响
             serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
                     SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, baseVolume, lowPitch);
             serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
                     groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, baseVolume * 0.85F, lowPitch);
-            if (scale >= 12.0F) {
+            if (scale >= 12.0F || (strideRun && scale >= 6.0F)) {
                 serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                        SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, baseVolume, 0.50F);
+                        SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, baseVolume * (strideRun ? 1.15F : 1.0F), 0.50F);
             }
         }
     }
@@ -1796,9 +1887,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             double stopDist = Math.max(3.0D, this.giantess.getGiantessScale() * 0.25D);
             boolean stillMoving = this.giantess.getMacroLocomotion().stepToward(
-                    this.giantess, target, stopDist, 1.0D);
+                    this.giantess, target, stopDist, 1.0D, false);
             if (!stillMoving) {
                 this.giantess.commandGotoTarget = null;
+                this.giantess.oneShotRushActive = false;
             }
         }
     }
@@ -1887,12 +1979,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             float scale = this.giantess.getGiantessScale();
             double angle = this.giantess.getRandom().nextDouble() * Mth.TWO_PI;
-            double dist = scale * (1.8D + this.giantess.getRandom().nextDouble() * 2.4D);
+            double dist = scale * (1.8D + this.giantess.getRandom().nextDouble() * 3.0D);
             double tx = this.giantess.getX() + Math.cos(angle) * dist;
             double tz = this.giantess.getZ() + Math.sin(angle) * dist;
             double ty = GiantessMacroLocomotion.sampleSolidGroundY(
                     this.giantess.level(), tx, tz, this.giantess.getY(), scale);
             this.wanderTarget = new Vec3(tx, ty, tz);
+            // 日常长距漫步时约 45% 概率欢快小跑一段（仅 B 类日常直立跑）
+            this.giantess.wanderJogging = dist > scale * 2.8D && this.giantess.getRandom().nextFloat() < 0.45F;
             this.moveTicks = 0;
             return true;
         }
@@ -1922,9 +2016,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             double stopDist = Math.max(3.5D, this.giantess.getGiantessScale() * 0.35D);
             boolean moving = this.giantess.getMacroLocomotion().stepToward(
-                    this.giantess, this.wanderTarget, stopDist, 0.72D);
+                    this.giantess, this.wanderTarget, stopDist, this.giantess.wanderJogging ? 0.92D : 0.72D, true);
             if (!moving) {
                 this.wanderTarget = null;
+                this.giantess.wanderJogging = false;
                 this.cooldownTicks = 80 + this.giantess.getRandom().nextInt(100);
             }
         }
@@ -1932,6 +2027,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         @Override
         public void stop() {
             this.wanderTarget = null;
+            this.giantess.wanderJogging = false;
             this.cooldownTicks = 60 + this.giantess.getRandom().nextInt(80);
         }
     }

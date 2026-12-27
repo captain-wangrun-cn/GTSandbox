@@ -339,53 +339,53 @@ public final class GiantessClientPoseSmoother {
         // - 向下垂挂的骨骼（马尾/后发/侧发/裙摆）：向后扬起 = -rotX，向前甩 = +rotX；向左甩 = -rotZ，向右甩 = +rotZ
         // - 向上伸展的骨骼（躯干/头/呆毛）：向后弯 = +rotX，向前倾 = -rotX；向左歪 = +rotZ，向右歪 = -rotZ
 
-        // 高马尾（左后侧高束，响应最灵动但克制在 ±18° 内）
+        // 高马尾（左后侧高束，跑步时随骨盆弹跳与前进风速优雅扬起，克制在 ±25° 内绝不穿模）
         float ptTargetPitch = Mth.clamp(
-                -this.filteredFwdVel * 9.5F + this.filteredVertVel * 6.0F - torsoPitch * 0.22F,
-                -18.0F, 12.0F);
+                -this.filteredFwdVel * 11.5F + this.filteredVertVel * 7.8F - torsoPitch * 0.24F,
+                -24.0F, 14.0F);
         float ptTargetRoll = Mth.clamp(
-                -totalTurnVel * 0.14F - this.filteredSideVel * 6.5F - torsoRoll * 0.28F,
-                -18.0F, 18.0F);
-        this.ponytailPitch.step(ptTargetPitch, 52.0F * freqMul, 8.2F * freqMul, dtSec, 20.0F);
-        this.ponytailRoll.step(ptTargetRoll, 46.0F * freqMul, 7.6F * freqMul, dtSec, 20.0F);
+                -totalTurnVel * 0.14F - this.filteredSideVel * 7.0F - torsoRoll * 0.28F,
+                -22.0F, 22.0F);
+        this.ponytailPitch.step(ptTargetPitch, 54.0F * freqMul, 7.8F * freqMul, dtSec, 25.0F);
+        this.ponytailRoll.step(ptTargetRoll, 48.0F * freqMul, 7.4F * freqMul, dtSec, 24.0F);
 
-        // 头顶呆毛（向上伸展，轻盈 Q 弹）
+        // 头顶呆毛（向上伸展，跑步弹跳时俏皮 Q 弹）
         float ahTargetPitch = Mth.clamp(
-                this.filteredFwdVel * 8.0F - this.filteredVertVel * 7.5F,
-                -14.0F, 16.0F);
+                this.filteredFwdVel * 9.5F - this.filteredVertVel * 9.2F,
+                -17.0F, 20.0F);
         float ahTargetRoll = Mth.clamp(
-                totalTurnVel * 0.12F + this.filteredSideVel * 5.5F,
-                -16.0F, 16.0F);
-        this.ahogePitch.step(ahTargetPitch, 72.0F * freqMul, 7.8F * freqMul, dtSec, 18.0F);
-        this.ahogeRoll.step(ahTargetRoll, 68.0F * freqMul, 7.4F * freqMul, dtSec, 18.0F);
+                totalTurnVel * 0.12F + this.filteredSideVel * 6.0F,
+                -18.0F, 18.0F);
+        this.ahogePitch.step(ahTargetPitch, 74.0F * freqMul, 7.4F * freqMul, dtSec, 21.0F);
+        this.ahogeRoll.step(ahTargetRoll, 70.0F * freqMul, 7.2F * freqMul, dtSec, 20.0F);
 
-        // 后发（前进优雅向后扬起 + 落地微弹，限幅 [-12°, +6°] 绝不穿入后背）
+        // 后发（奔跑前进优雅向后扬起 + 落地微弹，限幅 [-16°, +5°] 绝不穿入后背）
         float backTargetPitch = Mth.clamp(
-                -this.filteredFwdVel * 6.2F + this.filteredVertVel * 3.6F - torsoPitch * 0.15F,
-                -12.0F, 5.0F);
-        this.backHairPitch.step(backTargetPitch, 58.0F * freqMul, 9.5F * freqMul, dtSec, 12.0F);
+                -this.filteredFwdVel * 7.5F + this.filteredVertVel * 4.5F - torsoPitch * 0.16F,
+                -16.0F, 5.0F);
+        this.backHairPitch.step(backTargetPitch, 60.0F * freqMul, 9.2F * freqMul, dtSec, 16.0F);
 
-        // 鬓角侧发（随转身角速度与身体侧倾轻柔垂摆，限幅 ±9°）
+        // 鬓角侧发（随转身角速度与身体侧倾轻柔垂摆，限幅 ±11°）
         float sideTargetRoll = Mth.clamp(
-                -totalTurnVel * 0.085F - this.filteredSideVel * 4.0F - torsoRoll * 0.24F,
-                -9.0F, 9.0F);
-        this.sideHairRoll.step(sideTargetRoll, 64.0F * freqMul, 10.2F * freqMul, dtSec, 10.0F);
+                -totalTurnVel * 0.088F - this.filteredSideVel * 4.5F - torsoRoll * 0.24F,
+                -10.5F, 10.5F);
+        this.sideHairRoll.step(sideTargetRoll, 64.0F * freqMul, 10.0F * freqMul, dtSec, 11.0F);
 
-        // 刘海（极克制微颤，向前跑时微微向后贴服不遮脸不穿脸）
+        // 刘海（极克制微颤，绝不穿模遮眼）
         float bangsTargetPitch = Mth.clamp(
-                -this.filteredFwdVel * 1.6F + this.filteredVertVel * 2.0F,
-                -3.5F, 3.5F);
-        this.bangsPitch.step(bangsTargetPitch, 80.0F * freqMul, 12.0F * freqMul, dtSec, 4.0F);
+                -this.filteredFwdVel * 1.8F + this.filteredVertVel * 2.4F,
+                -4.0F, 4.0F);
+        this.bangsPitch.step(bangsTargetPitch, 80.0F * freqMul, 12.0F * freqMul, dtSec, 4.5F);
 
-        // 百褶裙微幅空气惯性（前进时后裙微微向后扬起 -rotX，落地微颤，绝不翻飞）
+        // 百褶裙空气惯性（跑步时后裙自然向后微扬、落地弹颤，幅度克制绝不翻飞）
         float skTargetPitch = Mth.clamp(
-                -this.filteredFwdVel * 4.5F + this.filteredVertVel * 2.6F,
-                -7.5F, 4.5F);
+                -this.filteredFwdVel * 6.0F + this.filteredVertVel * 3.8F,
+                -12.5F, 5.0F);
         float skTargetRoll = Mth.clamp(
-                -this.filteredYawVel * 0.055F - this.filteredSideVel * 3.2F,
-                -6.0F, 6.0F);
-        this.skirtPitch.step(skTargetPitch, 62.0F * freqMul, 10.8F * freqMul, dtSec, 8.0F);
-        this.skirtRoll.step(skTargetRoll, 62.0F * freqMul, 10.8F * freqMul, dtSec, 7.0F);
+                -this.filteredYawVel * 0.060F - this.filteredSideVel * 3.8F,
+                -7.5F, 7.5F);
+        this.skirtPitch.step(skTargetPitch, 64.0F * freqMul, 10.2F * freqMul, dtSec, 13.0F);
+        this.skirtRoll.step(skTargetRoll, 64.0F * freqMul, 10.2F * freqMul, dtSec, 8.5F);
     }
 
     public float get(int channel) {

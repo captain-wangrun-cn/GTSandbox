@@ -113,9 +113,29 @@ public class ModCommands {
                     Vec3 dest = hit.getLocation();
                     nearest.get().setCommandGotoTarget(dest);
                     ctx.getSource().sendSuccess(() -> Component.literal(
-                            String.format("§b[GTSandbox] 正在大步前往 (%.0f, %.0f, %.0f)", dest.x, dest.y, dest.z)), false);
+                            String.format("§b[GTSandbox] 正在前往 (%.0f, %.0f, %.0f)", dest.x, dest.y, dest.z)), false);
                     return 1;
                 }))
+                .then(Commands.literal("rush").executes(ctx -> {
+                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                    if (nearest.isEmpty()) {
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                        return 0;
+                    }
+                    HitResult hit = player.pick(320.0D, 0.0F, false);
+                    Vec3 dest = hit.getLocation();
+                    nearest.get().setCommandRushTarget(dest);
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            String.format("§6[GTSandbox] 已下达压迫感大步奔袭指令 -> (%.0f, %.0f, %.0f)（抵达后自动恢复日常模式）",
+                                    dest.x, dest.y, dest.z)), false);
+                    return 1;
+                }))
+                .then(Commands.literal("pace")
+                        .then(Commands.literal("auto").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_AUTO)))
+                        .then(Commands.literal("walk").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_WALK)))
+                        .then(Commands.literal("jog").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_JOG)))
+                        .then(Commands.literal("sprint").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_STRIDE_RUN))))
                 .then(Commands.literal("climb").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
@@ -188,6 +208,24 @@ public class ModCommands {
                             return 1;
                         })))
         );
+    }
+
+    private static int setPaceCmd(CommandSourceStack source, int paceMode) {
+        try {
+            ServerPlayer player = source.getPlayerOrException();
+            Optional<GiantessDummyEntity> nearest = findNearest(player);
+            if (nearest.isEmpty()) {
+                source.sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                return 0;
+            }
+            nearest.get().setPaceMode(paceMode);
+            source.sendSuccess(() -> Component.literal(
+                    "§b[GTSandbox] 步伐模式已切换为：" + GiantessDummyEntity.getPaceModeDisplayName(paceMode)), false);
+            return 1;
+        } catch (Exception ex) {
+            source.sendFailure(Component.literal("仅限玩家执行该指令"));
+            return 0;
+        }
     }
 
     private static Optional<GiantessDummyEntity> findNearest(ServerPlayer player) {

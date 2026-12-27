@@ -60,6 +60,11 @@ public class GiantessMacroLocomotion {
     private double smoothedGroundY = Double.NaN;
     private float lastDesiredYaw = 0.0F;
     private float smoothedForwardSlope = 0.0F;
+    // 真实动量加减速状态（支撑“起跑前 1 秒加速前倾 -> 巡航后腰背回正挺直”的物理重心逻辑）
+    private double currentCruiseSpeed = 0.0D;
+    private float forwardAccelNorm = 0.0F;
+    private float effectiveRunBlend = 0.0F;
+    private int effectiveRunStyle = GiantessDummyEntity.PACE_WALK;
 
     // 宏观 A* 路径缓存
     private final List<Vec3> macroWaypoints = new ArrayList<>();
@@ -103,10 +108,53 @@ public class GiantessMacroLocomotion {
         return this.smoothedForwardSlope;
     }
 
+    /**
+     * 当前平滑前向加速度（无量纲，正=起跑加速、0=重心稳定巡航、负=刹车减速）。
+     */
+    public float getForwardAccelNorm() {
+        return this.forwardAccelNorm;
+    }
+
+    /**
+     * 当前实际平滑奔跑权重 [0, 1]（0=步行，1=全速奔跑）。
+     */
+    public float getEffectiveRunBlend() {
+        return this.effectiveRunBlend;
+    }
+
+    /**
+     * 当前实际生效的奔跑风格（PACE_WALK / PACE_JOG(B类) / PACE_STRIDE_RUN(A类)）。
+     */
+    public int getEffectiveRunStyle() {
+        return this.effectiveRunStyle;
+    }
+
+    /**
+     * 停步或进入攀爬/抓取时柔和衰减动量，避免瞬间跳变。
+     */
+    public void decayMomentumWhenIdle() {
+        double prevSpeed = this.currentCruiseSpeed;
+        this.currentCruiseSpeed *= 0.72D;
+        if (this.currentCruiseSpeed < 0.004D) {
+            this.currentCruiseSpeed = 0.0D;
+        }
+        float rawAccel = (float) Mth.clamp((this.currentCruiseSpeed - prevSpeed) * 10.0D, -1.2D, 1.2D);
+        this.forwardAccelNorm = Mth.lerp(0.22F, this.forwardAccelNorm, rawAccel);
+        this.effectiveRunBlend = Mth.lerp(0.18F, this.effectiveRunBlend, 0.0F);
+        if (this.effectiveRunBlend < 0.02F) {
+            this.effectiveRunBlend = 0.0F;
+            this.effectiveRunStyle = GiantessDummyEntity.PACE_WALK;
+        }
+    }
+
     public void resetStuckAndGround(double groundY) {
         this.stuckTicks = 0;
         this.steepApproachTicks = 0;
         this.smoothedGroundY = groundY;
+        this.currentCruiseSpeed = 0.0D;
+        this.forwardAccelNorm = 0.0F;
+        this.effectiveRunBlend = 0.0F;
+        this.effectiveRunStyle = GiantessDummyEntity.PACE_WALK;
         this.clearMacroPath();
     }
 
@@ -119,6 +167,11 @@ public class GiantessMacroLocomotion {
 
     public boolean stepToward(GiantessDummyEntity entity, Vec3 targetPos,
                               double stopDistance, double speedMultiplier) {
+        return this.stepToward(entity, targetPos, stopDistance, speedMultiplier, false);
+    }
+
+    public boolean stepToward(GiantessDummyEntity entity, Vec3 targetPos,
+                              double stopDistance, double speedMultiplier, boolean isCasualWander) {
         Vec3 pos = entity.position();
         double dxGoal = targetPos.x - pos.x;
         double dzGoal = targetPos.z - pos.z;
@@ -126,6 +179,7 @@ public class GiantessMacroLocomotion {
 
         if (horizDist <= stopDistance) {
             this.stuckTicks = 0;
+            this.decayMomentumWhenIdle();
             this.clearMacroPath();
             Vec3 cur = entity.getDeltaMovement();
             entity.setDeltaMovement(cur.x * 0.35D, Math.min(cur.y, 0.0D), cur.z * 0.35D);
@@ -262,8 +316,63 @@ public class GiantessMacroLocomotion {
         this.targetMoveYaw = (goalIsHigher && steepCliffAhead && this.steepApproachTicks >= 6) ? desiredYaw : bestYaw;
         entity.setDesiredMoveBodyYaw(this.targetMoveYaw);
 
-        double baseBlocksPerTick = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
-        baseBlocksPerTick = Mth.clamp(baseBlocksPerTick, 0.11D, 1.25D);
+        // ==================== 3. 双模式奔跑策略评估（日常自动 B 类直立跑 / 指令专属 A 类压迫大步跑） ====================
+        double waterDepthNow = sampleWaterDepth(level, pos.x, pos.z, curGroundY);
+        float absSlope = Math.abs(this.smoothedForwardSlope);
+        double remDist = Math.max(0.0D, horizDist - stopDistance);
+
+        int requestedPace = entity.getActiveCommandPaceMode();
+        boolean terrainAllowsRun = absSlope < 0.30F
+                && waterDepthNow < Math.max(1.8D, scale * 0.38D)
+                && !(goalIsHigher && steepCliffAhead)
+                && this.stuckTicks < 8;
+
+        int desiredRunStyle = GiantessDummyEntity.PACE_WALK;
+        if (terrainAllowsRun) {
+            if (requestedPace == GiantessDummyEntity.PACE_STRIDE_RUN) {
+                // 指令专属 A 类：压迫感大步跑（远程迁徙/奔袭）
+                if (remDist > Math.max(2.5D, scale * 0.45D)) {
+                    desiredRunStyle = GiantessDummyEntity.PACE_STRIDE_RUN;
+                }
+            } else if (requestedPace == GiantessDummyEntity.PACE_JOG) {
+                // 手动指定 B 类：日常轻快直立跑
+                if (remDist > Math.max(2.0D, scale * 0.35D)) {
+                    desiredRunStyle = GiantessDummyEntity.PACE_JOG;
+                }
+            } else if (requestedPace == GiantessDummyEntity.PACE_AUTO) {
+                // 默认智能日常：中远距离自动触发 B 类轻快直立跑，绝不自动触发 A 类压迫大步跑！
+                double autoJogStartDist = isCasualWander
+                        ? Math.max(18.0D, scale * 2.5D)
+                        : Math.max(8.5D, scale * 1.15D);
+                double autoJogKeepDist = Math.max(4.5D, scale * 0.60D);
+                boolean alreadyJogging = this.effectiveRunBlend > 0.35F;
+                if ((!isCasualWander || entity.isWanderJogging())
+                        && remDist > (alreadyJogging ? autoJogKeepDist : autoJogStartDist)) {
+                    desiredRunStyle = GiantessDummyEntity.PACE_JOG;
+                }
+            }
+        }
+
+        // 平滑切换奔跑权重与风格，杜绝急起急停与姿态跳变
+        float targetRunBlend = desiredRunStyle == GiantessDummyEntity.PACE_WALK ? 0.0F : 1.0F;
+        if (desiredRunStyle != GiantessDummyEntity.PACE_WALK) {
+            this.effectiveRunStyle = desiredRunStyle;
+        }
+        float blendRate = targetRunBlend > this.effectiveRunBlend ? 0.10F : 0.16F;
+        this.effectiveRunBlend = Mth.lerp(blendRate, this.effectiveRunBlend, targetRunBlend);
+        if (this.effectiveRunBlend < 0.02F) {
+            this.effectiveRunBlend = 0.0F;
+            this.effectiveRunStyle = GiantessDummyEntity.PACE_WALK;
+        }
+
+        // 体型越大保持合理厚重节拍：B 类约 1.48x 轻快直立跑，A 类约 1.92x 压迫感大步奔袭
+        double walkBaseSpeed = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
+        walkBaseSpeed = Mth.clamp(walkBaseSpeed, 0.11D, 1.25D);
+        double styleSpeedMul = this.effectiveRunStyle == GiantessDummyEntity.PACE_STRIDE_RUN
+                ? 1.92D
+                : (this.effectiveRunStyle == GiantessDummyEntity.PACE_JOG ? 1.48D : 1.0D);
+        double targetSpeed = walkBaseSpeed * Mth.lerp((double) this.effectiveRunBlend, 1.0D, styleSpeedMul);
+        targetSpeed = Mth.clamp(targetSpeed, 0.11D, 2.35D);
 
         // 仅在“领路脚正在空中转髋、尚未踩实”的极短瞬间暂缓前冲；
         // 一旦领路脚踩实，立刻放行前进速度，让身体顺势带转并让另一条腿在空中自然跨出第一步！
@@ -274,19 +383,36 @@ public class GiantessMacroLocomotion {
         } else {
             turnSlowFactor = Mth.clamp(1.0D - (yawAlignErr - 45.0D) / 140.0D, 0.58D, 1.0D);
         }
-        baseBlocksPerTick *= turnSlowFactor;
+        targetSpeed *= turnSlowFactor;
 
-        double slowZone = Math.max(3.0D, scale * 0.35D);
-        if (horizDist - stopDistance < slowZone) {
-            double factor = Mth.clamp((horizDist - stopDistance) / slowZone, 0.25D, 1.0D);
-            baseBlocksPerTick *= factor;
+        double slowZone = Math.max(3.5D, scale * (this.effectiveRunBlend > 0.3F ? 0.58D : 0.35D));
+        if (remDist < slowZone) {
+            double factor = Mth.clamp(remDist / slowZone, 0.25D, 1.0D);
+            targetSpeed *= factor;
         }
+
+        // 真实动量加减速斜坡（起跑约 0.8~1.2 秒平滑加速，前 1 秒自然产生正向加速度驱动躯干前倾，
+        // 达到巡航速度后加速度归零 -> 腰背立刻自然挺直！）
+        double prevCruise = this.currentCruiseSpeed;
+        float sizeT = Mth.clamp((scale - 6.0F) / 48.0F, 0.0F, 1.0F);
+        double accelRate = targetSpeed > this.currentCruiseSpeed
+                ? Mth.lerp(sizeT, 0.125D, 0.082D)   // 起跑加速：约 16~24 tick 稳步加速到位
+                : Mth.lerp(sizeT, 0.22D, 0.16D);    // 刹车减速：干净利落制动
+        if (entity.isHoldingForPivotStep()) {
+            accelRate = 0.32D;
+        }
+        this.currentCruiseSpeed = Mth.lerp(accelRate, this.currentCruiseSpeed, targetSpeed);
+
+        // 归一化前向加速度（约 [-1.2, +1.2]，与体型无关，便于步态重心俯仰稳定响应）
+        double normRef = Math.max(0.12D, walkBaseSpeed);
+        float rawAccel = (float) Mth.clamp(((this.currentCruiseSpeed - prevCruise) / normRef) * 14.0D, -1.25D, 1.25D);
+        this.forwardAccelNorm = Mth.lerp(0.24F, this.forwardAccelNorm, rawAccel);
 
         // 领路脚踩实后直接沿目标航向推进（结合当前身体朝向），让带转与跨步一气呵成
         float moveYaw = Mth.rotLerp(0.62F, entity.yBodyRot, this.targetMoveYaw);
         Vec3 moveDir = Vec3.directionFromRotation(0.0F, moveYaw);
-        double vx = moveDir.x * baseBlocksPerTick;
-        double vz = moveDir.z * baseBlocksPerTick;
+        double vx = moveDir.x * this.currentCruiseSpeed;
+        double vz = moveDir.z * this.currentCruiseSpeed;
 
         double curVy = Math.min(entity.getDeltaMovement().y, 0.0D);
         entity.setDeltaMovement(vx, curVy, vz);

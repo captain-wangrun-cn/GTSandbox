@@ -58,6 +58,8 @@ public final class ModNetwork {
     public static final int ACTION_TP_PLAYER_TO_HER = 12;
     public static final int ACTION_DELETE = 13;
     public static final int ACTION_SET_MODEL = 14;
+    public static final int ACTION_SET_PACE = 15;
+    public static final int ACTION_RUSH_LOOK = 16;
 
     private static int nextPacketId = 0;
 
@@ -112,6 +114,8 @@ public final class ModNetwork {
                     g.getGiantessScale(),
                     g.getFootstepSoundScale(),
                     g.getModelPreset(),
+                    g.getPaceMode(),
+                    g.isOneShotRushActive(),
                     g.getX(), g.getY(), g.getZ(),
                     Math.sqrt(g.distanceToSqr(player)),
                     g.isFollowingPlayer(),
@@ -386,6 +390,21 @@ public final class ModNetwork {
                         player.displayClientMessage(Component.literal(
                                 "§d[控制终端] " + label + " 模型外观已切换为："
                                         + GiantessDummyEntity.getModelPresetDisplayName(preset)), true);
+                    }
+                    case ACTION_SET_PACE -> {
+                        int pace = Math.round(msg.floatValue);
+                        target.setPaceMode(pace);
+                        player.displayClientMessage(Component.literal(
+                                "§b[控制终端] " + label + " 步伐模式已切换为："
+                                        + GiantessDummyEntity.getPaceModeDisplayName(target.getPaceMode())), true);
+                    }
+                    case ACTION_RUSH_LOOK -> {
+                        HitResult hit = player.pick(320.0D, 0.0F, false);
+                        Vec3 dest = hit.getLocation();
+                        target.setCommandRushTarget(dest);
+                        player.displayClientMessage(Component.literal(String.format(
+                                "§6[控制终端] %s 正在以压迫大步(A类)全力奔袭前往 (%.0f, %.0f, %.0f)",
+                                label, dest.x, dest.y, dest.z)), true);
                     }
                     default -> {
                     }

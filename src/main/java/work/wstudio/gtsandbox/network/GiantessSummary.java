@@ -13,6 +13,8 @@ public record GiantessSummary(
         float scale,
         float soundScale,
         String modelPreset,
+        int paceMode,
+        boolean rushing,
         double x,
         double y,
         double z,
@@ -28,6 +30,8 @@ public record GiantessSummary(
         buf.writeFloat(this.scale);
         buf.writeFloat(this.soundScale);
         buf.writeUtf(this.modelPreset, 32);
+        buf.writeVarInt(this.paceMode);
+        buf.writeBoolean(this.rushing);
         buf.writeDouble(this.x);
         buf.writeDouble(this.y);
         buf.writeDouble(this.z);
@@ -45,6 +49,8 @@ public record GiantessSummary(
                 buf.readFloat(),
                 buf.readFloat(),
                 buf.readUtf(32),
+                buf.readVarInt(),
+                buf.readBoolean(),
                 buf.readDouble(),
                 buf.readDouble(),
                 buf.readDouble(),
@@ -62,6 +68,9 @@ public record GiantessSummary(
         }
         if (this.grabState != 0) {
             return "抓取中";
+        }
+        if (this.rushing && this.hasGoto) {
+            return "大步奔袭";
         }
         if (this.hasGoto) {
             return "前往中";

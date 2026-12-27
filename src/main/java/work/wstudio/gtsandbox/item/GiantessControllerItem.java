@@ -32,11 +32,12 @@ import java.util.UUID;
 public class GiantessControllerItem extends Item {
 
     public static final int MODE_GOTO = 0;
-    public static final int MODE_FOLLOW = 1;
-    public static final int MODE_GRAB = 2;
-    public static final int MODE_CLIMB = 3;
-    public static final int MODE_TP_LOOK = 4;
-    public static final int MODE_COUNT = 5;
+    public static final int MODE_RUSH = 1;
+    public static final int MODE_FOLLOW = 2;
+    public static final int MODE_GRAB = 3;
+    public static final int MODE_CLIMB = 4;
+    public static final int MODE_TP_LOOK = 5;
+    public static final int MODE_COUNT = 6;
 
     private static final String TAG_SELECTED_UUID = "SelectedGiantessUUID";
     private static final String TAG_SELECTED_LABEL = "SelectedGiantessLabel";
@@ -82,6 +83,13 @@ public class GiantessControllerItem extends Item {
                 target.setCommandGotoTarget(dest);
                 player.displayClientMessage(Component.literal(String.format(
                         "§b[快捷·前往] %s -> (%.0f, %.0f, %.0f)", label, dest.x, dest.y, dest.z)), true);
+            }
+            case MODE_RUSH -> {
+                HitResult hit = player.pick(320.0D, 0.0F, false);
+                Vec3 dest = hit.getLocation();
+                target.setCommandRushTarget(dest);
+                player.displayClientMessage(Component.literal(String.format(
+                        "§6[快捷·压迫大步奔袭] %s 全力奔向 (%.0f, %.0f, %.0f)", label, dest.x, dest.y, dest.z)), true);
             }
             case MODE_FOLLOW -> {
                 boolean following = target.toggleFollowPlayer(player);
@@ -206,6 +214,7 @@ public class GiantessControllerItem extends Item {
     public static String getQuickModeName(int mode) {
         return switch (Math.floorMod(mode, MODE_COUNT)) {
             case MODE_GOTO -> "指哪走哪 (Goto)";
+            case MODE_RUSH -> "指哪大步奔袭 (Rush·A)";
             case MODE_FOLLOW -> "开关跟随 (Follow)";
             case MODE_GRAB -> "抓取 / 放下 (Grab)";
             case MODE_CLIMB -> "双手攀爬 (Climb)";
