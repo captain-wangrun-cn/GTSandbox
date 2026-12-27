@@ -83,6 +83,7 @@
 - 阶段进度与待办事项见根目录 `TODO.md`；完成某项里程碑后同步勾选。
 - 修改 `build.gradle` 或新增前置依赖前，先同步更新 `gradle.properties` 与 `src/main/resources/META-INF/mods.toml`。
 - 不要提交 `run/`、`.gradle/`、`build/`、`.idea/` 等本地生成目录。
+- 默认不要主动执行 Gradle 构建/编译命令（如 `gradlew build` / `gradlew compileJava`），除非用户明确要求。
 
 ### Git 提交规范（Conventional Commits / 约定式提交）
 
