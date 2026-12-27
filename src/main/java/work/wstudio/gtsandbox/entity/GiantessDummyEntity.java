@@ -1404,15 +1404,44 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float torsoPitch = this.jTorsoPitch.step(this.desiredTorsoPitch, stiffness * 0.75F, damping, torsoMaxDeg);
         float torsoRoll = this.jTorsoRoll.step(this.desiredTorsoRoll, stiffness * 0.75F, damping, torsoMaxDeg);
 
-        float lLegUpX = this.jLeftLegUpX.step(this.desiredLeftLegUpX, stiffness, damping, maxDegPerTick);
-        float lLegUpY = this.jLeftLegUpY.step(this.desiredLeftLegUpY, stiffness * 0.90F, damping, maxDegPerTick * 0.85F);
-        float lLegUpZ = this.jLeftLegUpZ.step(this.desiredLeftLegUpZ, stiffness * 0.85F, damping, maxDegPerTick * 0.7F);
-        float lLegLowX = this.jLeftLegLowX.step(this.desiredLeftLegLowX, stiffness * 1.05F, damping, maxDegPerTick * 1.15F);
+        float lLegTargetUpX = this.desiredLeftLegUpX;
+        float lLegTargetUpY = this.desiredLeftLegUpY;
+        float lLegTargetUpZ = this.desiredLeftLegUpZ;
+        float lLegTargetLowX = this.desiredLeftLegLowX;
 
-        float rLegUpX = this.jRightLegUpX.step(this.desiredRightLegUpX, stiffness, damping, maxDegPerTick);
-        float rLegUpY = this.jRightLegUpY.step(this.desiredRightLegUpY, stiffness * 0.90F, damping, maxDegPerTick * 0.85F);
-        float rLegUpZ = this.jRightLegUpZ.step(this.desiredRightLegUpZ, stiffness * 0.85F, damping, maxDegPerTick * 0.7F);
-        float rLegLowX = this.jRightLegLowX.step(this.desiredRightLegLowX, stiffness * 1.05F, damping, maxDegPerTick * 1.15F);
+        float rLegTargetUpX = this.desiredRightLegUpX;
+        float rLegTargetUpY = this.desiredRightLegUpY;
+        float rLegTargetUpZ = this.desiredRightLegUpZ;
+        float rLegTargetLowX = this.desiredRightLegLowX;
+
+        // 下肢全段防穿模保护（非攀爬态下检测膝盖前缘/小腿中段/脚踝/脚掌前缘与周围实心方块净空，自动微抬膝避让防穿模！）
+        double pelvisPx = this.getPelvisOffsetPx();
+        double shiftX = this.getPelvisShiftXPx();
+        double pelvisPivotY = 12.0D + pelvisPx;
+        if (this.getClimbState() == CLIMB_NONE) {
+            float lLegClip = this.measureLegTerrainClip(true, lLegTargetUpX, lLegTargetUpY, lLegTargetUpZ, lLegTargetLowX, pelvisPx, shiftX);
+            if (lLegClip > 0.01F) {
+                lLegTargetUpX += 26.0F * lLegClip;
+                lLegTargetUpZ -= 8.0F * lLegClip;
+                lLegTargetLowX -= 30.0F * lLegClip;
+            }
+            float rLegClip = this.measureLegTerrainClip(false, rLegTargetUpX, rLegTargetUpY, rLegTargetUpZ, rLegTargetLowX, pelvisPx, shiftX);
+            if (rLegClip > 0.01F) {
+                rLegTargetUpX += 26.0F * rLegClip;
+                rLegTargetUpZ += 8.0F * rLegClip;
+                rLegTargetLowX -= 30.0F * rLegClip;
+            }
+        }
+
+        float lLegUpX = this.jLeftLegUpX.step(lLegTargetUpX, stiffness, damping, maxDegPerTick);
+        float lLegUpY = this.jLeftLegUpY.step(lLegTargetUpY, stiffness * 0.90F, damping, maxDegPerTick * 0.85F);
+        float lLegUpZ = this.jLeftLegUpZ.step(lLegTargetUpZ, stiffness * 0.85F, damping, maxDegPerTick * 0.7F);
+        float lLegLowX = this.jLeftLegLowX.step(lLegTargetLowX, stiffness * 1.05F, damping, maxDegPerTick * 1.15F);
+
+        float rLegUpX = this.jRightLegUpX.step(rLegTargetUpX, stiffness, damping, maxDegPerTick);
+        float rLegUpY = this.jRightLegUpY.step(rLegTargetUpY, stiffness * 0.90F, damping, maxDegPerTick * 0.85F);
+        float rLegUpZ = this.jRightLegUpZ.step(rLegTargetUpZ, stiffness * 0.85F, damping, maxDegPerTick * 0.7F);
+        float rLegLowX = this.jRightLegLowX.step(rLegTargetLowX, stiffness * 1.05F, damping, maxDegPerTick * 1.15F);
 
         // 融合步态平衡臂角与 2-Bone Arm IK（并叠加行走手臂地形防穿模避让）
         float lW = this.desiredLeftArmIkWeight;
@@ -1429,9 +1458,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float rTargetLowX = Mth.lerp(rW, this.desiredRightArmWalkLowX, this.desiredRightArmIkLowX);
 
         // 非攀爬/非抓取态下，多点检测双臂（上臂中点/手肘/前臂中点/手掌外缘）与山岩及地面净空，连续柔和避让防穿模！
-        double pelvisPx = this.getPelvisOffsetPx();
-        double shiftX = this.getPelvisShiftXPx();
-        double pelvisPivotY = 12.0D + pelvisPx;
         if (lW < 0.25F) {
             float hitRatio = this.measureArmTerrainClip(true, lTargetX, lTargetY, lTargetZ, lTargetLowX,
                     pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
@@ -1484,6 +1510,41 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.set(DATA_IK_UPPER_ROT_Y, rArmUpY);
         this.entityData.set(DATA_IK_UPPER_ROT_Z, rArmUpZ);
         this.entityData.set(DATA_IK_LOWER_ROT_X, rArmLowX);
+    }
+
+    /**
+     * 沿整条下肢（膝盖前缘、小腿中段、小腿前侧、脚踝、脚尖上缘 5 个采样点，均高于脚底支撑面以免误判踩地）
+     * 实时评估是否即将切入房屋墙壁/山岩/高台阶棱边，返回穿模占比 [0, 1] 供平滑抬膝避让！
+     */
+    private float measureLegTerrainClip(boolean isLeft, float upX, float upY, float upZ, float lowX,
+                                        double pelvisPx, double shiftX) {
+        double hipX = (isLeft ? 2.0D : -2.0D) + shiftX;
+        GiantessKinematics.LimbChainPx chain = GiantessKinematics.solveLimbChain(
+                new Vec3(hipX, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D, upX, upY, upZ, lowX);
+
+        // 采样点全部取在脚底上方（>= +1.35px 脚踝以上，绝不因正常踩在草地上而误触发抬腿！）
+        Vec3 knee = chain.midJointPx();
+        Vec3 shinMid = knee.lerp(chain.endPosPx(), 0.48D);
+        Vec3 ankle = knee.lerp(chain.endPosPx(), 0.78D);
+        Vec3[] samplePtsPx = {
+                knee.add(0.0D, 0.0D, -1.6D),
+                shinMid.add(0.0D, 0.0D, -1.5D),
+                shinMid.add(isLeft ? 1.5D : -1.5D, 0.0D, 0.0D),
+                ankle.add(0.0D, 0.8D, -1.7D),
+                ankle.add(isLeft ? 1.4D : -1.4D, 0.8D, 0.0D)
+        };
+
+        float scale = this.getGiantessScale();
+        int hits = 0;
+        for (Vec3 ptPx : samplePtsPx) {
+            Vec3 world = GiantessKinematics.modelPxToWorld(this, ptPx);
+            // 仅把明显高于脚底落点 0.6 格以上的立体阻挡视为穿模（防止平地表面微误差误判）
+            if (world.y > this.getY() + 0.65D
+                    && GiantessMacroLocomotion.isSolidTerrain(this.level(), BlockPos.containing(world), scale)) {
+                hits++;
+            }
+        }
+        return Mth.clamp(hits / 3.0F, 0.0F, 1.0F);
     }
 
     /**
@@ -1880,6 +1941,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
 
         @Override
+        public boolean requiresUpdateEveryTick() {
+            return true;
+        }
+
+        @Override
         public void tick() {
             Vec3 target = this.giantess.commandGotoTarget;
             if (target == null) {
@@ -1934,6 +2000,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             double stopDist = Math.max(5.0D, this.giantess.getGiantessScale() * 0.60D);
             return this.giantess.distanceToSqr(target) > stopDist * stopDist;
+        }
+
+        @Override
+        public boolean requiresUpdateEveryTick() {
+            return true;
         }
 
         @Override
@@ -1999,6 +2070,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                     && this.giantess.commandGotoTarget == null
                     && this.wanderTarget != null
                     && this.moveTicks < 240;
+        }
+
+        @Override
+        public boolean requiresUpdateEveryTick() {
+            return true;
         }
 
         @Override
