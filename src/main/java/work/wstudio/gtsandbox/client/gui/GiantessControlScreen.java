@@ -22,10 +22,10 @@ import java.util.UUID;
  */
 public class GiantessControlScreen extends Screen {
 
-    private static final int PANEL_W = 396;
-    private static final int PANEL_H = 304;
+    private static final int PANEL_W = 404;
+    private static final int PANEL_H = 336;
     private static final int LEFT_W = 142;
-    private static final int ITEMS_PER_PAGE = 9;
+    private static final int ITEMS_PER_PAGE = 10;
 
     private List<GiantessSummary> summaries = new ArrayList<>();
     @Nullable
@@ -171,11 +171,27 @@ public class GiantessControlScreen extends Screen {
             this.addRenderableWidget(b);
         }
 
+        // 3.5 生活姿态切换（重心物理驱动：站立 / 坐下[崖边荡脚] / 单膝俯身 / 趴下 / 蜷缩猫睡）
+        int yPosture = top + 148;
+        int posBtnW = (rightW - 12) / GiantessDummyEntity.POSTURE_COUNT;
+        int currentPosture = sel != null ? sel.posture() : GiantessDummyEntity.POSTURE_STANDING;
+        String[] shortPosNames = {"站立", "坐下", "单膝", "趴下", "猫睡"};
+        for (int i = 0; i < GiantessDummyEntity.POSTURE_COUNT; i++) {
+            int posIdx = i;
+            boolean activePos = hasSel && posIdx == currentPosture;
+            String posLabel = (activePos ? "§a▶" : "§f") + shortPosNames[i];
+            Button b = Button.builder(Component.literal(posLabel), btn ->
+                    sendAction(sel, ModNetwork.ACTION_SET_POSTURE, posIdx, true, false)
+            ).bounds(rightX + i * (posBtnW + 3), yPosture, posBtnW, 18).build();
+            b.active = hasSel;
+            this.addRenderableWidget(b);
+        }
+
         // 4. 脚步声传播倍率调节
-        int ySound = top + 148;
+        int ySound = top + 181;
         float[] soundPresets = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F};
         String[] soundLabels = {"静音", "0.5x", "默认", "2.0x", "3.5x"};
-        int sndW = 45;
+        int sndW = (rightW - 12) / 5;
         for (int i = 0; i < soundPresets.length; i++) {
             float mult = soundPresets[i];
             Button b = Button.builder(Component.literal(soundLabels[i]), btn ->
@@ -185,8 +201,8 @@ public class GiantessControlScreen extends Screen {
             this.addRenderableWidget(b);
         }
 
-        // 5. 行为快捷执行（2 行 x 4 列）
-        int yAct1 = top + 181;
+        // 5. 行为快捷执行（行1：4列移动；行2：5列互动含「放肩上」）
+        int yAct1 = top + 214;
         int w4 = (rightW - 9) / 4;
         addActionButton(rightX, yAct1, w4, 19, "走到准星", sel, ModNetwork.ACTION_GOTO_LOOK, true);
         addActionButton(rightX + w4 + 3, yAct1, w4, 19, "§6奔袭(A)", sel, ModNetwork.ACTION_RUSH_LOOK, true);
@@ -194,14 +210,16 @@ public class GiantessControlScreen extends Screen {
                 sel != null && sel.following() ? "§a关跟随" : "开跟随", sel, ModNetwork.ACTION_TOGGLE_FOLLOW, false);
         addActionButton(rightX + (w4 + 3) * 3, yAct1, w4, 19, "停止", sel, ModNetwork.ACTION_STOP, false);
 
-        int yAct2 = top + 203;
-        addActionButton(rightX, yAct2, w4, 19, "抓取", sel, ModNetwork.ACTION_GRAB, true);
-        addActionButton(rightX + w4 + 3, yAct2, w4, 19, "放下", sel, ModNetwork.ACTION_RELEASE, true);
-        addActionButton(rightX + (w4 + 3) * 2, yAct2, w4, 19, "抛出", sel, ModNetwork.ACTION_THROW, true);
-        addActionButton(rightX + (w4 + 3) * 3, yAct2, w4, 19, "双手攀爬", sel, ModNetwork.ACTION_CLIMB, true);
+        int yAct2 = top + 236;
+        int w5 = (rightW - 12) / 5;
+        addActionButton(rightX, yAct2, w5, 19, "抓取", sel, ModNetwork.ACTION_GRAB, true);
+        addActionButton(rightX + w5 + 3, yAct2, w5, 19, "§d放肩", sel, ModNetwork.ACTION_PLACE_SHOULDER, true);
+        addActionButton(rightX + (w5 + 3) * 2, yAct2, w5, 19, "放下", sel, ModNetwork.ACTION_RELEASE, true);
+        addActionButton(rightX + (w5 + 3) * 3, yAct2, w5, 19, "抛出", sel, ModNetwork.ACTION_THROW, true);
+        addActionButton(rightX + (w5 + 3) * 4, yAct2, w5, 19, "攀爬", sel, ModNetwork.ACTION_CLIMB, true);
 
         // 6. 实体管理（传送与删除）
-        int yMgmt = top + 238;
+        int yMgmt = top + 271;
         int w3 = (rightW - 6) / 3;
         addActionButton(rightX, yMgmt, w3, 19, "传到我前方", sel, ModNetwork.ACTION_TP_TO_PLAYER, true);
         addActionButton(rightX + w3 + 3, yMgmt, w3, 19, "传到她身边", sel, ModNetwork.ACTION_TP_PLAYER_TO_HER, true);
@@ -305,9 +323,10 @@ public class GiantessControlScreen extends Screen {
         g.drawString(this.font, "§e体型调整 (scale)", rightX, top + 38, 0xFFFFFF);
         g.drawString(this.font, "§e模型外观 (默认体素白模)", rightX, top + 71, 0xFFFFFF);
         g.drawString(this.font, "§e步伐模式 (日常自动B / 压迫A需指令)", rightX, top + 104, 0xFFFFFF);
-        g.drawString(this.font, "§e脚步声传播倍率", rightX, top + 137, 0xFFFFFF);
-        g.drawString(this.font, "§e快捷行为执行", rightX, top + 170, 0xFFFFFF);
-        g.drawString(this.font, "§e实体管理 (TP / 删除)", rightX, top + 227, 0xFFFFFF);
+        g.drawString(this.font, "§e生活姿态 (重心物理驱动)", rightX, top + 137, 0xFFFFFF);
+        g.drawString(this.font, "§e脚步声传播倍率", rightX, top + 170, 0xFFFFFF);
+        g.drawString(this.font, "§e快捷行为执行", rightX, top + 203, 0xFFFFFF);
+        g.drawString(this.font, "§e实体管理 (TP / 删除)", rightX, top + 260, 0xFFFFFF);
 
         super.render(g, mouseX, mouseY, partialTick);
     }

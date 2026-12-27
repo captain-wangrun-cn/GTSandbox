@@ -1,0 +1,303 @@
+package work.wstudio.gtsandbox.physics;
+
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessPartEntity;
+
+import java.util.List;
+
+/**
+ * 真·3D 旋转 OBB 刚体物理碰撞与防抖落自由行走携带总控中心：
+ * <ol>
+ *   <li>{@link #collideWithGiantessObbs(Entity, AABB, Vec3)}：由 {@code EntityObbCollisionMixin}
+ *       在原版 {@code Entity.collide(Vec3)} 返回前调用，执行子步 15 轴 SAT 滑动与自动上斜坡解算，
+ *       使任何玩家/生物都能在旋转的巨娘头顶、肩台、平举手臂、坐姿大腿与趴姿后背上丝滑自由行走、绝不穿模；</li>
+ *   <li>{@link #carryStandingEntities(GiantessDummyEntity)}：每 tick 严格为每个站在巨娘身上的实体
+ *       选定唯一主承托 OBB，按 {@code prevObb -> currObb} 的完整 3D 旋转+平移局部坐标映射执行精确刚体携带
+ *       （客户端驱动本地玩家、服务端驱动非玩家并清零坠落伤害，彻底根治站着被抖下去或 21 部件叠推弹飞！）；</li>
+ *   <li>同步回报全身触觉占用（{@code OccupancyInfo}）：精准感知玩家当前是否踩在头顶/肩上，
+ *       用于头顶有人时自动稳住头部不乱抬头掀人！</li>
+ * </ol>
+ */
+public final class GiantessObbCollisionManager {
+
+    private GiantessObbCollisionManager() {
+    }
+
+    public record OccupancyInfo(
+            boolean playerOnHead,
+            boolean playerOnShoulder,
+            boolean playerOnBody
+    ) {
+        public static final OccupancyInfo EMPTY = new OccupancyInfo(false, false, false);
+    }
+
+    /**
+     * 核心实体碰撞钩子：在原版方块/实体碰撞得出 {@code resolvedMove} 后，
+     * 再对附近全部巨大娘的 12 块真·3D 旋转 OBB 执行连续子步 SAT 碰撞与斜坡攀行解算。
+     */
+    public static Vec3 collideWithGiantessObbs(Entity entity, AABB startBox, Vec3 resolvedMove) {
+        if (entity == null || entity.noPhysics
+                || entity instanceof GiantessDummyEntity
+                || entity instanceof GiantessPartEntity) {
+            return resolvedMove;
+        }
+        Level level = entity.level();
+        if (level == null) {
+            return resolvedMove;
+        }
+
+        // 先快速扫描附近是否存在巨大娘（绝大多数 tick 附近无巨娘时开销近似 0）
+        AABB movedBox = startBox.move(resolvedMove);
+        AABB queryArea = startBox.minmax(movedBox).inflate(8.0D);
+        List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
+                GiantessDummyEntity.class,
+                queryArea.inflate(48.0D),
+                g -> g.isAlive() && g.getObbRig().isInitialized()
+                        && g.getObbRig().getTotalBroadPhase().inflate(1.2D).intersects(queryArea)
+        );
+        if (giantesses.isEmpty()) {
+            return resolvedMove;
+        }
+
+        double moveLen = resolvedMove.length();
+        int subSteps = Mth.clamp((int) Math.ceil(moveLen / 0.28D), 1, 6);
+        Vec3 stepVec = resolvedMove.scale(1.0D / subSteps);
+        double maxStepUp = Math.max(0.60D, entity.maxUpStep() + 0.12D);
+
+        AABB curBox = startBox;
+        boolean touchedStandableSurface = false;
+
+        for (int s = 0; s < subSteps; s++) {
+            curBox = curBox.move(stepVec);
+
+            // 每个子步最多 4 次投影消穿透，稳健收敛在多块相邻 OBB 交界（如肩膀+头侧+上臂交角）
+            for (int iter = 0; iter < 4; iter++) {
+                boolean anyHit = false;
+                double cx = (curBox.minX + curBox.maxX) * 0.5D;
+                double cz = (curBox.minZ + curBox.maxZ) * 0.5D;
+                double halfR = Math.max(curBox.getXsize(), curBox.getZsize()) * 0.45D;
+
+                for (GiantessDummyEntity g : giantesses) {
+                    if (g.getGrabbedEntity() == entity) {
+                        continue;
+                    }
+                    GiantessObbRig rig = g.getObbRig();
+                    if (!rig.getTotalBroadPhase().intersects(curBox)) {
+                        continue;
+                    }
+                    for (OrientedBox obb : rig.getCurrentBoxes()) {
+                        OrientedBox.SatContact contact = obb.intersectAABB(curBox);
+                        if (contact == null || contact.depth() <= 1.0E-5D) {
+                            continue;
+                        }
+                        anyHit = true;
+
+                        // 斜面/低台阶平滑走上去逻辑（让玩家沿倾斜手臂/大腿/脚背直接走上肩膀不卡脚！）
+                        if (contact.standable()) {
+                            touchedStandableSurface = true;
+                            double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
+                            if (!Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
+                                curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
+                            } else {
+                                Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
+                                curBox = curBox.move(push);
+                            }
+                        } else {
+                            // 侧面轻微蹭到略高于脚底的低矮可站立棱边（<= maxStepUp）时，自动温和踏上顶面！
+                            double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
+                            if (!Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp
+                                    && stepVec.y <= 0.08D) {
+                                touchedStandableSurface = true;
+                                curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
+                            } else {
+                                Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
+                                curBox = curBox.move(push);
+                            }
+                        }
+                    }
+                }
+                if (!anyHit) {
+                    break;
+                }
+            }
+        }
+
+        // 若实体正稳踩在可站立 OBB 斜面/顶面上，确保返回位移使原版 Entity.move 正确识别 onGround 与零摔伤
+        double finalDx = curBox.minX - startBox.minX;
+        double finalDy = curBox.minY - startBox.minY;
+        double finalDz = curBox.minZ - startBox.minZ;
+        if (touchedStandableSurface && resolvedMove.y < 0.0D && finalDy >= resolvedMove.y + 1.0E-4D) {
+            entity.fallDistance = 0.0F;
+        }
+        return new Vec3(finalDx, finalDy, finalDz);
+    }
+
+    /**
+     * 每 tick 在 {@code GiantessDummyEntity.aiStep()} 重建 OBB 后调用：
+     * - 为站在巨娘身上的每个实体挑选唯一主承托 OBB，按 {@code prevObb -> currObb} 做精确 3D 局部刚体携带；
+     * - 客户端仅驱动本地可控玩家（避免客户端与服务端互抢玩家位置导致橡胶绳抖动）；
+     * - 服务端驱动非玩家生物，并对站在身上的服务端玩家清零坠落伤害与滞空防踢计数；
+     * - 返回全身触觉占用信息，供巨娘感知“头顶/肩上踩着小人”并做出自然稳头反应。
+     */
+    public static OccupancyInfo carryStandingEntities(GiantessDummyEntity giantess) {
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return OccupancyInfo.EMPTY;
+        }
+        Level level = giantess.level();
+        List<OrientedBox> prevBoxes = rig.getPreviousBoxes();
+        List<OrientedBox> currBoxes = rig.getCurrentBoxes();
+        if (prevBoxes.size() != currBoxes.size()) {
+            return OccupancyInfo.EMPTY;
+        }
+
+        Entity grabbed = giantess.getGrabbedEntity();
+        float scale = giantess.getGiantessScale();
+        double detectMargin = Mth.clamp(0.45D + scale * 0.015D, 0.50D, 1.15D);
+        double maxCarryStepSqr = Math.max(25.0D, Math.pow(scale * 0.85D, 2.0D));
+
+        AABB scanBox = rig.getTotalBroadPhase().inflate(1.2D, detectMargin + 0.6D, 1.2D);
+        List<Entity> nearby = level.getEntities(giantess, scanBox,
+                e -> e != giantess && e != grabbed && !(e instanceof GiantessPartEntity) && !e.noPhysics);
+
+        boolean playerOnHead = false;
+        boolean playerOnShoulder = false;
+        boolean playerOnBody = false;
+
+        for (Entity entity : nearby) {
+            AABB eBox = entity.getBoundingBox();
+            // 1. 严格挑选唯一最贴合脚底的主承托 OBB（绝不让 12/21 个部件反复叠推同一个实体！）
+            int bestIdx = -1;
+            double bestAbsGap = Double.MAX_VALUE;
+            double bestGap = 0.0D;
+
+            for (int i = 0; i < prevBoxes.size(); i++) {
+                double gap = prevBoxes.get(i).querySupportSurfaceGap(eBox, detectMargin);
+                if (!Double.isNaN(gap)) {
+                    double absGap = Math.abs(gap);
+                    // 优先脚底距离最近的朝上承托面（同等距离偏向头顶/肩台，提升观景台稳固性）
+                    OrientedBox.BodyRegion r = prevBoxes.get(i).region;
+                    double bias = (r == OrientedBox.BodyRegion.SHOULDER || r == OrientedBox.BodyRegion.HEAD) ? -0.04D : 0.0D;
+                    if (absGap + bias < bestAbsGap) {
+                        bestAbsGap = absGap + bias;
+                        bestGap = gap;
+                        bestIdx = i;
+                    }
+                }
+            }
+
+            if (bestIdx < 0) {
+                continue;
+            }
+
+            OrientedBox prevObb = prevBoxes.get(bestIdx);
+            OrientedBox currObb = currBoxes.get(bestIdx);
+
+            if (entity instanceof Player) {
+                playerOnBody = true;
+                if (currObb.region == OrientedBox.BodyRegion.HEAD) {
+                    playerOnHead = true;
+                } else if (currObb.region == OrientedBox.BodyRegion.SHOULDER) {
+                    playerOnShoulder = true;
+                }
+            }
+
+            // 若玩家正在主动向上起跳（vy > 0.14），立刻释放吸附与携带让他自由跳离！
+            boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.06D;
+            if (activelyJumping) {
+                continue;
+            }
+
+            // 2. 计算精确 3D 局部空间刚体携带位移（自动包含平移 + 绕转身/低头/挥手的完整 3D 公转！）
+            Vec3 oldPos = entity.position();
+            Vec3 localPos = prevObb.worldToLocal(oldPos);
+            Vec3 targetWorld = currObb.localToWorld(localPos);
+            Vec3 delta = targetWorld.subtract(oldPos);
+
+            if (delta.lengthSqr() > maxCarryStepSqr) {
+                continue;
+            }
+
+            // 柔和贴面吸附：防止巨娘奔跑缓冲下沉或走下坡时玩家脚底微悬空导致下 tick 脱钩！
+            double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.42D;
+            double newTopY = currObb.queryTopSurfaceY(
+                    oldPos.x + delta.x, oldPos.z + delta.z,
+                    oldPos.y + delta.y - 0.8D, oldPos.y + delta.y + eBox.getYsize() + 0.4D, halfR);
+            if (!Double.isNaN(newTopY)) {
+                double expectedY = oldPos.y + delta.y;
+                double snapDiff = newTopY - expectedY;
+                if (snapDiff >= -0.45D && snapDiff <= 0.55D) {
+                    delta = new Vec3(delta.x, delta.y + snapDiff + 1.0E-3D, delta.z);
+                }
+            }
+
+            // 3. 按 Minecraft 双端权威精准分发，彻底根治服务端/客户端互相抢位置拉扯抖动！
+            if (entity instanceof Player player) {
+                if (level.isClientSide) {
+                    // 客户端本地可控玩家：由客户端顺滑执行携带与防滑，100% 自由 WASD 走动零回弹！
+                    if (player.isLocalPlayer()) {
+                        applyCarrierDelta(player, delta);
+                    }
+                } else {
+                    // 服务端玩家：清零摔伤与滞空计数，不强行覆盖客户端玩家坐标避免橡胶绳拉扯！
+                    player.fallDistance = 0.0F;
+                    player.setOnGround(true);
+                    if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        sp.connection.resetPosition();
+                    }
+                }
+            } else if (!level.isClientSide) {
+                // 非玩家实体（村民/动物/物品）由服务端权威执行精确携带
+                applyCarrierDelta(entity, delta);
+            }
+        }
+
+        // 4. 补底防穿透保护（仅当未站在承托面上的实体被快速挥动的手臂/腿正面扫入 OBB 内部时柔和推至表面）
+        for (Entity entity : nearby) {
+            if (entity instanceof Player && !level.isClientSide) {
+                continue;
+            }
+            if (entity instanceof Player p && level.isClientSide && !p.isLocalPlayer()) {
+                continue;
+            }
+            AABB eBox = entity.getBoundingBox();
+            for (OrientedBox obb : currBoxes) {
+                OrientedBox.SatContact contact = obb.intersectAABB(eBox);
+                if (contact != null && contact.depth() > 0.04D) {
+                    if (contact.standable()) {
+                        Vec3 push = new Vec3(0.0D, contact.depth() + 0.01D, 0.0D);
+                        entity.move(MoverType.SHULKER, push);
+                        entity.fallDistance = 0.0F;
+                        entity.setOnGround(true);
+                    } else {
+                        // 侧面仅按 65% 柔和推离，避免站在肩台边缘蹭到头侧就被一巴掌拍飞！
+                        Vec3 push = contact.normal().scale(contact.depth() * 0.65D + 0.01D);
+                        entity.move(MoverType.SHULKER, push);
+                    }
+                    eBox = entity.getBoundingBox();
+                }
+            }
+        }
+
+        return new OccupancyInfo(playerOnHead, playerOnShoulder, playerOnBody);
+    }
+
+    private static void applyCarrierDelta(Entity entity, Vec3 delta) {
+        if (delta.lengthSqr() > 1.0E-9D) {
+            entity.setPos(entity.getX() + delta.x, entity.getY() + delta.y, entity.getZ() + delta.z);
+        }
+        entity.fallDistance = 0.0F;
+        entity.setOnGround(true);
+        Vec3 vel = entity.getDeltaMovement();
+        if (vel.y < 0.0D) {
+            entity.setDeltaMovement(vel.x, 0.0D, vel.z);
+        }
+    }
+}

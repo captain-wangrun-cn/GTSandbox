@@ -1,0 +1,14 @@
+{
+  "mappings": {
+    "work/wstudio/gtsandbox/mixin/EntityObbCollisionMixin": {
+      "collide(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;": "m_20272_(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"
+    }
+  },
+  "data": {
+    "searge": {
+      "work/wstudio/gtsandbox/mixin/EntityObbCollisionMixin": {
+        "collide(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;": "m_20272_(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"
+      }
+    }
+  }
+}

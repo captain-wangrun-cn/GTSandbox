@@ -60,6 +60,8 @@ public final class ModNetwork {
     public static final int ACTION_SET_MODEL = 14;
     public static final int ACTION_SET_PACE = 15;
     public static final int ACTION_RUSH_LOOK = 16;
+    public static final int ACTION_SET_POSTURE = 17;
+    public static final int ACTION_PLACE_SHOULDER = 18;
 
     private static int nextPacketId = 0;
 
@@ -87,6 +89,20 @@ public final class ModNetwork {
                 C2SGiantessActionPacket::decode,
                 C2SGiantessActionPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                S2CCameraShakePacket.class,
+                S2CCameraShakePacket::encode,
+                S2CCameraShakePacket::decode,
+                S2CCameraShakePacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                S2CHorizonGiantsPacket.class,
+                S2CHorizonGiantsPacket::encode,
+                S2CHorizonGiantsPacket::decode,
+                S2CHorizonGiantsPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
     /**
@@ -115,6 +131,7 @@ public final class ModNetwork {
                     g.getFootstepSoundScale(),
                     g.getModelPreset(),
                     g.getPaceMode(),
+                    g.getPosture(),
                     g.isOneShotRushActive(),
                     g.getX(), g.getY(), g.getZ(),
                     Math.sqrt(g.distanceToSqr(player)),
@@ -405,6 +422,18 @@ public final class ModNetwork {
                         player.displayClientMessage(Component.literal(String.format(
                                 "§6[控制终端] %s 正在以压迫大步(A类)全力奔袭前往 (%.0f, %.0f, %.0f)",
                                 label, dest.x, dest.y, dest.z)), true);
+                    }
+                    case ACTION_SET_POSTURE -> {
+                        int posture = Math.round(msg.floatValue);
+                        target.setPosture(posture);
+                        player.displayClientMessage(Component.literal(
+                                "§d[控制终端] " + label + " 姿态已切换为："
+                                        + GiantessDummyEntity.getPostureDisplayName(target.getPosture())), true);
+                    }
+                    case ACTION_PLACE_SHOULDER -> {
+                        target.startPlacingOnShoulder(player);
+                        player.displayClientMessage(Component.literal(
+                                "§d[控制终端] " + label + " 正在将你温柔放到肩膀上（放上后可自由活动！）"), true);
                     }
                     default -> {
                     }

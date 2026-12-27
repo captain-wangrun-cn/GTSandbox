@@ -14,6 +14,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
 import java.util.Comparator;
 import java.util.Optional;
@@ -136,6 +137,39 @@ public class ModCommands {
                         .then(Commands.literal("walk").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_WALK)))
                         .then(Commands.literal("jog").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_JOG)))
                         .then(Commands.literal("sprint").executes(ctx -> setPaceCmd(ctx.getSource(), GiantessDummyEntity.PACE_STRIDE_RUN))))
+                .then(Commands.literal("pose")
+                        .then(Commands.literal("stand").executes(ctx -> setPostureCmd(ctx.getSource(), GiantessDummyEntity.POSTURE_STANDING)))
+                        .then(Commands.literal("sit").executes(ctx -> setPostureCmd(ctx.getSource(), GiantessDummyEntity.POSTURE_SITTING)))
+                        .then(Commands.literal("kneel").executes(ctx -> setPostureCmd(ctx.getSource(), GiantessDummyEntity.POSTURE_KNEELING)))
+                        .then(Commands.literal("lie").executes(ctx -> setPostureCmd(ctx.getSource(), GiantessDummyEntity.POSTURE_LYING)))
+                        .then(Commands.literal("sleep").executes(ctx -> setPostureCmd(ctx.getSource(), GiantessDummyEntity.POSTURE_CURL_SLEEP))))
+                .then(Commands.literal("shoulder").executes(ctx -> {
+                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                    Optional<GiantessDummyEntity> nearest = findNearest(player);
+                    if (nearest.isEmpty()) {
+                        ctx.getSource().sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                        return 0;
+                    }
+                    nearest.get().startPlacingOnShoulder(player);
+                    ctx.getSource().sendSuccess(() -> Component.literal("§d[GTSandbox] 正在将你温柔放到肩膀上（非骑乘，可自由活动）"), false);
+                    return 1;
+                }))
+                .then(Commands.literal("fx")
+                        .then(Commands.literal("shake")
+                                .then(Commands.literal("on").executes(ctx -> toggleFx(ctx.getSource(), "shake", true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleFx(ctx.getSource(), "shake", false))))
+                        .then(Commands.literal("particles")
+                                .then(Commands.literal("on").executes(ctx -> toggleFx(ctx.getSource(), "particles", true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleFx(ctx.getSource(), "particles", false))))
+                        .then(Commands.literal("trample")
+                                .then(Commands.literal("on").executes(ctx -> toggleFx(ctx.getSource(), "trample", true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleFx(ctx.getSource(), "trample", false))))
+                        .then(Commands.literal("destroy")
+                                .then(Commands.literal("on").executes(ctx -> toggleFx(ctx.getSource(), "destroy", true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleFx(ctx.getSource(), "destroy", false))))
+                        .then(Commands.literal("protect")
+                                .then(Commands.literal("on").executes(ctx -> toggleFx(ctx.getSource(), "protect", true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleFx(ctx.getSource(), "protect", false)))))
                 .then(Commands.literal("climb").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     Optional<GiantessDummyEntity> nearest = findNearest(player);
@@ -208,6 +242,37 @@ public class ModCommands {
                             return 1;
                         })))
         );
+    }
+
+    private static int toggleFx(CommandSourceStack source, String key, boolean on) {
+        String label = switch (key) {
+            case "shake" -> { GiantessStompFeedback.enableCameraShake = on; yield "脚步镜头微震"; }
+            case "particles" -> { GiantessStompFeedback.enableParticles = on; yield "踩踏尘土/水花粒子"; }
+            case "trample" -> { GiantessStompFeedback.enableFoliageTrample = on; yield "草花/雪层自然压痕"; }
+            case "destroy" -> { GiantessStompFeedback.enableHeavyDestruction = on; yield "重踏地形压陷破坏"; }
+            case "protect" -> { GiantessStompFeedback.protectBuildings = on; yield "人工建筑严格保护"; }
+            default -> key;
+        };
+        source.sendSuccess(() -> Component.literal("§b[GTSandbox] " + label + "已" + (on ? "§a开启" : "§7关闭")), false);
+        return 1;
+    }
+
+    private static int setPostureCmd(CommandSourceStack source, int posture) {
+        try {
+            ServerPlayer player = source.getPlayerOrException();
+            Optional<GiantessDummyEntity> nearest = findNearest(player);
+            if (nearest.isEmpty()) {
+                source.sendFailure(Component.literal("附近 320 格内没有巨大娘实体"));
+                return 0;
+            }
+            nearest.get().setPosture(posture);
+            source.sendSuccess(() -> Component.literal(
+                    "§d[GTSandbox] 姿态已切换为：" + GiantessDummyEntity.getPostureDisplayName(posture)), false);
+            return 1;
+        } catch (Exception ex) {
+            source.sendFailure(Component.literal("仅限玩家执行该指令"));
+            return 0;
+        }
     }
 
     private static int setPaceCmd(CommandSourceStack source, int paceMode) {

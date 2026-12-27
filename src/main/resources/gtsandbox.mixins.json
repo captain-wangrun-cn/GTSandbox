@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "work.wstudio.gtsandbox.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "gtsandbox.refmap.json",
+  "mixins": [
+    "EntityObbCollisionMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

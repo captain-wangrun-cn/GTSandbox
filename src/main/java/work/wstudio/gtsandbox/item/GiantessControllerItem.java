@@ -35,9 +35,10 @@ public class GiantessControllerItem extends Item {
     public static final int MODE_RUSH = 1;
     public static final int MODE_FOLLOW = 2;
     public static final int MODE_GRAB = 3;
-    public static final int MODE_CLIMB = 4;
-    public static final int MODE_TP_LOOK = 5;
-    public static final int MODE_COUNT = 6;
+    public static final int MODE_SHOULDER = 4;
+    public static final int MODE_CLIMB = 5;
+    public static final int MODE_TP_LOOK = 6;
+    public static final int MODE_COUNT = 7;
 
     private static final String TAG_SELECTED_UUID = "SelectedGiantessUUID";
     private static final String TAG_SELECTED_LABEL = "SelectedGiantessLabel";
@@ -105,6 +106,10 @@ public class GiantessControllerItem extends Item {
                     target.startPlacingDown();
                     player.displayClientMessage(Component.literal("§a[快捷·放下] " + label + " 正在将你温柔放回地面"), true);
                 }
+            }
+            case MODE_SHOULDER -> {
+                target.startPlacingOnShoulder(player);
+                player.displayClientMessage(Component.literal("§d[快捷·放肩] " + label + " 正在将你温柔放到肩膀上（放上后自由活动）"), true);
             }
             case MODE_CLIMB -> {
                 boolean ok = target.tryStartMantleClimb(target.yBodyRot);
@@ -217,6 +222,7 @@ public class GiantessControllerItem extends Item {
             case MODE_RUSH -> "指哪大步奔袭 (Rush·A)";
             case MODE_FOLLOW -> "开关跟随 (Follow)";
             case MODE_GRAB -> "抓取 / 放下 (Grab)";
+            case MODE_SHOULDER -> "温柔放到肩上 (Shoulder)";
             case MODE_CLIMB -> "双手攀爬 (Climb)";
             case MODE_TP_LOOK -> "传送到准星 (TP)";
             default -> "指哪走哪 (Goto)";
