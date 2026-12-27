@@ -425,7 +425,8 @@ public class BipedalGaitController {
         double walkArcHeight = inLeadPivot
                 ? Math.max(0.55D, scale * 0.14D)
                 : Mth.lerp(flatness, roughWalkArc, flatWalkArc);
-        double runArcHeight = Math.max(0.95D, scale * Mth.lerp(strideW, 0.24D, 0.35D));
+        // 跑步脚掌高度不再中段盲目顶高（杜绝军训高抬腿！），而是交由 advanceFoot 的「后勾高、前掠低」双峰生物力学曲线精细控制
+        double runArcHeight = Math.max(0.65D, scale * Mth.lerp(strideW, 0.165D, 0.25D));
         double baseArcHeight = Mth.lerp(runW, walkArcHeight, runArcHeight);
 
         Vec3 landedPos = null;
@@ -609,35 +610,43 @@ public class BipedalGaitController {
 
         boolean anyStepping = this.leftFoot.isStepping() || this.rightFoot.isStepping();
         float swingEnable = (isMoving || anyStepping) ? 1.0F : 0.0F;
-        double swingNormDenom = Mth.lerp(runW, 6.5D, Mth.lerp(strideW, 6.2D, 7.8D));
-        float rawArmSwing = Mth.clamp((float) ((rightFootPx.z - leftFootPx.z) / swingNormDenom), -1.35F, 1.35F) * swingEnable;
-        this.smoothedArmSwing = Mth.lerp(Mth.lerp(runW, 0.20F, 0.30F), this.smoothedArmSwing, rawArmSwing);
+        // 核心防顺拐修复：直接以双腿实时大腿前摆角差（leftUpX - rightUpX）驱动异侧摆臂！
+        // 彻底消除“脚掌 Z 滞后 + 多层低通在快步频下凑满 180° 延迟导致顺拐”的物理缺陷：
+        // 左大腿向前抬 (leftUpX > rightUpX => legSwing > 0) -> 右臂向前摆 (+rotX)、左臂向后摆 (-rotX)，永远 100% 精准异侧！
+        float legSwingNormDenom = Mth.lerp(runW, 34.0F, Mth.lerp(strideW, 42.0F, 54.0F));
+        float rawLegSwing = Mth.clamp((leftIK.upperRotXDeg() - rightIK.upperRotXDeg()) / legSwingNormDenom, -1.35F, 1.35F) * swingEnable;
+        // 奔跑时几乎零延迟直通（后续统一与双腿同步过同一套 JointInertia，保证手脚同频严格异侧零相位差！）
+        float swingFollowAlpha = Mth.lerp(runW, 0.45F, 0.85F);
+        this.smoothedArmSwing = Mth.lerp(swingFollowAlpha, this.smoothedArmSwing, rawLegSwing);
 
         float leftBalRatio = this.smoothedLeftBalAbduct / 48.0F;
         float rightBalRatio = this.smoothedRightBalAbduct / 48.0F;
 
-        // 摆臂参数随步伐形态连续变形：
-        // - 纯平步行：自然放松优雅摆臂（±25°，肘弯 6°~18°）
-        // - B 类日常直立跑：手肘端起至腰肋两侧（肘弯 68°~84°），清爽轻快前后摆（±38°，肩微夹紧）
-        // - A 类压迫大步跑：强力爆发泵臂配重（±60°，肘弯 74°~98°，前摆高抬、后摆深拉）
-        float walkArmAmp = Mth.lerp(flatness, 20.0F, 25.5F);
-        float armSwingAmp = Mth.lerp(runW, walkArmAmp, Mth.lerp(strideW, 38.0F, 60.0F));
-        float armForwardBias = Mth.lerp(runW, 0.0F, Mth.lerp(strideW, 6.0F, 8.0F));
-        float baseElbowBend = Mth.lerp(runW, Mth.lerp(flatness, 10.0F, 6.0F), Mth.lerp(strideW, 68.0F, 76.0F));
-        float swingElbowExtra = Mth.lerp(runW, 13.0F, Mth.lerp(strideW, 16.0F, 24.0F));
-        float baseArmOutZ = Mth.lerp(runW, 2.8F, Mth.lerp(strideW, 6.0F, 9.5F));
+        // 摆臂参数随步伐形态连续变形（严格异侧：smoothedArmSwing > 0 表示左腿在前 -> 右臂前摆 +、左臂后摆 -）：
+        // - 纯平步行：自然放松优雅摆臂（±24°，肘弯 6°~18°）
+        // - B 类日常直立跑：手肘自然屈起贴近腰肋（后摆微展 50° ~ 前摆微收 74°），轻快清爽前后摆（±32°）
+        // - A 类压迫大步跑：强力爆发泵臂配重（±52°，后摆 62° ~ 前摆高抬 92°）
+        float walkArmAmp = Mth.lerp(flatness, 19.0F, 24.0F);
+        float armSwingAmp = Mth.lerp(runW, walkArmAmp, Mth.lerp(strideW, 32.0F, 52.0F));
+        float armForwardBias = Mth.lerp(runW, 0.0F, Mth.lerp(strideW, -2.0F, 2.0F));
+        float baseElbowBend = Mth.lerp(runW, Mth.lerp(flatness, 10.0F, 6.0F), Mth.lerp(strideW, 52.0F, 64.0F));
+        float swingElbowExtra = Mth.lerp(runW, 13.0F, Mth.lerp(strideW, 22.0F, 28.0F));
+        float baseArmOutZ = Mth.lerp(runW, 2.8F, Mth.lerp(strideW, 5.2F, 8.5F));
 
-        float leftArmX = -armSwingAmp * this.smoothedArmSwing + armForwardBias + this.smoothedBalForwardX;
+        float leftSwingFwd = -this.smoothedArmSwing; // 左臂前摆量（右腿在前时 > 0）
+        float rightSwingFwd = this.smoothedArmSwing; // 右臂前摆量（左腿在前时 > 0）
+
+        float leftArmX = armSwingAmp * leftSwingFwd + armForwardBias + this.smoothedBalForwardX;
         float leftArmZ = -(baseArmOutZ + this.smoothedLeftBalAbduct);
         float leftArmLowerX = Mth.clamp(
-                baseElbowBend + swingElbowExtra * Math.max(0.0F, -this.smoothedArmSwing) + 16.0F * leftBalRatio,
-                6.0F, 102.0F);
+                baseElbowBend + swingElbowExtra * Math.max(0.0F, leftSwingFwd) + 16.0F * leftBalRatio,
+                6.0F, 98.0F);
 
-        float rightArmX = armSwingAmp * this.smoothedArmSwing + armForwardBias + this.smoothedBalForwardX;
+        float rightArmX = armSwingAmp * rightSwingFwd + armForwardBias + this.smoothedBalForwardX;
         float rightArmZ = baseArmOutZ + this.smoothedRightBalAbduct;
         float rightArmLowerX = Mth.clamp(
-                baseElbowBend + swingElbowExtra * Math.max(0.0F, this.smoothedArmSwing) + 16.0F * rightBalRatio,
-                6.0F, 102.0F);
+                baseElbowBend + swingElbowExtra * Math.max(0.0F, rightSwingFwd) + 16.0F * rightBalRatio,
+                6.0F, 98.0F);
 
         return new GaitPose(
                 this.smoothedPelvisOffsetPx,
@@ -852,9 +861,11 @@ public class BipedalGaitController {
         foot.stepProgress = Math.min(1.0F, foot.stepProgress + stepDelta);
         float t = foot.stepProgress;
 
-        // 奔跑态水平推进微滞后于垂直高收腿（前段先向上收脚跟/屈膝，中后段迅猛前甩出腿），天然呈现后勾小腿跑姿！
+        // 真实生物力学跑步脚掌轨迹（「后勾高、前掠低」彻底根治军训高抬腿！）：
+        // - 前半程 (t ≈ 0.0 -> 0.42)：脚掌仍留在髋后，迅速向后上方勾起脚跟（小腿向后漂亮折叠，大腿几乎竖直不上顶）；
+        // - 后半程 (t ≈ 0.45 -> 1.0)：脚掌迅速压低贴地前掠而出（过身下及前方时离地仅约 45% 峰值高度），大腿前摆自然舒展！
         float walkHorizT = t * t * (3.0F - 2.0F * t);
-        float runHorizT = (float) Math.pow(t, Mth.lerp(strideW, 1.32F, 1.24F));
+        float runHorizT = (float) Math.pow(t, Mth.lerp(strideW, 1.55F, 1.42F));
         float smoothT = Mth.lerp(runW, walkHorizT, runHorizT);
 
         foot.currentYawDeg = Mth.rotLerp(walkHorizT, foot.stepStartYawDeg, foot.stepTargetYawDeg);
@@ -862,11 +873,15 @@ public class BipedalGaitController {
         double z = Mth.lerp(smoothT, foot.stepStartPos.z, foot.stepTargetPos.z);
 
         double linearY = Mth.lerp(walkHorizT, foot.stepStartPos.y, foot.stepTargetPos.y);
+        double walkArcWave = Mth.sin(t * Mth.PI);
+        // 跑步非对称垂向轮廓：t ≈ 0.27（脚在后方）达到 1.0 后勾峰值，到 t >= 0.55（脚在前段）柔和压低至 ~0.42 贴地前掠落地！
+        double heelKickWave = Math.sin(Math.min(1.0D, Math.pow(t, 0.58D)) * Math.PI);
+        double frontLowMask = Mth.lerp(Mth.clamp((t - 0.28F) / 0.50F, 0.0F, 1.0F), 1.0F, Mth.lerp(strideW, 0.42F, 0.52F));
+        double runArcWave = heelKickWave * frontLowMask;
+        double arcWave = Mth.lerp(runW, walkArcWave, runArcWave);
+
         double peakClearanceY = Math.max(foot.stepStartPos.y, foot.stepTargetPos.y) + baseArcHeight;
-        // 奔跑态垂直拱起峰偏早（t ≈ 0.38~0.44），凸显高抬后跟收腿
-        double arcPhase = Mth.lerp(runW, t, (float) Math.pow(t, 0.78F));
-        double arcWave = Mth.sin((float) (arcPhase * Math.PI));
-        double maxLiftCap = linearY + scale * Mth.lerp(runW, 0.45D, Mth.lerp(strideW, 0.52D, 0.62D));
+        double maxLiftCap = linearY + scale * Mth.lerp(runW, 0.45D, Mth.lerp(strideW, 0.36D, 0.46D));
         double y = Mth.lerp(arcWave, linearY, Math.min(peakClearanceY, maxLiftCap));
 
         // 完整脚掌包围盒 5 点 + 前沿防穿模净空扫描：确保整只脚底（含脚尖/脚跟/两侧）绝不切入草地、台阶棱边或屋顶！
