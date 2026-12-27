@@ -94,6 +94,11 @@ public class BipedalGaitController {
     private float smoothedStrideStyle = 0.0F; // 0 = B类日常轻快直立跑, 1 = A类指令压迫感大步跑
     private float smoothedBouncePx = 0.0F;
     private float smoothedFlatness = 1.0F;    // 1.0 = 纯平/缓地（放松轻快自然走姿），0.0 = 复杂陡峭地形（小心高抬腿）
+    // 连续运动学跑步相位 [0, 2π)（由真实前进距离驱动：左腿 φ、右腿 φ+π 严格 180° 交替，绝不双脚同迈或浮空坐椅子！）
+    private float runPhase = 0.0F;
+    private boolean runPhaseSynced = false;
+    private boolean prevLeftInStance = true;
+    private boolean prevRightInStance = true;
 
     private boolean lastMovedWasLeft = false;
     private float lastScale = -1.0F;
@@ -308,156 +313,200 @@ public class BipedalGaitController {
             this.resetToGround(entity);
         }
 
-        // 1. 滞后脚空中自然带转 + 步行互斥 / 奔跑允许短暂双脚腾空相（Flight Phase）提前蹬离交替！
-        boolean bothGrounded = !this.leftFoot.isStepping() && !this.rightFoot.isStepping();
-        // 奔跑腾空相窗口：当另一条摆动腿已走过 72%(B类) / 58%(A类大步) 时，支撑脚即可主动蹬离进入短暂双脚离地腾空！
-        float flightOverlapThreshold = Mth.lerp(strideW, 0.72F, 0.58F);
-        boolean allowLeftOverlapLaunch = runW > 0.30F && !this.leftFoot.isStepping()
-                && this.rightFoot.isStepping() && this.rightFoot.stepProgress >= flightOverlapThreshold;
-        boolean allowRightOverlapLaunch = runW > 0.30F && !this.rightFoot.isStepping()
-                && this.leftFoot.isStepping() && this.leftFoot.stepProgress >= flightOverlapThreshold;
+        // ==================== 1 & 2. 步态双内核：步行脚锁步态 <-> 奔跑连续相位剪刀步（零浮空、零坐椅子、绝不顺拐！） ====================
+        Vec3 landedPos = null;
+        boolean inLeadPivot = this.isHoldingForPivotStep();
 
-        if (bothGrounded || allowLeftOverlapLaunch || allowRightOverlapLaunch) {
-            if (bothGrounded && triggerPivotTrailCarry) {
-                boolean trailIsLeft = !this.pivotLeadIsLeft;
-                FootState trailFoot = trailIsLeft ? this.leftFoot : this.rightFoot;
-                float carryTargetYaw = wantsToMoveForward ? desiredBodyYawDeg : this.pivotStepTargetYaw;
-                Vec3 carryTargetPos;
-                if (wantsToMoveForward && !entity.horizontalCollision) {
-                    Vec3 forwardAnchor = GiantessKinematics.modelPxToWorldAtYaw(
-                            entity, carryTargetYaw, trailIsLeft ? 2.2D : -2.2D, 0.0D, -2.4D);
-                    double gy = GiantessMacroLocomotion.sampleFootSurfaceY(
-                            entity.level(), forwardAnchor.x, forwardAnchor.z, entity.getY(), scale);
-                    carryTargetPos = new Vec3(forwardAnchor.x, gy, forwardAnchor.z);
-                } else {
-                    Vec3 squareAnchor = GiantessKinematics.modelPxToWorldAtYaw(
-                            entity, carryTargetYaw, trailIsLeft ? 2.2D : -2.2D, 0.0D, 0.0D);
-                    double gy = GiantessMacroLocomotion.sampleFootSurfaceY(
-                            entity.level(), squareAnchor.x, squareAnchor.z, entity.getY(), scale);
-                    carryTargetPos = new Vec3(squareAnchor.x, gy, squareAnchor.z);
-                }
-                this.startStep(trailFoot, carryTargetPos, carryTargetYaw);
-                this.lastMovedWasLeft = trailIsLeft;
-            } else if (!this.isHoldingForPivotStep()) {
-                Vec3 leftLocalCur = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
-                Vec3 rightLocalCur = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
+        if (runW > 0.22F && isMoving && !inLeadPivot) {
+            // 刚切入奔跑时，按当前哪只脚靠前自动对齐初始相位，让起跑第一步丝滑衔接零抽搐！
+            if (!this.runPhaseSynced) {
+                Vec3 lCurPx = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
+                Vec3 rCurPx = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
+                this.runPhase = (lCurPx.z <= rCurPx.z) ? 0.0F : Mth.PI;
+                this.prevLeftInStance = (lCurPx.z <= rCurPx.z);
+                this.prevRightInStance = !this.prevLeftInStance;
+                this.runPhaseSynced = true;
+            }
 
-                float leftTwist = Math.abs(Mth.wrapDegrees(this.leftFoot.currentYawDeg - entity.yBodyRot));
-                float rightTwist = Math.abs(Mth.wrapDegrees(this.rightFoot.currentYawDeg - entity.yBodyRot));
+            // 由真实前进距离推进相位（绝不滑步！B 类轻快紧凑步幅，A 类压迫大跨步幅）
+            double fullCycleBlocks = Math.max(2.2D, scale * Mth.lerp(strideW, 1.02D, 1.48D));
+            float phaseStep = (float) ((speed / fullCycleBlocks) * Mth.TWO_PI);
+            this.runPhase = (this.runPhase + phaseStep) % Mth.TWO_PI;
 
-                boolean leftNeeds;
-                boolean rightNeeds;
-                double leftErr = horizontalDist(this.leftFoot.currentWorldPos, bestLeft);
-                double rightErr = horizontalDist(this.rightFoot.currentWorldPos, bestRight);
-                double minMeaningfulStep = Math.max(0.85D, scale * 0.18D);
+            // 着地相占比：B 类 44%（轻盈短腾空），A 类 38%（强劲长腾空大跨步）
+            float stanceRad = Mth.PI * Mth.lerp(strideW, 0.88F, 0.76F);
+            float leftTheta = this.runPhase;
+            float rightTheta = (this.runPhase + Mth.PI) % Mth.TWO_PI;
+            boolean leftInStance = leftTheta < stanceRad;
+            boolean rightInStance = rightTheta < stanceRad;
 
-                if (isMoving) {
-                    double leftVertErr = Math.abs(this.leftFoot.currentWorldPos.y - bestLeft.y);
-                    double rightVertErr = Math.abs(this.rightFoot.currentWorldPos.y - bestRight.y);
-                    double vertTrigger = Math.max(1.5D, scale * 0.28D);
-                    // 奔跑态脚掌落到髋后超过阈值即触发强劲后蹬离地
-                    double runPushOffTrig = strideThreshold * Mth.lerp(runW, 1.0D, 0.80D);
+            // 触地瞬间触发精准同步的重踏脚步声与落地缓冲
+            if (leftInStance && !this.prevLeftInStance) {
+                landedPos = this.leftFoot.currentWorldPos;
+            } else if (rightInStance && !this.prevRightInStance) {
+                landedPos = this.rightFoot.currentWorldPos;
+            }
+            this.prevLeftInStance = leftInStance;
+            this.prevRightInStance = rightInStance;
 
-                    leftNeeds = !this.leftFoot.isStepping() && this.leftFoot.cooldownTicks == 0
-                            && (bothGrounded || allowLeftOverlapLaunch)
-                            && (leftErr > runPushOffTrig
-                            || (leftVertErr > vertTrigger && leftErr > strideThreshold * 0.55D)
-                            || leftTwist > 34.0F);
-                    rightNeeds = !this.rightFoot.isStepping() && this.rightFoot.cooldownTicks == 0
-                            && (bothGrounded || allowRightOverlapLaunch)
-                            && (rightErr > runPushOffTrig
-                            || (rightVertErr > vertTrigger && rightErr > strideThreshold * 0.55D)
-                            || rightTwist > 34.0F);
-                } else {
-                    // 静止站立强稳定锁：只在脚被拧得非常别扭 (>32°) 或刚停步且严重劈叉 (>4.8px) 时最多微调一步，随后彻底锁稳！
-                    double leftHipOffset = Math.hypot(leftLocalCur.x - 2.2D, leftLocalCur.z);
-                    double rightHipOffset = Math.hypot(rightLocalCur.x + 2.2D, rightLocalCur.z);
-                    boolean allowPosAdjust = this.idleTicks < 24;
-                    leftNeeds = bothGrounded && this.leftFoot.cooldownTicks == 0
-                            && (leftTwist > 32.0F
-                            || (allowPosAdjust && leftHipOffset > 4.8D && leftErr > Math.max(minMeaningfulStep, scale * 0.36D)));
-                    rightNeeds = bothGrounded && this.rightFoot.cooldownTicks == 0
-                            && (rightTwist > 32.0F
-                            || (allowPosAdjust && rightHipOffset > 4.8D && rightErr > Math.max(minMeaningfulStep, scale * 0.36D)));
-                }
+            Vec3 targetRunLeft = sampleKinematicRunFootWorld(entity, true, leftTheta, stanceRad, scale, strideW);
+            Vec3 targetRunRight = sampleKinematicRunFootWorld(entity, false, rightTheta, stanceRad, scale, strideW);
 
-                float stepAimYaw = isMoving
-                        ? Mth.wrapDegrees(entity.yBodyRot + Mth.clamp(turnDelta, -45.0F, 45.0F))
-                        : entity.yBodyRot;
-                if (leftNeeds && rightNeeds) {
-                    if (leftTwist > rightTwist + 8.0F || leftErr > rightErr * 1.15D || !this.lastMovedWasLeft) {
+            // 融合平滑追踪（起跑过渡区 runW ∈ [0.22, 1.0] 平滑切入，满速后紧贴真实步态相位！）
+            double trackAlpha = Mth.lerp(Mth.clamp((runW - 0.22F) / 0.55F, 0.0F, 1.0F), 0.38D, 0.82D);
+            this.leftFoot.currentWorldPos = this.leftFoot.currentWorldPos.lerp(targetRunLeft, trackAlpha);
+            this.rightFoot.currentWorldPos = this.rightFoot.currentWorldPos.lerp(targetRunRight, trackAlpha);
+            this.leftFoot.stepStartPos = this.leftFoot.currentWorldPos;
+            this.leftFoot.stepTargetPos = targetRunLeft;
+            this.rightFoot.stepStartPos = this.rightFoot.currentWorldPos;
+            this.rightFoot.stepTargetPos = targetRunRight;
+            this.leftFoot.currentYawDeg = Mth.rotLerp(0.35F, this.leftFoot.currentYawDeg, entity.yBodyRot);
+            this.rightFoot.currentYawDeg = Mth.rotLerp(0.35F, this.rightFoot.currentYawDeg, entity.yBodyRot);
+            this.leftFoot.stepProgress = leftInStance ? 1.0F : (leftTheta - stanceRad) / (Mth.TWO_PI - stanceRad);
+            this.rightFoot.stepProgress = rightInStance ? 1.0F : (rightTheta - stanceRad) / (Mth.TWO_PI - stanceRad);
+            this.leftFoot.cooldownTicks = 0;
+            this.rightFoot.cooldownTicks = 0;
+
+            if (landedPos != null) {
+                // 落地瞬间更新为当前真实落点并施加柔和吸震缓冲
+                landedPos = (leftInStance && this.leftFoot.stepProgress >= 0.99F)
+                        ? this.leftFoot.currentWorldPos : this.rightFoot.currentWorldPos;
+                this.landingDipPx = Mth.lerp(strideW, -0.58F, -1.18F);
+            }
+        } else {
+            // 退出奔跑切回步行/站立：将双脚平滑落回真实接地步态，绝不抽动！
+            if (this.runPhaseSynced) {
+                this.runPhaseSynced = false;
+                double ly = GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), this.leftFoot.currentWorldPos.x, this.leftFoot.currentWorldPos.z, entity.getY(), scale);
+                double ry = GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), this.rightFoot.currentWorldPos.x, this.rightFoot.currentWorldPos.z, entity.getY(), scale);
+                this.leftFoot.currentWorldPos = new Vec3(this.leftFoot.currentWorldPos.x, ly, this.leftFoot.currentWorldPos.z);
+                this.rightFoot.currentWorldPos = new Vec3(this.rightFoot.currentWorldPos.x, ry, this.rightFoot.currentWorldPos.z);
+                this.leftFoot.stepProgress = 1.0F;
+                this.rightFoot.stepProgress = 1.0F;
+            }
+
+            // 1. 滞后脚空中自然带转 + 步行严格互斥交替迈步（斜坡静止零原地左右倒脚！）
+            if (!this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
+                if (triggerPivotTrailCarry) {
+                    boolean trailIsLeft = !this.pivotLeadIsLeft;
+                    FootState trailFoot = trailIsLeft ? this.leftFoot : this.rightFoot;
+                    float carryTargetYaw = wantsToMoveForward ? desiredBodyYawDeg : this.pivotStepTargetYaw;
+                    Vec3 carryTargetPos;
+                    if (wantsToMoveForward && !entity.horizontalCollision) {
+                        Vec3 forwardAnchor = GiantessKinematics.modelPxToWorldAtYaw(
+                                entity, carryTargetYaw, trailIsLeft ? 2.2D : -2.2D, 0.0D, -2.4D);
+                        double gy = GiantessMacroLocomotion.sampleFootSurfaceY(
+                                entity.level(), forwardAnchor.x, forwardAnchor.z, entity.getY(), scale);
+                        carryTargetPos = new Vec3(forwardAnchor.x, gy, forwardAnchor.z);
+                    } else {
+                        Vec3 squareAnchor = GiantessKinematics.modelPxToWorldAtYaw(
+                                entity, carryTargetYaw, trailIsLeft ? 2.2D : -2.2D, 0.0D, 0.0D);
+                        double gy = GiantessMacroLocomotion.sampleFootSurfaceY(
+                                entity.level(), squareAnchor.x, squareAnchor.z, entity.getY(), scale);
+                        carryTargetPos = new Vec3(squareAnchor.x, gy, squareAnchor.z);
+                    }
+                    this.startStep(trailFoot, carryTargetPos, carryTargetYaw);
+                    this.lastMovedWasLeft = trailIsLeft;
+                } else if (!this.isHoldingForPivotStep()) {
+                    Vec3 leftLocalCur = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
+                    Vec3 rightLocalCur = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
+
+                    float leftTwist = Math.abs(Mth.wrapDegrees(this.leftFoot.currentYawDeg - entity.yBodyRot));
+                    float rightTwist = Math.abs(Mth.wrapDegrees(this.rightFoot.currentYawDeg - entity.yBodyRot));
+
+                    boolean leftNeeds;
+                    boolean rightNeeds;
+                    double leftErr = horizontalDist(this.leftFoot.currentWorldPos, bestLeft);
+                    double rightErr = horizontalDist(this.rightFoot.currentWorldPos, bestRight);
+                    double minMeaningfulStep = Math.max(0.85D, scale * 0.18D);
+
+                    if (isMoving) {
+                        double leftVertErr = Math.abs(this.leftFoot.currentWorldPos.y - bestLeft.y);
+                        double rightVertErr = Math.abs(this.rightFoot.currentWorldPos.y - bestRight.y);
+                        double vertTrigger = Math.max(1.5D, scale * 0.28D);
+
+                        leftNeeds = this.leftFoot.cooldownTicks == 0
+                                && (leftErr > strideThreshold
+                                || (leftVertErr > vertTrigger && leftErr > strideThreshold * 0.55D)
+                                || leftTwist > 34.0F);
+                        rightNeeds = this.rightFoot.cooldownTicks == 0
+                                && (rightErr > strideThreshold
+                                || (rightVertErr > vertTrigger && rightErr > strideThreshold * 0.55D)
+                                || rightTwist > 34.0F);
+                    } else {
+                        double leftHipOffset = Math.hypot(leftLocalCur.x - 2.2D, leftLocalCur.z);
+                        double rightHipOffset = Math.hypot(rightLocalCur.x + 2.2D, rightLocalCur.z);
+                        boolean allowPosAdjust = this.idleTicks < 24;
+                        leftNeeds = this.leftFoot.cooldownTicks == 0
+                                && (leftTwist > 32.0F
+                                || (allowPosAdjust && leftHipOffset > 4.8D && leftErr > Math.max(minMeaningfulStep, scale * 0.36D)));
+                        rightNeeds = this.rightFoot.cooldownTicks == 0
+                                && (rightTwist > 32.0F
+                                || (allowPosAdjust && rightHipOffset > 4.8D && rightErr > Math.max(minMeaningfulStep, scale * 0.36D)));
+                    }
+
+                    float stepAimYaw = isMoving
+                            ? Mth.wrapDegrees(entity.yBodyRot + Mth.clamp(turnDelta, -45.0F, 45.0F))
+                            : entity.yBodyRot;
+                    if (leftNeeds && rightNeeds) {
+                        if (leftTwist > rightTwist + 8.0F || leftErr > rightErr * 1.15D || !this.lastMovedWasLeft) {
+                            this.startStep(this.leftFoot, bestLeft, stepAimYaw);
+                            this.lastMovedWasLeft = true;
+                        } else {
+                            this.startStep(this.rightFoot, bestRight, stepAimYaw);
+                            this.lastMovedWasLeft = false;
+                        }
+                    } else if (leftNeeds) {
                         this.startStep(this.leftFoot, bestLeft, stepAimYaw);
                         this.lastMovedWasLeft = true;
-                    } else {
+                    } else if (rightNeeds) {
                         this.startStep(this.rightFoot, bestRight, stepAimYaw);
                         this.lastMovedWasLeft = false;
                     }
-                } else if (leftNeeds) {
-                    this.startStep(this.leftFoot, bestLeft, stepAimYaw);
-                    this.lastMovedWasLeft = true;
-                } else if (rightNeeds) {
-                    this.startStep(this.rightFoot, bestRight, stepAimYaw);
-                    this.lastMovedWasLeft = false;
                 }
             }
-        }
 
-        // 2. 推进摆动脚轨迹：
-        //    - 纯平地步行（flatness=1）：轻盈贴地掠过（0.095*scale）+ 步间冷却仅 1 tick，彻底告别“高抬腿踩泥潭”和走一步停一下！
-        //    - 崎岖山地步行（flatness=0）：自动抬高膝盖（0.23*scale）小心试探越障；
-        //    - B 类日常轻快直立跑：快步频 + 利落后勾脚跟弹跃（0.24*scale）；
-        //    - A 类压迫感大步跑：强劲大跨步 + 明显腾空弧线（0.35*scale）！
-        boolean inLeadPivot = this.isHoldingForPivotStep();
-        float roughWalkDuration = Mth.clamp(9.5F + scale * 0.28F, 10.5F, 25.0F);
-        float flatWalkDuration = Mth.clamp(7.5F + scale * 0.20F, 8.2F, 18.5F);
-        float walkDuration = Mth.lerp(flatness, roughWalkDuration, flatWalkDuration);
+            // 2. 推进步行摆动脚轨迹（纯平地轻快贴地掠过，复杂山地自动高抬腿越障）
+            float roughWalkDuration = Mth.clamp(9.5F + scale * 0.28F, 10.5F, 25.0F);
+            float flatWalkDuration = Mth.clamp(7.5F + scale * 0.20F, 8.2F, 18.5F);
+            float walkDuration = Mth.lerp(flatness, roughWalkDuration, flatWalkDuration);
+            float stepDurationTicks = inLeadPivot
+                    ? Mth.clamp(8.5F + scale * 0.18F, 9.5F, 18.0F)
+                    : walkDuration;
+            float stepDelta = 1.0F / stepDurationTicks;
 
-        float jogDuration = Mth.clamp(5.8F + scale * 0.145F, 6.5F, 14.0F);
-        float strideRunDuration = Mth.clamp(7.2F + scale * 0.195F, 8.0F, 18.0F);
-        float runDuration = Mth.lerp(strideW, jogDuration, strideRunDuration);
-        float stepDurationTicks = inLeadPivot
-                ? Mth.clamp(8.5F + scale * 0.18F, 9.5F, 18.0F)
-                : Mth.lerp(runW, walkDuration, runDuration);
-        float stepDelta = 1.0F / stepDurationTicks;
+            double flatWalkArc = Math.max(0.40D, scale * 0.095D);
+            double roughWalkArc = Math.max(0.90D, scale * 0.23D);
+            double walkArcHeight = inLeadPivot
+                    ? Math.max(0.55D, scale * 0.14D)
+                    : Mth.lerp(flatness, roughWalkArc, flatWalkArc);
 
-        double flatWalkArc = Math.max(0.40D, scale * 0.095D);
-        double roughWalkArc = Math.max(0.90D, scale * 0.23D);
-        double walkArcHeight = inLeadPivot
-                ? Math.max(0.55D, scale * 0.14D)
-                : Mth.lerp(flatness, roughWalkArc, flatWalkArc);
-        // 跑步脚掌高度不再中段盲目顶高（杜绝军训高抬腿！），而是交由 advanceFoot 的「后勾高、前掠低」双峰生物力学曲线精细控制
-        double runArcHeight = Math.max(0.65D, scale * Mth.lerp(strideW, 0.165D, 0.25D));
-        double baseArcHeight = Mth.lerp(runW, walkArcHeight, runArcHeight);
-
-        Vec3 landedPos = null;
-        int walkCooldown = Math.round(Mth.lerp(flatness, (float) STEP_COOLDOWN_TICKS, 1.0F));
-        int runCooldown = Math.max(1, Math.round(Mth.lerp(strideW, 1.0F, 2.0F)));
-        int idleCool = isMoving ? (runW > 0.30F ? runCooldown : walkCooldown) : 16;
-        if (this.advanceFoot(entity, this.leftFoot, bestLeft, stepDelta, baseArcHeight, scale,
-                isMoving && !inLeadPivot && !triggerPivotTrailCarry, runW, strideW)) {
-            landedPos = this.leftFoot.currentWorldPos;
-            this.leftFoot.cooldownTicks = idleCool;
-            if (this.pivotTurnActive && this.pivotLeadIsLeft) {
-                this.pivotLeadPlanted = true;
+            int walkCooldown = Math.round(Mth.lerp(flatness, (float) STEP_COOLDOWN_TICKS, 1.0F));
+            int idleCool = isMoving ? walkCooldown : 16;
+            if (this.advanceFoot(entity, this.leftFoot, bestLeft, stepDelta, walkArcHeight, scale,
+                    isMoving && !inLeadPivot && !triggerPivotTrailCarry)) {
+                landedPos = this.leftFoot.currentWorldPos;
+                this.leftFoot.cooldownTicks = idleCool;
+                if (this.pivotTurnActive && this.pivotLeadIsLeft) {
+                    this.pivotLeadPlanted = true;
+                }
             }
-        }
-        if (this.advanceFoot(entity, this.rightFoot, bestRight, stepDelta, baseArcHeight, scale,
-                isMoving && !inLeadPivot && !triggerPivotTrailCarry, runW, strideW)) {
-            landedPos = this.rightFoot.currentWorldPos;
-            this.rightFoot.cooldownTicks = idleCool;
-            if (this.pivotTurnActive && !this.pivotLeadIsLeft) {
-                this.pivotLeadPlanted = true;
+            if (this.advanceFoot(entity, this.rightFoot, bestRight, stepDelta, walkArcHeight, scale,
+                    isMoving && !inLeadPivot && !triggerPivotTrailCarry)) {
+                landedPos = this.rightFoot.currentWorldPos;
+                this.rightFoot.cooldownTicks = idleCool;
+                if (this.pivotTurnActive && !this.pivotLeadIsLeft) {
+                    this.pivotLeadPlanted = true;
+                }
             }
-        }
 
-        if (landedPos != null) {
-            // 落地缓冲下沉：平地步行极轻柔 -0.14px，B 类弹性轻缓 -0.68px，A 类压迫重踏深屈膝吸震 -1.35px！
-            float walkDip = Mth.lerp(flatness, -0.24F, -0.12F);
-            this.landingDipPx = Mth.lerp(runW, walkDip, Mth.lerp(strideW, -0.68F, -1.35F));
+            if (landedPos != null) {
+                this.landingDipPx = Mth.lerp(flatness, -0.24F, -0.12F);
+            }
         }
         this.landingDipPx = Mth.lerp(Mth.lerp(runW, 0.20F, 0.28F), this.landingDipPx, 0.0F);
 
-        // 3. 稳态重心高度 + 平地优雅倒立摆微弧 / 奔跑弹性腾空波（Flight Bounce）+ 支撑多边形物理重心平移
+        // 3. 稳态重心高度（奔跑态对称弹性波：支撑中段柔顺缓冲下沉、蹬离瞬间轻盈上弹，绝不浮空飘着！）
         Vec3 leftFootPx = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
         Vec3 rightFootPx = GiantessKinematics.worldToModelPx(entity, this.rightFoot.currentWorldPos);
 
@@ -466,45 +515,48 @@ public class BipedalGaitController {
         double leftGroundPxY = (leftGroundY - entity.getY()) / unit;
         double rightGroundPxY = (rightGroundY - entity.getY()) / unit;
         double lowerTrackPxY = Math.min(leftGroundPxY, rightGroundPxY);
-        // 平地步行把骨盆放直修长（仅 -0.06px，告别矮蹲屈膝走路感！），复杂地形与大步跑才自然屈膝压低重心
-        double walkPelvisBase = Mth.lerp(flatness, -0.30D, -0.06D);
-        double runPelvisBase = Mth.lerp(strideW, -0.35D, -0.78D);
-        double steadyCruisePelvisPx = lowerTrackPxY + Mth.lerp(runW, walkPelvisBase, runPelvisBase);
 
-        double leftStanceLimit = computeStancePelvisPx(leftFootPx, 2.0D);
-        double rightStanceLimit = computeStancePelvisPx(rightFootPx, -2.0D);
-        boolean bothInFlight = this.leftFoot.isStepping() && this.rightFoot.isStepping();
-        double stanceLimitPx;
-        if (bothInFlight) {
-            // 双脚腾空瞬间不再被支撑脚下拉，释放真实腾空弹性上弹！
-            stanceLimitPx = steadyCruisePelvisPx + 2.15D;
-        } else if (this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
-            stanceLimitPx = rightStanceLimit;
-        } else if (this.rightFoot.isStepping() && !this.leftFoot.isStepping()) {
-            stanceLimitPx = leftStanceLimit;
+        float targetPelvisPx;
+        if (this.runPhaseSynced && runW > 0.22F) {
+            // 跑步周期双峰骨盆弹性波：
+            // 支撑中段（φ ≈ 0.4π 或 1.4π）骨盆最低柔和屈膝缓冲；蹬离腾空瞬间（φ ≈ 0.85π 或 1.85π）轻盈弹出！
+            // 全程紧贴大地、只做克制优雅的 [-0.85, +0.35] px (B类) / [-1.35, +0.55] px (A类) 弹性起伏，绝不浮空！
+            float bounceWave = -Mth.sin(2.0F * this.runPhase);
+            float baseDrop = Mth.lerp(strideW, -0.45F, -0.92F);
+            float bounceAmp = Mth.lerp(strideW, 0.55F, 0.85F);
+            float runPelvis = baseDrop + bounceWave * bounceAmp + this.landingDipPx * 0.45F;
+            // 确保双脚中支撑脚绝不被拉脱节（保留腿长上限约束）
+            double leftStanceLim = computeStancePelvisPx(leftFootPx, 2.0D);
+            double rightStanceLim = computeStancePelvisPx(rightFootPx, -2.0D);
+            double maxReachLim = Math.max(leftStanceLim, rightStanceLim) + 0.35D;
+            targetPelvisPx = (float) Mth.clamp(Math.min(runPelvis, maxReachLim), -3.2D, 0.90D);
         } else {
-            stanceLimitPx = Math.min(leftStanceLimit, rightStanceLimit);
-        }
+            double walkPelvisBase = Mth.lerp(flatness, -0.30D, -0.06D);
+            double steadyCruisePelvisPx = lowerTrackPxY + walkPelvisBase;
 
-        // 计算周期垂直起伏：
-        // - 纯平步行：单脚支撑中段柔和倒立摆微拱 (+0.16px)，走起路来优雅轻快；
-        // - 跑步态：蹬离弹起 + 双脚腾空峰值（B 类高弹性轻跃 +0.98px，A 类爆发大跃 +1.52px）！
-        float rawBouncePx = 0.0F;
-        float lWave = this.leftFoot.isStepping() ? Mth.sin(this.leftFoot.stepProgress * Mth.PI) : 0.0F;
-        float rWave = this.rightFoot.isStepping() ? Mth.sin(this.rightFoot.stepProgress * Mth.PI) : 0.0F;
-        float swingPeak = Math.max(lWave, rWave);
-        if (runW > 0.05F) {
-            float flightBoost = bothInFlight ? Mth.lerp(strideW, 0.45F, 0.72F) : 0.0F;
-            float bounceAmp = Mth.lerp(strideW, 0.98F, 1.48F);
-            rawBouncePx = ((swingPeak - 0.30F) * bounceAmp + flightBoost) * runW;
-        } else if (isMoving && flatness > 0.4F) {
-            rawBouncePx = (swingPeak - 0.25F) * 0.20F * flatness;
-        }
-        this.smoothedBouncePx = Mth.lerp(0.30F, this.smoothedBouncePx, rawBouncePx);
+            double leftStanceLimit = computeStancePelvisPx(leftFootPx, 2.0D);
+            double rightStanceLimit = computeStancePelvisPx(rightFootPx, -2.0D);
+            double stanceLimitPx;
+            if (this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
+                stanceLimitPx = rightStanceLimit;
+            } else if (this.rightFoot.isStepping() && !this.leftFoot.isStepping()) {
+                stanceLimitPx = leftStanceLimit;
+            } else {
+                stanceLimitPx = Math.min(leftStanceLimit, rightStanceLimit);
+            }
 
-        double rawTargetPelvis = Math.min(steadyCruisePelvisPx + this.smoothedBouncePx, stanceLimitPx) + this.landingDipPx;
-        float targetPelvisPx = (float) Mth.clamp(rawTargetPelvis, -5.5D, 3.8D);
-        this.smoothedPelvisOffsetPx = Mth.lerp(Mth.lerp(runW, 0.16F, 0.26F), this.smoothedPelvisOffsetPx, targetPelvisPx);
+            float rawBouncePx = 0.0F;
+            if (isMoving && flatness > 0.4F) {
+                float lWave = this.leftFoot.isStepping() ? Mth.sin(this.leftFoot.stepProgress * Mth.PI) : 0.0F;
+                float rWave = this.rightFoot.isStepping() ? Mth.sin(this.rightFoot.stepProgress * Mth.PI) : 0.0F;
+                rawBouncePx = (Math.max(lWave, rWave) - 0.25F) * 0.18F * flatness;
+            }
+            this.smoothedBouncePx = Mth.lerp(0.28F, this.smoothedBouncePx, rawBouncePx);
+
+            double rawTargetPelvis = Math.min(steadyCruisePelvisPx + this.smoothedBouncePx, stanceLimitPx) + this.landingDipPx;
+            targetPelvisPx = (float) Mth.clamp(rawTargetPelvis, -5.5D, 2.5D);
+        }
+        this.smoothedPelvisOffsetPx = Mth.lerp(Mth.lerp(runW, 0.16F, 0.36F), this.smoothedPelvisOffsetPx, targetPelvisPx);
 
         // 计算支撑多边形中心（单脚支撑时压向着地支撑脚，奔跑时横向晃动更收紧利落）
         double supportCenterX;
@@ -578,7 +630,7 @@ public class BipedalGaitController {
         float targetWatchWeight = 0.0F;
         float targetWatchPitch = 0.0F;
         float targetWatchYaw = 0.0F;
-        if (activeStepFoot != null) {
+        if (activeStepFoot != null && !(this.runPhaseSynced && runW > 0.35F)) {
             double stepVertChange = Math.abs(activeStepFoot.stepTargetPos.y - activeStepFoot.stepStartPos.y);
             float stepCaution = Mth.clamp((float) ((stepVertChange - scale * 0.06D) / Math.max(1.0D, scale * 0.14D)), 0.0F, 1.0F);
             float totalCaution = Mth.clamp(steepSlopeNeed * 0.85F + unevenNeed * 0.65F + stepCaution * 0.85F, 0.0F, 1.0F);
@@ -610,28 +662,29 @@ public class BipedalGaitController {
 
         boolean anyStepping = this.leftFoot.isStepping() || this.rightFoot.isStepping();
         float swingEnable = (isMoving || anyStepping) ? 1.0F : 0.0F;
-        // 核心防顺拐修复：直接以双腿实时大腿前摆角差（leftUpX - rightUpX）驱动异侧摆臂！
-        // 彻底消除“脚掌 Z 滞后 + 多层低通在快步频下凑满 180° 延迟导致顺拐”的物理缺陷：
-        // 左大腿向前抬 (leftUpX > rightUpX => legSwing > 0) -> 右臂向前摆 (+rotX)、左臂向后摆 (-rotX)，永远 100% 精准异侧！
-        float legSwingNormDenom = Mth.lerp(runW, 34.0F, Mth.lerp(strideW, 42.0F, 54.0F));
-        float rawLegSwing = Mth.clamp((leftIK.upperRotXDeg() - rightIK.upperRotXDeg()) / legSwingNormDenom, -1.35F, 1.35F) * swingEnable;
-        // 奔跑时几乎零延迟直通（后续统一与双腿同步过同一套 JointInertia，保证手脚同频严格异侧零相位差！）
-        float swingFollowAlpha = Mth.lerp(runW, 0.45F, 0.85F);
-        this.smoothedArmSwing = Mth.lerp(swingFollowAlpha, this.smoothedArmSwing, rawLegSwing);
+        // 数学定理级 100% 防顺拐摆臂信号（正值表示「左脚在前、右脚在后 -> 右臂前摆 +rotX、左臂后摆 -rotX」）：
+        // - 奔跑态：直接取 cos(runPhase)！当 φ=0 时左脚精准落在最前方、右脚在最后方，cos(0)=+1 -> 右臂最前、左臂最后，
+        //           与双腿同源零滞后，任何速度任何体型 100.00% 绝不可能顺拐！
+        // - 步行态：取 (rightFootPx.z - leftFootPx.z)（-Z 为前，左脚在前时 rightZ - leftZ > 0 -> 右臂前摆、左臂后摆）！
+        float walkSwingSignal = Mth.clamp((float) ((rightFootPx.z - leftFootPx.z) / 5.5D), -1.25F, 1.25F) * swingEnable;
+        float runSwingSignal = Mth.cos(this.runPhase) * swingEnable;
+        float desiredSwingSignal = this.runPhaseSynced ? Mth.lerp(runW, walkSwingSignal, runSwingSignal) : walkSwingSignal;
+        float swingFollowAlpha = this.runPhaseSynced ? 0.85F : 0.55F;
+        this.smoothedArmSwing = Mth.lerp(swingFollowAlpha, this.smoothedArmSwing, desiredSwingSignal);
 
         float leftBalRatio = this.smoothedLeftBalAbduct / 48.0F;
         float rightBalRatio = this.smoothedRightBalAbduct / 48.0F;
 
-        // 摆臂参数随步伐形态连续变形（严格异侧：smoothedArmSwing > 0 表示左腿在前 -> 右臂前摆 +、左臂后摆 -）：
+        // 摆臂参数随步伐形态连续变形（严格异侧：smoothedArmSwing > 0 表示左脚在前 -> 右臂前摆 +、左臂后摆 -）：
         // - 纯平步行：自然放松优雅摆臂（±24°，肘弯 6°~18°）
-        // - B 类日常直立跑：手肘自然屈起贴近腰肋（后摆微展 50° ~ 前摆微收 74°），轻快清爽前后摆（±32°）
-        // - A 类压迫大步跑：强力爆发泵臂配重（±52°，后摆 62° ~ 前摆高抬 92°）
+        // - B 类日常直立跑：手肘自然屈起贴近腰肋（后摆微展 46° ~ 前摆微收 72°），清爽轻盈前后摆（±28°）
+        // - A 类压迫大步跑：强力爆发泵臂配重（±48°，后摆 58° ~ 前摆高抬 90°）
         float walkArmAmp = Mth.lerp(flatness, 19.0F, 24.0F);
-        float armSwingAmp = Mth.lerp(runW, walkArmAmp, Mth.lerp(strideW, 32.0F, 52.0F));
-        float armForwardBias = Mth.lerp(runW, 0.0F, Mth.lerp(strideW, -2.0F, 2.0F));
-        float baseElbowBend = Mth.lerp(runW, Mth.lerp(flatness, 10.0F, 6.0F), Mth.lerp(strideW, 52.0F, 64.0F));
-        float swingElbowExtra = Mth.lerp(runW, 13.0F, Mth.lerp(strideW, 22.0F, 28.0F));
-        float baseArmOutZ = Mth.lerp(runW, 2.8F, Mth.lerp(strideW, 5.2F, 8.5F));
+        float armSwingAmp = Mth.lerp(runW, walkArmAmp, Mth.lerp(strideW, 28.0F, 48.0F));
+        float armForwardBias = Mth.lerp(runW, 0.0F, Mth.lerp(strideW, -3.0F, 1.0F));
+        float baseElbowBend = Mth.lerp(runW, Mth.lerp(flatness, 10.0F, 6.0F), Mth.lerp(strideW, 46.0F, 58.0F));
+        float swingElbowExtra = Mth.lerp(runW, 13.0F, Mth.lerp(strideW, 26.0F, 32.0F));
+        float baseArmOutZ = Mth.lerp(runW, 2.8F, Mth.lerp(strideW, 4.0F, 7.5F));
 
         float leftSwingFwd = -this.smoothedArmSwing; // 左臂前摆量（右腿在前时 > 0）
         float rightSwingFwd = this.smoothedArmSwing; // 右臂前摆量（左腿在前时 > 0）
@@ -640,13 +693,13 @@ public class BipedalGaitController {
         float leftArmZ = -(baseArmOutZ + this.smoothedLeftBalAbduct);
         float leftArmLowerX = Mth.clamp(
                 baseElbowBend + swingElbowExtra * Math.max(0.0F, leftSwingFwd) + 16.0F * leftBalRatio,
-                6.0F, 98.0F);
+                6.0F, 96.0F);
 
         float rightArmX = armSwingAmp * rightSwingFwd + armForwardBias + this.smoothedBalForwardX;
         float rightArmZ = baseArmOutZ + this.smoothedRightBalAbduct;
         float rightArmLowerX = Mth.clamp(
                 baseElbowBend + swingElbowExtra * Math.max(0.0F, rightSwingFwd) + 16.0F * rightBalRatio,
-                6.0F, 98.0F);
+                6.0F, 96.0F);
 
         return new GaitPose(
                 this.smoothedPelvisOffsetPx,
@@ -703,6 +756,10 @@ public class BipedalGaitController {
         this.landingDipPx = 0.0F;
         this.smoothedRunBlend = 0.0F;
         this.smoothedBouncePx = 0.0F;
+        this.runPhase = 0.0F;
+        this.runPhaseSynced = false;
+        this.prevLeftInStance = true;
+        this.prevRightInStance = true;
         this.idleAnchorYaw = entity.yBodyRot;
         this.airborneTicks = 0;
         this.smoothedHorizSpeed = 0.0D;
@@ -737,6 +794,7 @@ public class BipedalGaitController {
 
         this.idleAnchorYaw = bodyYaw;
         this.airborneTicks = 0;
+        this.runPhaseSynced = false;
         this.pivotTurnActive = false;
         this.pivotLeadPlanted = false;
     }
@@ -845,44 +903,79 @@ public class BipedalGaitController {
     }
 
     /**
-     * 推进摆动脚并实时检测脚下中途地形高度：遇到凸起石块/台阶棱边自动抬高膝盖越过，消除腿部穿模！
-     * 奔跑态采用非对称高勾腿曲线（离地前半程快速收腿高屈膝、中后程有力前伸落脚），让 2-Bone Leg IK 自然呈现逼真跑姿！
+     * 3A 级运动学跑步脚掌世界坐标生成（严格贴地着地后蹬 + 后勾高/前掠低摆动曲线 + 脚掌 5 点防穿模净空）：
+     * - 着地相 [0, stanceRad)：脚底 100% 紧贴真实 Minecraft 地面，从身前 -strideFrontPx 匀速扫过身下、强力后蹬至 +strideBackPx！
+     * - 摆动相 [stanceRad, 2π)：在身体后方漂亮向后上方勾起脚跟折叠小腿（不顶大腿），随后低掠地面自然前伸落地！
+     */
+    private static Vec3 sampleKinematicRunFootWorld(GiantessDummyEntity entity, boolean isLeft,
+                                                    float theta, float stanceRad, float scale, float strideW) {
+        double unit = scale / 16.0D;
+        double pxX = isLeft ? 2.15D : -2.15D;
+        // 前后对称偏后蹬的真实跑步剪刀步幅（px）：B 类轻快优雅 [-3.8, +4.7]，A 类压迫大跨步 [-5.4, +6.3]！
+        double frontPx = Mth.lerp(strideW, 3.8D, 5.4D);
+        double backPx = Mth.lerp(strideW, 4.7D, 6.3D);
+
+        double zPx;
+        double liftPx;
+        if (theta < stanceRad) {
+            // 着地支撑与后蹬相：脚掌稳稳贴在地面上从身前扫向身后蹬地！
+            float u = theta / stanceRad;
+            zPx = Mth.lerp(u, -frontPx, backPx);
+            // 仅在最后 15% 蹬离脚尖瞬间微抬 0.4px，其余全程 0.0 紧贴真实地面！
+            liftPx = u > 0.85F ? ((u - 0.85F) / 0.15F) * 0.45D : 0.0D;
+        } else {
+            // 空中摆动相：前半段留在身后向后上方漂亮勾起脚跟（小腿折叠），后半段低掠地面自然前伸准备着地！
+            float v = (theta - stanceRad) / (Mth.TWO_PI - stanceRad);
+            float smoothV = v * v * (3.0F - 2.0F * v);
+            zPx = Mth.lerp(smoothV, backPx, -frontPx);
+
+            // 垂向轮廓：v ≈ 0.28（脚在身后 zPx > 0）达到后勾最高峰，过身下到身前 v >= 0.60 压低至 38% 轻掠前出！
+            double heelPeakPx = Mth.lerp(strideW, 2.75D, 4.10D);
+            double wave = Math.sin(Math.min(1.0D, Math.pow(v, 0.65D)) * Math.PI);
+            double frontLow = Mth.lerp(Mth.clamp((v - 0.26F) / 0.48F, 0.0F, 1.0F), 1.0F, 0.38F);
+            liftPx = heelPeakPx * wave * frontLow;
+        }
+
+        Vec3 groundAnchor = GiantessKinematics.modelPxToWorld(entity, pxX, 0.0D, zPx);
+        double terrainY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                entity.level(), groundAnchor.x, groundAnchor.z, entity.getY(), scale);
+        // 摆动相叠加完整脚掌包围盒净空防穿模（不切入台阶/房檐/草坡）
+        if (liftPx > 0.15D) {
+            double footHalfW = Math.max(0.35D, scale * 0.12D);
+            double peakY = terrainY;
+            peakY = Math.max(peakY, GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), groundAnchor.x + footHalfW, groundAnchor.z, entity.getY(), scale));
+            peakY = Math.max(peakY, GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), groundAnchor.x - footHalfW, groundAnchor.z, entity.getY(), scale));
+            peakY = Math.max(peakY, GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), groundAnchor.x, groundAnchor.z + footHalfW, entity.getY(), scale));
+            peakY = Math.max(peakY, GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), groundAnchor.x, groundAnchor.z - footHalfW, entity.getY(), scale));
+            terrainY = Math.min(peakY, entity.getY() + scale * 0.45D);
+        }
+        return new Vec3(groundAnchor.x, terrainY + liftPx * unit, groundAnchor.z);
+    }
+
+    /**
+     * 推进步行摆动脚并实时检测脚掌 5 点包围盒中途地形高度：遇到凸起石块/台阶棱边自动抬高膝盖越过，消除腿部穿模！
      */
     private boolean advanceFoot(GiantessDummyEntity entity, FootState foot, Vec3 latestBest,
-                                float stepDelta, double baseArcHeight, float scale, boolean trackMovingBest,
-                                float runW, float strideW) {
+                                float stepDelta, double baseArcHeight, float scale, boolean trackMovingBest) {
         if (!foot.isStepping()) {
             return false;
         }
         if (trackMovingBest && foot.stepProgress < 0.55F) {
-            foot.stepTargetPos = foot.stepTargetPos.lerp(latestBest, runW > 0.35F ? 0.30D : 0.22D);
+            foot.stepTargetPos = foot.stepTargetPos.lerp(latestBest, 0.22D);
         }
 
         foot.stepProgress = Math.min(1.0F, foot.stepProgress + stepDelta);
         float t = foot.stepProgress;
 
-        // 真实生物力学跑步脚掌轨迹（「后勾高、前掠低」彻底根治军训高抬腿！）：
-        // - 前半程 (t ≈ 0.0 -> 0.42)：脚掌仍留在髋后，迅速向后上方勾起脚跟（小腿向后漂亮折叠，大腿几乎竖直不上顶）；
-        // - 后半程 (t ≈ 0.45 -> 1.0)：脚掌迅速压低贴地前掠而出（过身下及前方时离地仅约 45% 峰值高度），大腿前摆自然舒展！
-        float walkHorizT = t * t * (3.0F - 2.0F * t);
-        float runHorizT = (float) Math.pow(t, Mth.lerp(strideW, 1.55F, 1.42F));
-        float smoothT = Mth.lerp(runW, walkHorizT, runHorizT);
-
-        foot.currentYawDeg = Mth.rotLerp(walkHorizT, foot.stepStartYawDeg, foot.stepTargetYawDeg);
+        float smoothT = t * t * (3.0F - 2.0F * t);
+        foot.currentYawDeg = Mth.rotLerp(smoothT, foot.stepStartYawDeg, foot.stepTargetYawDeg);
         double x = Mth.lerp(smoothT, foot.stepStartPos.x, foot.stepTargetPos.x);
         double z = Mth.lerp(smoothT, foot.stepStartPos.z, foot.stepTargetPos.z);
 
-        double linearY = Mth.lerp(walkHorizT, foot.stepStartPos.y, foot.stepTargetPos.y);
-        double walkArcWave = Mth.sin(t * Mth.PI);
-        // 跑步非对称垂向轮廓：t ≈ 0.27（脚在后方）达到 1.0 后勾峰值，到 t >= 0.55（脚在前段）柔和压低至 ~0.42 贴地前掠落地！
-        double heelKickWave = Math.sin(Math.min(1.0D, Math.pow(t, 0.58D)) * Math.PI);
-        double frontLowMask = Mth.lerp(Mth.clamp((t - 0.28F) / 0.50F, 0.0F, 1.0F), 1.0F, Mth.lerp(strideW, 0.42F, 0.52F));
-        double runArcWave = heelKickWave * frontLowMask;
-        double arcWave = Mth.lerp(runW, walkArcWave, runArcWave);
-
+        double linearY = Mth.lerp(smoothT, foot.stepStartPos.y, foot.stepTargetPos.y);
+        double arcWave = Mth.sin(t * Mth.PI);
         double peakClearanceY = Math.max(foot.stepStartPos.y, foot.stepTargetPos.y) + baseArcHeight;
-        double maxLiftCap = linearY + scale * Mth.lerp(runW, 0.45D, Mth.lerp(strideW, 0.36D, 0.46D));
-        double y = Mth.lerp(arcWave, linearY, Math.min(peakClearanceY, maxLiftCap));
+        double y = Mth.lerp(arcWave, linearY, Math.min(peakClearanceY, linearY + scale * 0.45D));
 
         // 完整脚掌包围盒 5 点 + 前沿防穿模净空扫描：确保整只脚底（含脚尖/脚跟/两侧）绝不切入草地、台阶棱边或屋顶！
         if (t > 0.06F && t < 0.96F) {
