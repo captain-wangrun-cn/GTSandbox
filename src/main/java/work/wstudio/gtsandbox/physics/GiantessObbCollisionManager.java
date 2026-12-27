@@ -9,6 +9,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
 import java.util.List;
@@ -189,9 +190,15 @@ public final class GiantessObbCollisionManager {
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                 curBox = curBox.move(push);
-                                if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
-                                if (Math.abs(push.y) > 1.0E-9D) modifiedY = true;
-                                if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
+                                if (Math.abs(push.x) > 1.0E-9D) {
+                                    modifiedX = true;
+                                }
+                                if (Math.abs(push.y) > 1.0E-9D) {
+                                    modifiedY = true;
+                                }
+                                if (Math.abs(push.z) > 1.0E-9D) {
+                                    modifiedZ = true;
+                                }
                             }
                         } else {
                             // 仅在玩家有明确水平移动且未处于下落/飞行状态时，才温和自动踏上低矮棱边
@@ -213,21 +220,37 @@ public final class GiantessObbCollisionManager {
                                             0.0D,
                                             (contact.normal().z / horizLen) * pushDist);
                                     curBox = curBox.move(push);
-                                    if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
-                                    if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
+                                    if (Math.abs(push.x) > 1.0E-9D) {
+                                        modifiedX = true;
+                                    }
+                                    if (Math.abs(push.z) > 1.0E-9D) {
+                                        modifiedZ = true;
+                                    }
                                 } else {
                                     Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                     curBox = curBox.move(push);
-                                    if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
-                                    if (Math.abs(push.y) > 1.0E-9D) modifiedY = true;
-                                    if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
+                                    if (Math.abs(push.x) > 1.0E-9D) {
+                                        modifiedX = true;
+                                    }
+                                    if (Math.abs(push.y) > 1.0E-9D) {
+                                        modifiedY = true;
+                                    }
+                                    if (Math.abs(push.z) > 1.0E-9D) {
+                                        modifiedZ = true;
+                                    }
                                 }
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                 curBox = curBox.move(push);
-                                if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
-                                if (Math.abs(push.y) > 1.0E-9D) modifiedY = true;
-                                if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
+                                if (Math.abs(push.x) > 1.0E-9D) {
+                                    modifiedX = true;
+                                }
+                                if (Math.abs(push.y) > 1.0E-9D) {
+                                    modifiedY = true;
+                                }
+                                if (Math.abs(push.z) > 1.0E-9D) {
+                                    modifiedZ = true;
+                                }
                             }
                         }
                     }

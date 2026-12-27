@@ -5,6 +5,7 @@ import net.minecraft.util.Mth;
 import software.bernie.geckolib.core.animatable.model.CoreGeoBone;
 import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.model.GeoModel;
+
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessClientPoseSmoother;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;

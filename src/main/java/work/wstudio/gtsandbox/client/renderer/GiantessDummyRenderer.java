@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.util.Mth;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.renderer.GeoEntityRenderer;
+
 import work.wstudio.gtsandbox.client.model.GiantessDummyModel;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 

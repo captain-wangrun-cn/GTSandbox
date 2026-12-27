@@ -10,6 +10,7 @@ import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
+
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.network.S2CHorizonGiantsPacket;
 

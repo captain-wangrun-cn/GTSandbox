@@ -14,7 +14,6 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
@@ -28,7 +27,6 @@ import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -2224,9 +2222,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabTorsoPitchDeg = Mth.lerp(0.18F, this.grabTorsoPitchDeg, 0.0F);
         this.grabTorsoRollDeg = Mth.lerp(0.18F, this.grabTorsoRollDeg, 0.0F);
         this.grabPelvisSquatPx = Mth.lerp(0.18F, this.grabPelvisSquatPx, 0.0F);
-        if (Math.abs(this.grabTorsoPitchDeg) < 0.05F) this.grabTorsoPitchDeg = 0.0F;
-        if (Math.abs(this.grabTorsoRollDeg) < 0.05F) this.grabTorsoRollDeg = 0.0F;
-        if (Math.abs(this.grabPelvisSquatPx) < 0.02F) this.grabPelvisSquatPx = 0.0F;
+        if (Math.abs(this.grabTorsoPitchDeg) < 0.05F) {
+            this.grabTorsoPitchDeg = 0.0F;
+        }
+        if (Math.abs(this.grabTorsoRollDeg) < 0.05F) {
+            this.grabTorsoRollDeg = 0.0F;
+        }
+        if (Math.abs(this.grabPelvisSquatPx) < 0.02F) {
+            this.grabPelvisSquatPx = 0.0F;
+        }
         if (Math.abs(this.grabTorsoPitchDeg) > 0.05F || Math.abs(this.grabPelvisSquatPx) > 0.05F) {
             this.applyGrabBodyLean(0.0F, 0.0F, 0.0F, false);
         }

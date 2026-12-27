@@ -15,10 +15,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.network.ModNetwork;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -146,21 +146,24 @@ public class GiantessControllerItem extends Item {
 
     @Nullable
     private static GiantessDummyEntity resolveOrAutoBind(ServerLevel level, ServerPlayer player, ItemStack stack) {
-        UUID saved = getSelectedUuid(stack);
-        GiantessDummyEntity bound = ModNetwork.resolveTargetGiantess(level, saved);
+        // 1. 优先复用已绑定的目标实体
+        UUID savedUuid = getSelectedUuid(stack);
+        GiantessDummyEntity bound = ModNetwork.resolveTargetGiantess(level, savedUuid);
         if (bound != null) {
             return bound;
         }
-        // 未绑定或原目标已删除：自动锁定最近的巨大娘
+
+        // 2. 未绑定或原目标已删除：自动锁定最近的存活巨大娘
         GiantessDummyEntity nearest = null;
         double bestDistSq = Double.MAX_VALUE;
-        for (Entity e : level.getAllEntities()) {
-            if (e instanceof GiantessDummyEntity g && g.isAlive()) {
-                double d2 = g.distanceToSqr(player);
-                if (d2 < bestDistSq) {
-                    bestDistSq = d2;
-                    nearest = g;
-                }
+        for (Entity entity : level.getAllEntities()) {
+            if (!(entity instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
+                continue;
+            }
+            double distSq = giantess.distanceToSqr(player);
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                nearest = giantess;
             }
         }
         if (nearest != null) {

@@ -9,7 +9,6 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraftforge.api.distmarker.Dist;
@@ -30,102 +29,127 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
+
 import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
 
-// The value here should match an entry in the META-INF/mods.toml file
+/**
+ * GTSandbox 模组主入口：负责注册方块、物品、实体、创造栏、网络通道与配置。
+ */
 @Mod(Gtsandbox.MODID)
 public class Gtsandbox {
 
-    // Define mod id in a common place for everything to reference
+    // 模组 ID（需与 META-INF/mods.toml 中的配置保持一致）
     public static final String MODID = "gtsandbox";
-    // Directly reference a slf4j logger
+    // 统一 SLF4J 日志记录器
     private static final Logger LOGGER = LogUtils.getLogger();
-    // Create a Deferred Register to hold Blocks which will all be registered under the "gtsandbox" namespace
+
+    // 延迟注册器（命名空间统一为 gtsandbox）
     public static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, MODID);
-    // Create a Deferred Register to hold Items which will all be registered under the "gtsandbox" namespace
     public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MODID);
-    // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "gtsandbox" namespace
-    public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
+    public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS =
+            DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
 
-    // Creates a new Block with the id "gtsandbox:example_block", combining the namespace and path
-    public static final RegistryObject<Block> EXAMPLE_BLOCK = BLOCKS.register("example_block", () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.STONE)));
-    // Creates a new BlockItem with the id "gtsandbox:example_block", combining the namespace and path
-    public static final RegistryObject<Item> EXAMPLE_BLOCK_ITEM = ITEMS.register("example_block", () -> new BlockItem(EXAMPLE_BLOCK.get(), new Item.Properties()));
+    // 示例方块及其对应物品（gtsandbox:example_block）
+    public static final RegistryObject<Block> EXAMPLE_BLOCK = BLOCKS.register(
+            "example_block",
+            () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.STONE))
+    );
+    public static final RegistryObject<Item> EXAMPLE_BLOCK_ITEM = ITEMS.register(
+            "example_block",
+            () -> new BlockItem(EXAMPLE_BLOCK.get(), new Item.Properties())
+    );
 
-    // Creates a new food item with the id "gtsandbox:example_id", nutrition 1 and saturation 2
-    public static final RegistryObject<Item> EXAMPLE_ITEM = ITEMS.register("example_item", () -> new Item(new Item.Properties().food(new FoodProperties.Builder().alwaysEat().nutrition(1).saturationMod(2f).build())));
+    // 示例食物物品（gtsandbox:example_item）
+    public static final RegistryObject<Item> EXAMPLE_ITEM = ITEMS.register(
+            "example_item",
+            () -> new Item(new Item.Properties().food(
+                    new FoodProperties.Builder().alwaysEat().nutrition(1).saturationMod(2f).build()
+            ))
+    );
 
-    // Spawn egg for the Phase 1 giantess whitebox dummy
-    public static final RegistryObject<Item> GIANTESS_DUMMY_SPAWN_EGG = ITEMS.register("giantess_dummy_spawn_egg",
-            () -> new ForgeSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties()));
+    // 第一阶段巨大娘白模刷怪蛋
+    public static final RegistryObject<Item> GIANTESS_DUMMY_SPAWN_EGG = ITEMS.register(
+            "giantess_dummy_spawn_egg",
+            () -> new ForgeSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties())
+    );
 
     // 巨大娘控制终端：快速执行行为 + 指定目标 + 管理已放置实体（体型/TP/删除/音效）
-    public static final RegistryObject<Item> GIANTESS_CONTROLLER = ITEMS.register("giantess_controller",
-            () -> new GiantessControllerItem(new Item.Properties().stacksTo(1)));
+    public static final RegistryObject<Item> GIANTESS_CONTROLLER = ITEMS.register(
+            "giantess_controller",
+            () -> new GiantessControllerItem(new Item.Properties().stacksTo(1))
+    );
 
-    // Creates a creative tab with the id "gtsandbox:example_tab" for the example item, that is placed after the combat tab
-    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder().withTabsBefore(CreativeModeTabs.COMBAT).icon(() -> GIANTESS_CONTROLLER.get().getDefaultInstance()).displayItems((parameters, output) -> {
-        output.accept(GIANTESS_CONTROLLER.get());
-        output.accept(GIANTESS_DUMMY_SPAWN_EGG.get());
-        output.accept(EXAMPLE_ITEM.get());
-    }).build());
+    // 模组创造模式物品栏（位于战斗栏之后）
+    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register(
+            "example_tab",
+            () -> CreativeModeTab.builder()
+                    .withTabsBefore(CreativeModeTabs.COMBAT)
+                    .icon(() -> GIANTESS_CONTROLLER.get().getDefaultInstance())
+                    .displayItems((parameters, output) -> {
+                        output.accept(GIANTESS_CONTROLLER.get());
+                        output.accept(GIANTESS_DUMMY_SPAWN_EGG.get());
+                        output.accept(EXAMPLE_ITEM.get());
+                    })
+                    .build()
+    );
 
     public Gtsandbox() {
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
 
-        // Register the commonSetup method for modloading
+        // 1. 注册通用初始化监听
         modEventBus.addListener(this::commonSetup);
 
-        // Register the Deferred Register to the mod event bus so blocks get registered
+        // 2. 将各类延迟注册器挂载到 Mod 事件总线
         BLOCKS.register(modEventBus);
-        // Register the Deferred Register to the mod event bus so items get registered
         ITEMS.register(modEventBus);
-        // Register the Deferred Register to the mod event bus so entities get registered
         ModEntities.register(modEventBus);
-        // Register the Deferred Register to the mod event bus so tabs get registered
         CREATIVE_MODE_TABS.register(modEventBus);
 
-        // Register ourselves for server and other game events we are interested in
+        // 3. 注册服务端/游戏内事件监听
         MinecraftForge.EVENT_BUS.register(this);
 
-        // Register the item to a creative tab
+        // 4. 向原版创造栏追加模组物品
         modEventBus.addListener(this::addCreative);
 
-        // Register our mod's ForgeConfigSpec so that Forge can create and load the config file for us
+        // 5. 注册 Forge 通用配置文件（ForgeConfigSpec）
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, Config.SPEC);
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
         event.enqueueWork(ModNetwork::register);
-        LOGGER.info("GTSandbox common setup & network channel registered");
+        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道已注册");
     }
 
-    // Add the example block item to the building blocks tab
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
-        if (event.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS) event.accept(EXAMPLE_BLOCK_ITEM);
-        if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) event.accept(GIANTESS_DUMMY_SPAWN_EGG);
-        if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) event.accept(GIANTESS_CONTROLLER);
+        if (event.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS) {
+            event.accept(EXAMPLE_BLOCK_ITEM);
+        }
+        if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) {
+            event.accept(GIANTESS_DUMMY_SPAWN_EGG);
+        }
+        if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
+            event.accept(GIANTESS_CONTROLLER);
+        }
     }
 
-    // You can use SubscribeEvent and let the Event Bus discover methods to call
     @SubscribeEvent
     public void onServerStarting(ServerStartingEvent event) {
-        // Do something when the server starts
-        LOGGER.info("HELLO from server starting");
+        LOGGER.info("[GTSandbox] 服务端启动中");
     }
 
-    // You can use EventBusSubscriber to automatically register all static methods in the class annotated with @SubscribeEvent
+    /**
+     * 客户端专属 Mod 事件订阅（仅在物理客户端加载，避免服务端引用 client 类）。
+     */
     @Mod.EventBusSubscriber(modid = MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static class ClientModEvents {
 
         @SubscribeEvent
         public static void onClientSetup(FMLClientSetupEvent event) {
-            // Some client setup code
-            LOGGER.info("HELLO FROM CLIENT SETUP");
-            LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
+            LOGGER.info("[GTSandbox] 客户端初始化完成");
+            LOGGER.info("[GTSandbox] 当前玩家名 >> {}", Minecraft.getInstance().getUser().getName());
         }
 
         @SubscribeEvent

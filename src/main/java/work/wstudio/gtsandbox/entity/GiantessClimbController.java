@@ -392,10 +392,18 @@ public class GiantessClimbController {
         }
 
         // 4. 实时反应式四肢三点固定调度器（像走路的步态触发器一样，随时自动换抓更高岩点、换踩更高岩阶！）
-        if (this.leftHand.cooldownTicks > 0) this.leftHand.cooldownTicks--;
-        if (this.rightHand.cooldownTicks > 0) this.rightHand.cooldownTicks--;
-        if (this.leftFoot.cooldownTicks > 0) this.leftFoot.cooldownTicks--;
-        if (this.rightFoot.cooldownTicks > 0) this.rightFoot.cooldownTicks--;
+        if (this.leftHand.cooldownTicks > 0) {
+            this.leftHand.cooldownTicks--;
+        }
+        if (this.rightHand.cooldownTicks > 0) {
+            this.rightHand.cooldownTicks--;
+        }
+        if (this.leftFoot.cooldownTicks > 0) {
+            this.leftFoot.cooldownTicks--;
+        }
+        if (this.rightFoot.cooldownTicks > 0) {
+            this.rightFoot.cooldownTicks--;
+        }
 
         int movingLimbs = (this.leftHand.isMoving() ? 1 : 0)
                 + (this.rightHand.isMoving() ? 1 : 0)
@@ -660,8 +668,12 @@ public class GiantessClimbController {
         if (urgency <= 0.0D) {
             return -1.0D;
         }
-        if (preferHandTurn) urgency += 14.0D;
-        if (preferThisSide) urgency += 10.0D;
+        if (preferHandTurn) {
+            urgency += 14.0D;
+        }
+        if (preferThisSide) {
+            urgency += 10.0D;
+        }
         return urgency;
     }
 
@@ -686,8 +698,12 @@ public class GiantessClimbController {
         if (urgency <= 0.0D) {
             return -1.0D;
         }
-        if (preferFootTurn) urgency += 14.0D;
-        if (preferThisSide) urgency += 10.0D;
+        if (preferFootTurn) {
+            urgency += 14.0D;
+        }
+        if (preferThisSide) {
+            urgency += 10.0D;
+        }
         return urgency;
     }
 
