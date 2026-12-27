@@ -44,6 +44,10 @@ import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
+import work.wstudio.gtsandbox.physics.GiantessObbRig;
+import work.wstudio.gtsandbox.physics.OrientedBox;
+import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
 import java.util.EnumSet;
 import java.util.UUID;
@@ -82,6 +86,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final int GRAB_REACHING = 1;
     public static final int GRAB_HOLDING = 2;
     public static final int GRAB_PLACING = 3;
+    public static final int GRAB_PLACING_SHOULDER = 4;
+
+    public static final int POSTURE_STANDING = GiantessPostureController.POSTURE_STANDING;
+    public static final int POSTURE_SITTING = GiantessPostureController.POSTURE_SITTING;
+    public static final int POSTURE_KNEELING = GiantessPostureController.POSTURE_KNEELING;
+    public static final int POSTURE_LYING = GiantessPostureController.POSTURE_LYING;
+    public static final int POSTURE_CURL_SLEEP = GiantessPostureController.POSTURE_CURL_SLEEP;
+    public static final int POSTURE_COUNT = GiantessPostureController.POSTURE_COUNT;
 
     public static final int CLIMB_NONE = GiantessClimbController.STAGE_NONE;
     public static final int CLIMB_BRACE = GiantessClimbController.STAGE_ACTIVE_CLIMB;
@@ -94,6 +106,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Integer> DATA_PACE_MODE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_POSTURE =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> DATA_EYES_CLOSED =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Integer> DATA_GRAB_STATE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_GRABBED_ID =
@@ -171,6 +187,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private final BipedalGaitController gaitController = new BipedalGaitController();
     private final GiantessMacroLocomotion macroLocomotion = new GiantessMacroLocomotion();
     private final GiantessClimbController climbController = new GiantessClimbController();
+    private final GiantessPostureController postureController = new GiantessPostureController();
+    private final GiantessObbRig obbRig = new GiantessObbRig();
+    private GiantessObbCollisionManager.OccupancyInfo lastOccupancy = GiantessObbCollisionManager.OccupancyInfo.EMPTY;
     @Nullable
     private GiantessClientPoseSmoother clientPoseSmoother = null;
     private boolean clientBodyYawInitialized = false;
@@ -203,6 +222,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     // 服务端状态机与导航目标
     private int grabStateTicks = 0;
     private float lockedGrabBodyYaw = 0.0F;
+    private boolean pendingPlaceOnShoulder = false;
     @Nullable
     private Vec3 smoothedIkTargetWorld = null;
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
@@ -362,6 +382,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_SCALE, DEFAULT_SCALE);
         this.entityData.define(DATA_MODEL_PRESET, DEFAULT_MODEL_PRESET);
         this.entityData.define(DATA_PACE_MODE, PACE_AUTO);
+        this.entityData.define(DATA_POSTURE, POSTURE_STANDING);
+        this.entityData.define(DATA_EYES_CLOSED, false);
         this.entityData.define(DATA_GRAB_STATE, GRAB_IDLE);
         this.entityData.define(DATA_GRABBED_ID, -1);
         this.entityData.define(DATA_CLIMB_STATE, CLIMB_NONE);
@@ -417,6 +439,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         tag.putFloat("FootstepSoundScale", this.footstepSoundScale);
         tag.putString("ModelPreset", this.getModelPreset());
         tag.putInt("PaceMode", this.getPaceMode());
+        tag.putInt("Posture", this.getPosture());
     }
 
     @Override
@@ -433,6 +456,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         if (tag.contains("PaceMode")) {
             this.setPaceMode(tag.getInt("PaceMode"));
+        }
+        if (tag.contains("Posture")) {
+            this.setPosture(tag.getInt("Posture"));
         }
     }
 
@@ -470,8 +496,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     @Override
     public void travel(Vec3 travelVector) {
-        // 正在双手撑地爬出深坑/海沟时，位移完全由攀爬状态机平滑接管
-        if (this.getClimbState() != CLIMB_NONE) {
+        // 正在攀岩或处于坐下/单膝/趴下/猫睡等静态生活姿态时，保持原地平稳贴地不漂移
+        if (this.getClimbState() != CLIMB_NONE || this.getPosture() != POSTURE_STANDING) {
+            this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
             this.calculateEntityAnimation(false);
             return;
         }
@@ -577,6 +604,46 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             case PACE_STRIDE_RUN -> "压迫大步(A)";
             default -> "自动(B)";
         };
+    }
+
+    public int getPosture() {
+        return Mth.clamp(this.entityData.get(DATA_POSTURE), POSTURE_STANDING, POSTURE_CURL_SLEEP);
+    }
+
+    public void setPosture(int posture) {
+        int clamped = Mth.clamp(posture, POSTURE_STANDING, POSTURE_CURL_SLEEP);
+        int prev = this.getPosture();
+        this.entityData.set(DATA_POSTURE, clamped);
+        if (clamped != POSTURE_STANDING) {
+            this.stopMovement();
+            if (this.climbController.isClimbing()) {
+                this.finishMantleClimb();
+            }
+        } else if (prev != POSTURE_STANDING && !this.level().isClientSide) {
+            this.entityData.set(DATA_EYES_CLOSED, false);
+            this.postureController.reset();
+            this.gaitController.resetToGround(this);
+        }
+    }
+
+    public boolean areEyesClosed() {
+        return this.entityData.get(DATA_EYES_CLOSED);
+    }
+
+    public GiantessObbRig getObbRig() {
+        return this.obbRig;
+    }
+
+    public boolean hasPlayerOnHead() {
+        return this.lastOccupancy.playerOnHead();
+    }
+
+    public boolean hasPlayerOnShoulder() {
+        return this.lastOccupancy.playerOnShoulder();
+    }
+
+    public static String getPostureDisplayName(int posture) {
+        return GiantessPostureController.getDisplayName(posture);
     }
 
     private void applyScaleParams(float scale) {
@@ -825,11 +892,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.followPlayerUuid = null;
             return false;
         }
+        if (this.getPosture() != POSTURE_STANDING) {
+            this.setPosture(POSTURE_STANDING);
+        }
         this.followPlayerUuid = player.getUUID();
         return true;
     }
 
     public void setCommandGotoTarget(Vec3 target) {
+        if (this.getPosture() != POSTURE_STANDING) {
+            this.setPosture(POSTURE_STANDING);
+        }
         this.followPlayerUuid = null;
         this.oneShotRushActive = false;
         this.commandGotoTarget = target;
@@ -840,6 +913,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      * 远程迁徙/奔袭指令（A 类压迫感大步跑）：全力大步奔向目标点，抵达后自动恢复日常步伐模式。
      */
     public void setCommandRushTarget(Vec3 target) {
+        if (this.getPosture() != POSTURE_STANDING) {
+            this.setPosture(POSTURE_STANDING);
+        }
         this.followPlayerUuid = null;
         this.oneShotRushActive = true;
         this.commandGotoTarget = target;
@@ -938,6 +1014,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.level().isClientSide || target == null || !target.isAlive()) {
             return;
         }
+        if (this.getPosture() == POSTURE_CURL_SLEEP) {
+            this.setPosture(POSTURE_STANDING);
+        }
+        this.pendingPlaceOnShoulder = false;
         this.entityData.set(DATA_GRABBED_ID, target.getId());
         this.entityData.set(DATA_GRAB_STATE, GRAB_REACHING);
         this.grabStateTicks = 0;
@@ -947,11 +1027,35 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
     }
 
+    /**
+     * 温柔将玩家放到左肩上并释放全部束缚（非骑乘，玩家可在肩上 100% 自由活动或自行走下）：
+     * - 若当前已握在掌心，直接进入温柔放肩动作；
+     * - 若尚未抓取，自动先伸手轻柔接起玩家再顺势送往左肩！
+     */
+    public void startPlacingOnShoulder(@Nullable Entity targetIfNotHeld) {
+        if (this.level().isClientSide) {
+            return;
+        }
+        int st = this.getGrabState();
+        if (st == GRAB_HOLDING || st == GRAB_PLACING) {
+            this.pendingPlaceOnShoulder = false;
+            this.entityData.set(DATA_GRAB_STATE, GRAB_PLACING_SHOULDER);
+            this.grabStateTicks = 0;
+        } else if (st == GRAB_REACHING) {
+            this.pendingPlaceOnShoulder = true;
+        } else if (targetIfNotHeld != null && targetIfNotHeld.isAlive()) {
+            this.startGrabbing(targetIfNotHeld);
+            this.pendingPlaceOnShoulder = true;
+        }
+    }
+
     public void startPlacingDown() {
         if (this.level().isClientSide) {
             return;
         }
-        if (this.getGrabState() == GRAB_HOLDING || this.getGrabState() == GRAB_REACHING) {
+        this.pendingPlaceOnShoulder = false;
+        if (this.getGrabState() == GRAB_HOLDING || this.getGrabState() == GRAB_REACHING
+                || this.getGrabState() == GRAB_PLACING_SHOULDER) {
             this.entityData.set(DATA_GRAB_STATE, GRAB_PLACING);
             this.grabStateTicks = 0;
         }
@@ -961,6 +1065,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.level().isClientSide) {
             return;
         }
+        this.pendingPlaceOnShoulder = false;
         Entity grabbed = this.getGrabbedEntity();
         if (grabbed != null && withThrow) {
             float power = Mth.clamp(1.2F + this.getGiantessScale() * 0.04F, 1.2F, 2.8F);
@@ -1019,6 +1124,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             public boolean canUse() {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
+                        && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
+                        && !GiantessDummyEntity.this.hasPlayerOnHead()
                         && super.canUse();
             }
 
@@ -1026,6 +1133,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             public boolean canContinueToUse() {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
+                        && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
+                        && !GiantessDummyEntity.this.hasPlayerOnHead()
                         && super.canContinueToUse();
             }
         });
@@ -1036,6 +1145,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             public boolean canUse() {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
+                        && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
+                        && !GiantessDummyEntity.this.hasPlayerOnHead()
                         && super.canUse();
             }
         });
@@ -1165,9 +1276,24 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float targetHeadPitch = this.getXRot();
         float targetBodyYaw;
 
-        if (grabState == GRAB_HOLDING || grabState == GRAB_PLACING) {
+        // 头顶触觉保护：当玩家正踩在头顶上时，绝不猛抬头/甩头把头顶小人掀翻下去！
+        // 自动稳住头部放平微视前方，并将转头速度放缓至 45%！
+        if (this.hasPlayerOnHead() && grabState == GRAB_IDLE) {
+            targetHeadPitch = Mth.clamp(targetHeadPitch, -4.0F, 8.0F);
+            targetHeadYaw = this.jBodyYaw.value;
+            maxHeadYawDeg *= 0.45F;
+            maxHeadPitchDeg *= 0.45F;
+        }
+
+        if (grabState == GRAB_HOLDING || grabState == GRAB_PLACING || grabState == GRAB_PLACING_SHOULDER) {
             targetBodyYaw = this.lockedGrabBodyYaw;
             targetHeadYaw = this.lockedGrabBodyYaw;
+        } else if (this.getPosture() != POSTURE_STANDING) {
+            targetBodyYaw = this.jBodyYaw.value;
+            if (this.getPosture() == POSTURE_CURL_SLEEP) {
+                targetHeadYaw = targetBodyYaw;
+                targetHeadPitch = 12.0F;
+            }
         } else if (this.climbController.isClimbing()) {
             targetBodyYaw = this.climbController.getClimbYaw();
             targetHeadYaw = targetBodyYaw;
@@ -1204,6 +1330,52 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private void tickClimbAndGaitServer() {
         if (this.climbCooldownTicks > 0) {
             this.climbCooldownTicks--;
+        }
+
+        // ==================== 静态生活姿态（坐下/单膝俯身/趴下/猫咪蜷缩睡觉） ====================
+        int posture = this.getPosture();
+        if (posture != POSTURE_STANDING) {
+            boolean rightArmBusy = this.getGrabState() != GRAB_IDLE;
+            GiantessPostureController.PosturePose pp = this.postureController.tick(
+                    this, posture, rightArmBusy, this.hasPlayerOnHead());
+
+            this.entityData.set(DATA_PELVIS_OFFSET_PX, pp.pelvisOffsetPx());
+            this.entityData.set(DATA_PELVIS_SHIFT_X, pp.pelvisShiftXPx());
+            this.entityData.set(DATA_EYES_CLOSED, pp.eyesClosed());
+
+            this.desiredTorsoPitch = pp.torsoPitchDeg();
+            this.desiredTorsoRoll = pp.torsoRollDeg();
+
+            this.desiredLeftLegUpX = pp.leftLegUpX();
+            this.desiredLeftLegUpY = pp.leftLegUpY();
+            this.desiredLeftLegUpZ = pp.leftLegUpZ();
+            this.desiredLeftLegLowX = pp.leftLegLowX();
+            this.desiredRightLegUpX = pp.rightLegUpX();
+            this.desiredRightLegUpY = pp.rightLegUpY();
+            this.desiredRightLegUpZ = pp.rightLegUpZ();
+            this.desiredRightLegLowX = pp.rightLegLowX();
+
+            this.desiredLeftArmIkWeight = pp.leftArmIkWeight();
+            this.desiredLeftArmIkX = pp.leftArmUpX();
+            this.desiredLeftArmIkY = pp.leftArmUpY();
+            this.desiredLeftArmWalkZ = pp.leftArmUpZ();
+            this.desiredLeftArmIkLowX = pp.leftArmLowX();
+
+            if (!rightArmBusy) {
+                this.desiredRightArmIkWeight = pp.rightArmIkWeight();
+                this.desiredRightArmIkX = pp.rightArmUpX();
+                this.desiredRightArmIkY = pp.rightArmUpY();
+                this.desiredRightArmWalkZ = pp.rightArmUpZ();
+                this.desiredRightArmIkLowX = pp.rightArmLowX();
+            }
+
+            this.entityData.set(DATA_HEAD_WATCH_WEIGHT, pp.headWatchWeight());
+            this.entityData.set(DATA_HEAD_WATCH_PITCH, pp.headWatchPitchDeg());
+            this.entityData.set(DATA_HEAD_WATCH_YAW, pp.headWatchYawDeg());
+            return;
+        }
+        if (this.entityData.get(DATA_EYES_CLOSED)) {
+            this.entityData.set(DATA_EYES_CLOSED, false);
         }
 
         // 未攀岩时：判断是否遇到高陡山坡/绝壁或深坑，自动启动四肢交替攀岩
@@ -1414,11 +1586,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float rLegTargetUpZ = this.desiredRightLegUpZ;
         float rLegTargetLowX = this.desiredRightLegLowX;
 
-        // 下肢全段防穿模保护（非攀爬态下检测膝盖前缘/小腿中段/脚踝/脚掌前缘与周围实心方块净空，自动微抬膝避让防穿模！）
+        // 下肢全段防穿模保护（非攀爬且站立行走态下检测膝盖/小腿/脚踝防穿模；生活姿态由重心地形 IK 直接贴地）
         double pelvisPx = this.getPelvisOffsetPx();
         double shiftX = this.getPelvisShiftXPx();
         double pelvisPivotY = 12.0D + pelvisPx;
-        if (this.getClimbState() == CLIMB_NONE) {
+        if (this.getClimbState() == CLIMB_NONE && this.getPosture() == POSTURE_STANDING) {
             float lLegClip = this.measureLegTerrainClip(true, lLegTargetUpX, lLegTargetUpY, lLegTargetUpZ, lLegTargetLowX, pelvisPx, shiftX);
             if (lLegClip > 0.01F) {
                 lLegTargetUpX += 26.0F * lLegClip;
@@ -1585,10 +1757,22 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      * - 可通过 /gtsandbox sound <倍率> 随时调节。
      */
     private void emitHeavyFootstepFeedback(Vec3 footPos) {
-        if (!(this.level() instanceof ServerLevel serverLevel) || this.footstepSoundScale <= 0.001F) {
+        if (!(this.level() instanceof ServerLevel serverLevel)) {
             return;
         }
         float scale = this.getGiantessScale();
+        float runW = this.macroLocomotion.getEffectiveRunBlend();
+        boolean strideRun = runW > 0.35F && this.macroLocomotion.getEffectiveRunStyle() == PACE_STRIDE_RUN;
+        boolean jogRun = runW > 0.35F && !strideRun;
+        double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, footPos.x, footPos.z, footPos.y);
+        boolean isWater = waterDepth >= 0.5D;
+
+        // 触发方向 1：远距冲击尘土/水花粒子环、低频相机微震与可开关建筑安全踩踏压痕（不受静音影响）
+        GiantessStompFeedback.emitFootImpact(serverLevel, this, footPos, scale, jogRun, strideRun, isWater);
+
+        if (this.footstepSoundScale <= 0.001F) {
+            return;
+        }
         BlockPos below = BlockPos.containing(footPos.x, footPos.y - 0.3D, footPos.z);
         BlockState groundState = serverLevel.getBlockState(below);
         if (groundState.isAir()) {
@@ -1597,9 +1781,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         // OpenAL 线性衰减距离 = max(volume, 1.0) * 16 格，音高有效区间 [0.50, 2.0]
         // 按奔跑状态区分脚步声压迫感：B 类日常跑轻快干脆，A 类压迫大步跑传播半径扩至 1.35x 并增强低频震撼感！
-        float runW = this.macroLocomotion.getEffectiveRunBlend();
-        boolean strideRun = runW > 0.35F && this.macroLocomotion.getEffectiveRunStyle() == PACE_STRIDE_RUN;
-        boolean jogRun = runW > 0.35F && !strideRun;
         float paceVolMul = strideRun ? 1.35F : (jogRun ? 1.08F : 1.0F);
         float hearingRadius = this.getFootstepHearingRadiusBlocks() * paceVolMul;
         float baseVolume = hearingRadius / 16.0F;
@@ -1610,8 +1791,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             lowPitch = Mth.clamp(lowPitch * 0.92F, 0.50F, 0.74F);
         }
 
-        double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, footPos.x, footPos.z, footPos.y);
-        if (waterDepth >= 0.5D) {
+        if (isWater) {
             // 涉水重踏：厚重低音踩水 + 巨浪溅水声
             serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
                     SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, baseVolume, lowPitch);
@@ -1679,6 +1859,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             desiredWorld = GiantessKinematics.computeObstacleAwareTarget(this.level(), this, shoulderWorld, rawTarget);
         } else if (state == GRAB_HOLDING) {
             desiredWorld = GiantessKinematics.modelPxToWorld(this, -1.8D, 22.5D + pelvisPx, -7.8D);
+        } else if (state == GRAB_PLACING_SHOULDER) {
+            // 温柔将玩家从胸前平稳送往左肩台上方（先微向前绕开脸颊，再轻柔落至左肩顶面）
+            double zCurve = this.grabStateTicks < 14 ? -3.0D : -0.4D;
+            double yCurve = this.grabStateTicks < 14 ? 25.4D : 24.7D;
+            Vec3 shPx = GiantessKinematics.rotateAroundPelvis(
+                    new Vec3(4.4D, yCurve + pelvisPx, zCurve),
+                    12.0D + pelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
+                    .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
+            desiredWorld = GiantessKinematics.modelPxToWorld(this, shPx);
         } else {
             desiredWorld = GiantessKinematics.modelPxToWorld(this, -4.5D, 2.2D, -8.5D);
         }
@@ -1686,7 +1875,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.smoothedIkTargetWorld == null) {
             this.smoothedIkTargetWorld = desiredWorld;
         } else {
-            double lerpAlpha = (state == GRAB_REACHING) ? 0.24D : 0.14D;
+            double lerpAlpha = (state == GRAB_REACHING) ? 0.24D : 0.16D;
             this.smoothedIkTargetWorld = this.smoothedIkTargetWorld.lerp(desiredWorld, lerpAlpha);
         }
 
@@ -1708,7 +1897,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             double handDist = this.rightGrabAnchorWorld.distanceTo(grabbed.position().add(0.0D, 0.9D, 0.0D));
             if (handDist < grabReachTol || this.grabStateTicks >= 28) {
                 this.lockedGrabBodyYaw = this.yBodyRot;
-                this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
+                if (this.pendingPlaceOnShoulder) {
+                    this.pendingPlaceOnShoulder = false;
+                    this.entityData.set(DATA_GRAB_STATE, GRAB_PLACING_SHOULDER);
+                } else {
+                    this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
+                }
                 this.grabStateTicks = 0;
             }
         } else if (state == GRAB_HOLDING && grabbed != null) {
@@ -1720,6 +1914,21 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (this.grabStateTicks >= 120) {
                 this.startPlacingDown();
             }
+        } else if (state == GRAB_PLACING_SHOULDER && grabbed != null) {
+            if (this.grabStateTicks >= 24) {
+                // 精准落于左肩台 OBB 顶面正上方，立刻取消全部抓取束缚，让玩家 100% 自由在肩上走动或跳下！
+                OrientedBox shoulderBox = this.obbRig.findCurrBox("shoulder_l");
+                Vec3 landPos = shoulderBox != null
+                        ? shoulderBox.localToWorld(new Vec3(0.0D, shoulderBox.hy + 0.08D, 0.0D))
+                        : this.rightGrabAnchorWorld.add(0.0D, 0.25D, 0.0D);
+                grabbed.teleportTo(landPos.x, landPos.y, landPos.z);
+                grabbed.setDeltaMovement(Vec3.ZERO);
+                grabbed.fallDistance = 0.0F;
+                if (grabbed instanceof Player player) {
+                    player.displayClientMessage(Component.literal("§d[GTSandbox] 她将你轻轻放在了左肩上（可自由活动或随时走下！）"), true);
+                }
+                this.releaseImmediately(false);
+            }
         } else if (state == GRAB_PLACING) {
             if (this.grabStateTicks >= 26) {
                 this.releaseImmediately(false);
@@ -1729,7 +1938,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     private void syncGrabbedEntityPosition() {
         int state = this.getGrabState();
-        if (state != GRAB_HOLDING && state != GRAB_PLACING) {
+        if (state != GRAB_HOLDING && state != GRAB_PLACING && state != GRAB_PLACING_SHOULDER) {
             return;
         }
         Entity grabbed = this.getGrabbedEntity();
@@ -1798,6 +2007,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.partRightArmLowerA, this.partRightArmLowerB);
 
         this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArm.endPosPx());
+
+        // 重建全身 12 块真·3D 旋转 OBB 刚体，并执行局部空间刚体防抖携带与触觉占用检测！
+        this.obbRig.rebuild(this);
+        this.lastOccupancy = GiantessObbCollisionManager.carryStandingEntities(this);
     }
 
     private void moveTorsoPartCenterPx(GiantessPartEntity part, double cx, double cy, double cz,
@@ -2038,12 +2251,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            if (this.giantess.getGrabState() != GRAB_IDLE
-                    || this.giantess.getClimbState() != CLIMB_NONE
-                    || this.giantess.followPlayerUuid != null
-                    || this.giantess.commandGotoTarget != null) {
-                return false;
-            }
+            return this.giantess.getGrabState() == GRAB_IDLE
+                    && this.giantess.getClimbState() == CLIMB_NONE
+                    && this.giantess.getPosture() == POSTURE_STANDING
+                    && this.giantess.followPlayerUuid == null
+                    && this.giantess.commandGotoTarget == null
+                    && this.tickCooldownReady();
+        }
+
+        private boolean tickCooldownReady() {
             if (this.cooldownTicks > 0) {
                 this.cooldownTicks--;
                 return false;
@@ -2066,6 +2282,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         public boolean canContinueToUse() {
             return this.giantess.getGrabState() == GRAB_IDLE
                     && this.giantess.getClimbState() == CLIMB_NONE
+                    && this.giantess.getPosture() == POSTURE_STANDING
                     && this.giantess.followPlayerUuid == null
                     && this.giantess.commandGotoTarget == null
                     && this.wanderTarget != null

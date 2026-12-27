@@ -77,6 +77,15 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             head.setRotZ(-torsoRollDeg * 0.45F * Mth.DEG_TO_RAD);
         }
 
+        // 1.5 猫咪蜷缩睡眠态温柔闭眼（覆盖 idle 眨眼通道，安详合上眼睑）
+        if (animatable.areEyesClosed()) {
+            CoreGeoBone eyelids = this.getAnimationProcessor().getBone("eyelids");
+            if (eyelids != null) {
+                eyelids.setPosZ(eyelids.getInitialSnapshot().getOffsetZ() - 0.22F);
+                eyelids.setScaleY(1.0F);
+            }
+        }
+
         // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（满帧平滑）
         CoreGeoBone pelvis = this.getAnimationProcessor().getBone("pelvis");
         if (pelvis != null) {
@@ -132,7 +141,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone skirtFront = this.getAnimationProcessor().getBone("skirt_front");
         if (skirtFront != null) {
             float maxForwardLeg = Math.max(0.0F, Math.max(lLegX, rLegX));
-            float liftFront = Mth.clamp((maxForwardLeg - 10.0F) * 0.65F, 0.0F, 46.0F);
+            // 坐下/蜷缩时大腿高达 86°~96°，柔和放宽前裙摆顶起上限至 66° 保证坐姿自然贴合大腿不穿模！
+            float liftFront = Mth.clamp((maxForwardLeg - 10.0F) * 0.72F, 0.0F, 66.0F);
             // 前裙摆只叠极轻正向轻弹（绝不反向压进大腿）
             float frontAir = Math.max(0.0F, skPitch * 0.45F);
             skirtFront.setRotX(skirtFront.getInitialSnapshot().getRotX() + (liftFront + frontAir) * Mth.DEG_TO_RAD);

@@ -14,6 +14,7 @@ public record GiantessSummary(
         float soundScale,
         String modelPreset,
         int paceMode,
+        int posture,
         boolean rushing,
         double x,
         double y,
@@ -31,6 +32,7 @@ public record GiantessSummary(
         buf.writeFloat(this.soundScale);
         buf.writeUtf(this.modelPreset, 32);
         buf.writeVarInt(this.paceMode);
+        buf.writeVarInt(this.posture);
         buf.writeBoolean(this.rushing);
         buf.writeDouble(this.x);
         buf.writeDouble(this.y);
@@ -50,6 +52,7 @@ public record GiantessSummary(
                 buf.readFloat(),
                 buf.readUtf(32),
                 buf.readVarInt(),
+                buf.readVarInt(),
                 buf.readBoolean(),
                 buf.readDouble(),
                 buf.readDouble(),
@@ -67,7 +70,10 @@ public record GiantessSummary(
             return "攀爬中";
         }
         if (this.grabState != 0) {
-            return "抓取中";
+            return "互动抓取";
+        }
+        if (this.posture != 0) {
+            return work.wstudio.gtsandbox.entity.GiantessDummyEntity.getPostureDisplayName(this.posture);
         }
         if (this.rushing && this.hasGoto) {
             return "大步奔袭";
