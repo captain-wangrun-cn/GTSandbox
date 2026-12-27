@@ -3,9 +3,11 @@ package work.wstudio.gtsandbox.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
@@ -18,12 +20,14 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.client.event.ScreenEvent;
+import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
-import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 
 import work.wstudio.gtsandbox.Gtsandbox;
@@ -32,14 +36,17 @@ import work.wstudio.gtsandbox.entity.GiantessMacroLocomotion;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.network.ModNetwork;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 玩家被巨娘捧在掌心时的【双击右键 -> 滚轮切换放到/丢向 -> 视角选点 + 长按右键确认】交互控制器：
+ * 玩家被巨娘捧在掌心时的【双击右键 -> 滚轮切换放到/丢向 -> 视角选点 + 长按左键确认】交互控制器：
  * - 被握在掌心（{@code GRAB_HOLDING}）时：
- *   1. 双击右键（600ms 内按两次右键）：进入目标选择模式；
+ *   1. 双击右键（620ms 内按两次右键）：进入目标选择模式；
  *   2. 鼠标滚轮：实时在【温柔放到目标位置】与【蓄力丢向目标位置】之间切换；
- *   3. 视角瞄准世界中任意地面/屋顶/方向，3D 世界同步渲染青绿落点光环（放到）或金橙预测弹道弧线（丢向）；
- *   4. 长按右键 0.75 秒（15 ticks）充满确认进度条，巨娘立刻走过去把你温柔放下，或拉臂蓄力将你精准抛过去！
- *   5. 按左键可随时取消瞄准模式（仍留在掌心），按 Shift 可直接挣脱。
+ *   3. 视角瞄准世界中任意地面/屋顶/方向，两种模式统一渲染加粗落点光环/光柱（仅颜色区分），丢向模式额外展示预览抛物线；
+ *   4. 长按左键 0.75 秒（15 ticks）充满确认进度条，巨娘立刻走过去把你温柔放下，或拉臂蓄力将你精准抛过去！
+ *   5. 按 Esc 取消瞄准模式（拦截暂停菜单，仍留在掌心），按 Shift 可直接挣脱。
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GiantessHoldAimController {
@@ -50,6 +57,7 @@ public final class GiantessHoldAimController {
 
     private static boolean aimMode = false;
     private static boolean throwMode = false; // false = 温柔放到, true = 蓄力丢向
+    private static boolean requireLeftRelease = false; // 防止进入选点时左键已按下导致误确认
     private static long lastRightClickMs = 0L;
     private static int confirmHoldTicks = 0;
     private static int hudRefreshCooldown = 0;
@@ -64,23 +72,33 @@ public final class GiantessHoldAimController {
     }
 
     @Nullable
-    private static GiantessDummyEntity findHoldingGiantess(Minecraft mc) {
+    private static GiantessDummyEntity findGrabbingGiantess(Minecraft mc) {
         if (mc.level == null || mc.player == null) {
             return null;
         }
         Player player = mc.player;
-        for (Entity e : mc.level.entitiesForRendering()) {
-            if (e instanceof GiantessDummyEntity g && g.isAlive()
-                    && g.getGrabState() == GiantessDummyEntity.GRAB_HOLDING
-                    && g.getGrabbedEntity() == player) {
-                return g;
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            if (entity instanceof GiantessDummyEntity giantess && giantess.isAlive()
+                    && giantess.getGrabState() != GiantessDummyEntity.GRAB_IDLE
+                    && giantess.getGrabbedEntity() == player) {
+                return giantess;
             }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static GiantessDummyEntity findHoldingGiantess(Minecraft mc) {
+        GiantessDummyEntity grabbing = findGrabbingGiantess(mc);
+        if (grabbing != null && grabbing.getGrabState() == GiantessDummyEntity.GRAB_HOLDING) {
+            return grabbing;
         }
         return null;
     }
 
     private static void resetState() {
         aimMode = false;
+        requireLeftRelease = false;
         confirmHoldTicks = 0;
         currentAimTarget = null;
         hudRefreshCooldown = 0;
@@ -96,8 +114,9 @@ public final class GiantessHoldAimController {
         if (holder == null) {
             return;
         }
-        // 手持控制终端时不拦截终端功能
-        if (mc.player.getMainHandItem().getItem() instanceof GiantessControllerItem) {
+        // 手持（主手或副手）控制终端时不拦截终端功能
+        if (mc.player.getMainHandItem().getItem() instanceof GiantessControllerItem
+                || mc.player.getOffhandItem().getItem() instanceof GiantessControllerItem) {
             return;
         }
 
@@ -110,6 +129,7 @@ public final class GiantessHoldAimController {
                 if (now - lastRightClickMs <= DOUBLE_CLICK_WINDOW_MS) {
                     aimMode = true;
                     throwMode = false;
+                    requireLeftRelease = mc.options.keyAttack.isDown();
                     confirmHoldTicks = 0;
                     lastRightClickMs = 0L;
                     mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.75F, 1.25F);
@@ -124,9 +144,24 @@ public final class GiantessHoldAimController {
         }
 
         if (event.isAttack() && aimMode) {
+            // 选点模式下屏蔽原版挥手/攻击/破坏方块，由长按左键接管蓄力确认
             event.setCanceled(true);
             event.setSwingHand(false);
-            resetState();
+        }
+    }
+
+    /**
+     * 选点模式下按 Esc 时优先取消选点，不弹出暂停菜单。
+     */
+    @SubscribeEvent
+    public static void onScreenOpening(ScreenEvent.Opening event) {
+        if (!aimMode || !(event.getScreen() instanceof PauseScreen)) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        event.setCanceled(true);
+        resetState();
+        if (mc.player != null) {
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.6F, 0.75F);
             mc.player.displayClientMessage(Component.literal("§7[掌心交互] 已退出选点模式"), true);
         }
@@ -178,7 +213,12 @@ public final class GiantessHoldAimController {
         // 实时用玩家视角射线计算目标点（放到模式自动贴地，丢向模式可指地也可指空中抛物方向）
         currentAimTarget = sampleAimTarget(mc.level, mc.player, holder, throwMode);
 
-        if (mc.options.keyUse.isDown() && currentAimTarget != null) {
+        boolean attackDown = mc.options.keyAttack.isDown();
+        if (!attackDown) {
+            requireLeftRelease = false;
+        }
+
+        if (attackDown && !requireLeftRelease && currentAimTarget != null) {
             confirmHoldTicks++;
             float progress = Mth.clamp((float) confirmHoldTicks / CONFIRM_HOLD_TICKS, 0.0F, 1.0F);
             showChargeBar(mc.player, progress);
@@ -249,8 +289,144 @@ public final class GiantessHoldAimController {
         String modeLabel = throwMode
                 ? "§6▶ 蓄力丢向这里 §8/ 温柔放到"
                 : "§a▶ 温柔放到这里 §8/ 蓄力丢向";
+        String confirmHint = requireLeftRelease ? "松开左键后长按确认" : "长按左键确认";
         player.displayClientMessage(Component.literal(
-                modeLabel + distText + " §f| 滚轮切换 · 长按右键确认 · 左键取消"), true);
+                modeLabel + distText + " §f| 滚轮切换 · " + confirmHint + " · Esc 取消"), true);
+    }
+
+    /**
+     * 进入落点选择模式时隐藏屏幕正中央的原版十字准星，避免遮挡 3D 落点光环与抛物线预览。
+     */
+    @SubscribeEvent
+    public static void onRenderCrosshair(RenderGuiOverlayEvent.Pre event) {
+        if (event.getOverlay() != VanillaGuiOverlay.CROSSHAIR.type() || !aimMode) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null && mc.screen == null && findHoldingGiantess(mc) != null) {
+            event.setCanceled(true);
+        }
+    }
+
+    /**
+     * 被抓起来期间始终在屏幕右侧居中偏下展示清晰的半透明按键提示面板（不遮挡准星与快捷栏）。
+     */
+    @SubscribeEvent
+    public static void onRenderKeyHintOverlay(RenderGuiOverlayEvent.Post event) {
+        if (event.getOverlay() != VanillaGuiOverlay.HOTBAR.type()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null || mc.screen != null || mc.options.hideGui) {
+            return;
+        }
+        GiantessDummyEntity grabber = findGrabbingGiantess(mc);
+        if (grabber == null) {
+            return;
+        }
+
+        int grabState = grabber.getGrabState();
+        Font font = mc.font;
+        List<String[]> rows = new ArrayList<>();
+        String title;
+        int accentColor;
+        boolean showProgress = false;
+        float progress = 0.0F;
+
+        if (grabState == GiantessDummyEntity.GRAB_HOLDING) {
+            boolean holdingController = mc.player.getMainHandItem().getItem() instanceof GiantessControllerItem
+                    || mc.player.getOffhandItem().getItem() instanceof GiantessControllerItem;
+            if (aimMode) {
+                title = throwMode ? "§6● 落点选择 · 蓄力丢向" : "§a● 落点选择 · 温柔放到";
+                accentColor = throwMode ? 0xFFFFAA33 : 0xFF45E6A8;
+                if (currentAimTarget != null) {
+                    double dist = currentAimTarget.distanceTo(grabber.position());
+                    rows.add(new String[]{"距离", String.format("§f约 %.0f 格", dist)});
+                }
+                rows.add(new String[]{"滚轮", "切换 放到 / 丢向"});
+                rows.add(new String[]{"长按左键", requireLeftRelease ? "先松开再长按确认" : "确认执行"});
+                rows.add(new String[]{"Esc", "取消选点"});
+                rows.add(new String[]{"Shift", "挣脱手掌"});
+                showProgress = confirmHoldTicks > 0;
+                progress = Mth.clamp((float) confirmHoldTicks / CONFIRM_HOLD_TICKS, 0.0F, 1.0F);
+            } else {
+                title = "§e● 掌心互动";
+                accentColor = 0xFFFFD866;
+                rows.add(new String[]{"双击右键", "进入 放到/丢向 选点"});
+                rows.add(new String[]{"Shift", "挣脱手掌"});
+                if (holdingController) {
+                    rows.add(new String[]{"终端右键", "打开控制面板"});
+                    rows.add(new String[]{"终端Shift+右", "执行快捷动作"});
+                }
+            }
+        } else {
+            accentColor = 0xFF7FA6E8;
+            title = switch (grabState) {
+                case GiantessDummyEntity.GRAB_REACHING -> "§e● 正在伸手抓取...";
+                case GiantessDummyEntity.GRAB_WALK_AND_PLACE -> "§a● 正在捧你前往落点...";
+                case GiantessDummyEntity.GRAB_PLACING -> "§a● 正在温柔放下...";
+                case GiantessDummyEntity.GRAB_PLACING_SHOULDER -> "§d● 正在放到肩膀上...";
+                case GiantessDummyEntity.GRAB_WINDUP_THROW -> "§6● 正在蓄力抛出...";
+                default -> "§b● 互动中";
+            };
+            if (grabState == GiantessDummyEntity.GRAB_WALK_AND_PLACE
+                    || grabState == GiantessDummyEntity.GRAB_PLACING
+                    || grabState == GiantessDummyEntity.GRAB_PLACING_SHOULDER) {
+                rows.add(new String[]{"提示", "请稍候动作完成"});
+            } else if (grabState == GiantessDummyEntity.GRAB_WINDUP_THROW) {
+                rows.add(new String[]{"提示", "即将抛射起飞！"});
+            } else {
+                rows.add(new String[]{"提示", "抓稳后可双击右键互动"});
+            }
+        }
+
+        // 计算面板自适应宽高（右对齐、位于快捷栏上方偏下，避免遮挡中央视野）
+        int keyColW = 0;
+        int descColW = 0;
+        for (String[] row : rows) {
+            keyColW = Math.max(keyColW, font.width(row[0]));
+            descColW = Math.max(descColW, font.width(row[1]));
+        }
+        int contentW = Math.max(font.width(title), keyColW + 10 + descColW);
+        int padX = 7;
+        int padY = 6;
+        int lineH = 11;
+        int boxW = contentW + padX * 2;
+        int boxH = padY * 2 + 12 + rows.size() * lineH + (showProgress ? 8 : 0);
+
+        int screenW = event.getWindow().getGuiScaledWidth();
+        int screenH = event.getWindow().getGuiScaledHeight();
+        int boxX = screenW - boxW - 10;
+        int boxY = Math.max(10, screenH - boxH - 36);
+
+        GuiGraphics graphics = event.getGuiGraphics();
+        // 半透明深色卡片 + 左侧彩色强调条
+        graphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0xB8141824);
+        graphics.renderOutline(boxX, boxY, boxW, boxH, 0x904F5D7A);
+        graphics.fill(boxX, boxY, boxX + 2, boxY + boxH, accentColor);
+
+        int textX = boxX + padX;
+        int textY = boxY + padY;
+        graphics.drawString(font, title, textX, textY, 0xFFFFFF);
+        textY += 12;
+
+        for (String[] row : rows) {
+            graphics.drawString(font, "§b" + row[0], textX, textY, 0xFFFFFF);
+            graphics.drawString(font, "§f" + row[1], textX + keyColW + 10, textY, 0xE6E6E6);
+            textY += lineH;
+        }
+
+        if (showProgress) {
+            int barX = textX;
+            int barY = textY + 1;
+            int barW = boxW - padX * 2;
+            int barH = 5;
+            graphics.fill(barX, barY, barX + barW, barY + barH, 0xAA262E40);
+            int filledW = Math.round(barW * progress);
+            if (filledW > 0) {
+                graphics.fill(barX, barY, barX + filledW, barY + barH, accentColor);
+            }
+        }
     }
 
     private static void showChargeBar(Player player, float progress) {
@@ -278,108 +454,230 @@ public final class GiantessHoldAimController {
         Vec3 cam = event.getCamera().getPosition();
         PoseStack poseStack = event.getPoseStack();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        VertexConsumer consumer = buffers.getBuffer(RenderType.lines());
+        VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
 
         poseStack.pushPose();
         poseStack.translate(-cam.x, -cam.y, -cam.z);
         Matrix4f mat4 = poseStack.last().pose();
-        Matrix3f mat3 = poseStack.last().normal();
 
         float chargeT = Mth.clamp((float) confirmHoldTicks / CONFIRM_HOLD_TICKS, 0.0F, 1.0F);
-        float pulse = 0.85F + 0.15F * Mth.sin((mc.player.tickCount + event.getPartialTick()) * 0.25F);
+        float pulse = 0.88F + 0.12F * Mth.sin((mc.player.tickCount + event.getPartialTick()) * 0.25F);
         Vec3 target = currentAimTarget;
 
+        // 1. 两种模式仅颜色不同（温柔放到：青绿；蓄力丢向：橙金）
+        float r;
+        float g;
+        float b;
+        float hiR;
+        float hiG;
+        float hiB;
         if (!throwMode) {
-            // ==================== 温柔放到预览：双层青绿落点光环 + 光柱 ====================
-            float r = Mth.lerp(chargeT, 0.18F, 0.45F);
-            float g = 1.00F;
-            float b = Mth.lerp(chargeT, 0.72F, 0.35F);
-
-            double outerRadius = Mth.lerp(chargeT, 1.65D, 0.95D) * pulse;
-            drawHorizontalRing(consumer, mat4, mat3, target.x, target.y + 0.08D, target.z, outerRadius, 28, r, g, b, 0.95F);
-            drawHorizontalRing(consumer, mat4, mat3, target.x, target.y + 0.12D, target.z, 0.55D, 16, 0.85F, 1.00F, 0.95F, 0.90F);
-            // 垂直指引光柱 + 地面十字准星
-            double pillarH = 2.6D + chargeT * 2.4D;
-            drawLine(consumer, mat4, mat3, target.add(0, 0.08, 0), target.add(0, pillarH, 0), r, g, b, 0.90F);
-            drawLine(consumer, mat4, mat3, target.add(-0.7, 0.1, 0), target.add(0.7, 0.1, 0), r, g, b, 0.85F);
-            drawLine(consumer, mat4, mat3, target.add(0, 0.1, -0.7), target.add(0, 0.1, 0.7), r, g, b, 0.85F);
+            r = Mth.lerp(chargeT, 0.18F, 0.45F);
+            g = 1.00F;
+            b = Mth.lerp(chargeT, 0.72F, 0.35F);
+            hiR = 0.82F;
+            hiG = 1.00F;
+            hiB = 0.94F;
         } else {
-            // ==================== 蓄力丢向预览：100% 同源物理弹道抛物线 + 橙金着陆环 ====================
-            float r = 1.00F;
-            float g = Mth.lerp(chargeT, 0.68F, 0.38F);
-            float b = Mth.lerp(chargeT, 0.15F, 0.08F);
+            r = 1.00F;
+            g = Mth.lerp(chargeT, 0.68F, 0.38F);
+            b = Mth.lerp(chargeT, 0.15F, 0.08F);
+            hiR = 1.00F;
+            hiG = 0.94F;
+            hiB = 0.68F;
+        }
 
-            Vec3 launchStart = holder.getRightGrabAnchorWorld().add(0.0D, 0.25D, 0.0D);
+        // 2. 投掷模式额外渲染加粗的物理弹道预测抛物线（起点抬至玩家头顶上方，避免遮挡第一人称视野），并精确求解真实落点
+        Vec3 markerPos = target;
+        if (throwMode) {
+            Vec3 playerPos = mc.player.getPosition(event.getPartialTick());
+            Vec3 launchStart = playerPos.add(0.0D, mc.player.getBbHeight() + 0.65D, 0.0D);
             Vec3 vel = GiantessDummyEntity.computeBallisticThrowVelocity(launchStart, target, holder.getGiantessScale());
 
             Vec3 simPos = launchStart;
             Vec3 simVel = vel;
-            Vec3 landingPos = target;
-            for (int step = 0; step < 65; step++) {
+            // 最多模拟 200 ticks，避免远距离或高空抛射在空中提前截断导致落点环悬空
+            for (int step = 0; step < 200; step++) {
                 Vec3 nextPos = simPos.add(simVel);
                 // 严格匹配 Minecraft LivingEntity/Player 真实空中阻力（水平 0.91，垂直 (vy - 0.08) * 0.98）
                 simVel = new Vec3(simVel.x * 0.91D, (simVel.y - 0.08D) * 0.98D, simVel.z * 0.91D);
 
-                // 每隔一截画高亮点段，蓄力时拉满连贯实线！
-                if (chargeT > 0.05F || step % 2 == 0) {
-                    float fade = Mth.clamp(1.0F - step / 75.0F, 0.35F, 1.0F);
-                    drawLine(consumer, mat4, mat3, simPos, nextPos, r, g, b, 0.95F * fade);
+                Vec3 segEnd = nextPos;
+                boolean hitBlock = false;
+                if (step >= 3 && mc.level != null) {
+                    BlockHitResult arcHit = mc.level.clip(new ClipContext(
+                            simPos, nextPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+                    if (arcHit.getType() == HitResult.Type.BLOCK) {
+                        segEnd = arcHit.getLocation();
+                        // 若命中垂直侧壁，稍微沿法线外偏避免落点光环嵌入墙体
+                        if (arcHit.getDirection().getAxis().isHorizontal()) {
+                            markerPos = segEnd.add(Vec3.atLowerCornerOf(arcHit.getDirection().getNormal()).scale(0.12D));
+                        } else {
+                            markerPos = segEnd;
+                        }
+                        hitBlock = true;
+                    }
                 }
 
-                // 碰到方块即作为精确落点停止
-                BlockPos bp = BlockPos.containing(nextPos);
-                if (step >= 3 && mc.level != null && !mc.level.getBlockState(bp).getCollisionShape(mc.level, bp).isEmpty()) {
-                    landingPos = nextPos;
+                // 距离自适应粗细，保证远端抛物线依然清晰连贯
+                double segDist = cam.distanceTo(simPos.add(segEnd).scale(0.5D));
+                double segDistScale = Mth.clamp(segDist / 22.0D, 1.0D, 3.2D);
+                double arcHalfWidth = Mth.lerp(chargeT, 0.11D, 0.16D) * segDistScale;
+
+                // 平时虚段、蓄力时连成粗实线
+                if (chargeT > 0.05F || step % 2 == 0 || hitBlock) {
+                    float fade = Mth.clamp(1.0F - step / 220.0F, 0.48F, 1.0F);
+                    drawThickRibbonSegment(consumer, mat4, cam, simPos, segEnd,
+                            arcHalfWidth, r, g, b, 0.92F * fade);
+                }
+
+                if (hitBlock) {
                     break;
                 }
                 simPos = nextPos;
-                landingPos = nextPos;
+                markerPos = nextPos;
             }
-
-            double ringR = Mth.lerp(chargeT, 2.0D, 1.15D) * pulse;
-            drawHorizontalRing(consumer, mat4, mat3, landingPos.x, landingPos.y + 0.10D, landingPos.z, ringR, 28, r, g, b, 0.95F);
-            drawHorizontalRing(consumer, mat4, mat3, landingPos.x, landingPos.y + 0.14D, landingPos.z, 0.60D, 16, 1.0F, 0.95F, 0.70F, 0.90F);
-            drawLine(consumer, mat4, mat3, landingPos.add(0, 0.10, 0), landingPos.add(0, 2.2 + chargeT * 2.0, 0), r, g, b, 0.85F);
         }
+
+        // 3. 两种模式共用同一套加粗落点特效（随相机距离轻微放大与抬升，根治远处变小与 Z-Fighting）
+        double camDist = cam.distanceTo(markerPos);
+        double radiusScale = Mth.clamp(camDist / 28.0D, 1.0D, 2.4D);
+        double thickScale = Mth.clamp(camDist / 20.0D, 1.0D, 3.4D);
+        double yLift = 0.08D + Math.min(0.45D, camDist * 0.004D);
+
+        double outerRadius = Mth.lerp(chargeT, 1.85D, 1.05D) * pulse * radiusScale;
+        double outerThickness = Mth.lerp(chargeT, 0.22D, 0.28D) * thickScale;
+        double ringY = markerPos.y + yLift;
+
+        drawThickHorizontalRing(consumer, mat4, markerPos.x, ringY, markerPos.z,
+                outerRadius, outerThickness, 36, r, g, b, 0.90F);
+        // 外环加一圈低矮立边，低视角远距离同样醒目
+        drawRingWall(consumer, mat4, markerPos.x, ringY, ringY + 0.18D * thickScale, markerPos.z,
+                outerRadius + outerThickness * 0.5D, 36, r, g, b, 0.65F);
+
+        drawThickHorizontalRing(consumer, mat4, markerPos.x, ringY + 0.04D, markerPos.z,
+                0.58D * radiusScale, 0.14D * thickScale, 24, hiR, hiG, hiB, 0.94F);
+
+        // 加粗十字准星
+        drawCrosshairBars(consumer, mat4, markerPos.x, ringY + 0.03D, markerPos.z,
+                0.88D * radiusScale, 0.075D * thickScale, hiR, hiG, hiB, 0.88F);
+
+        // 双面交叉垂直指引光柱（底部实、顶部渐隐）
+        double pillarH = (2.8D + chargeT * 2.4D) * Math.max(1.0D, radiusScale * 1.15D);
+        double pillarHalfW = Mth.lerp(chargeT, 0.10D, 0.16D) * thickScale;
+        drawVerticalPillar(consumer, mat4, markerPos.x, ringY, ringY + pillarH,
+                markerPos.z, pillarHalfW, r, g, b, 0.84F);
 
         poseStack.popPose();
-        buffers.endBatch(RenderType.lines());
+        buffers.endBatch(RenderType.debugQuads());
     }
 
-    private static void drawHorizontalRing(VertexConsumer consumer, Matrix4f mat4, Matrix3f mat3,
-                                           double cx, double cy, double cz, double radius, int segments,
-                                           float r, float g, float b, float a) {
-        Vec3 prev = new Vec3(cx + radius, cy, cz);
-        for (int i = 1; i <= segments; i++) {
-            double ang = (Mth.TWO_PI * i) / segments;
-            Vec3 cur = new Vec3(cx + Math.cos(ang) * radius, cy, cz + Math.sin(ang) * radius);
-            drawLine(consumer, mat4, mat3, prev, cur, r, g, b, a);
-            prev = cur;
+    private static void drawThickHorizontalRing(VertexConsumer consumer, Matrix4f mat4,
+                                                double cx, double cy, double cz,
+                                                double radius, double thickness, int segments,
+                                                float r, float g, float b, float a) {
+        double innerR = Math.max(0.05D, radius - thickness * 0.5D);
+        double outerR = radius + thickness * 0.5D;
+        for (int i = 0; i < segments; i++) {
+            double ang0 = (Mth.TWO_PI * i) / segments;
+            double ang1 = (Mth.TWO_PI * (i + 1)) / segments;
+            float cos0 = (float) Math.cos(ang0);
+            float sin0 = (float) Math.sin(ang0);
+            float cos1 = (float) Math.cos(ang1);
+            float sin1 = (float) Math.sin(ang1);
+
+            consumer.vertex(mat4, (float) (cx + cos0 * innerR), (float) cy, (float) (cz + sin0 * innerR))
+                    .color(r, g, b, a).endVertex();
+            consumer.vertex(mat4, (float) (cx + cos0 * outerR), (float) cy, (float) (cz + sin0 * outerR))
+                    .color(r, g, b, a).endVertex();
+            consumer.vertex(mat4, (float) (cx + cos1 * outerR), (float) cy, (float) (cz + sin1 * outerR))
+                    .color(r, g, b, a).endVertex();
+            consumer.vertex(mat4, (float) (cx + cos1 * innerR), (float) cy, (float) (cz + sin1 * innerR))
+                    .color(r, g, b, a).endVertex();
         }
     }
 
-    private static void drawLine(VertexConsumer consumer, Matrix4f mat4, Matrix3f mat3,
-                                 Vec3 p0, Vec3 p1, float r, float g, float b, float a) {
-        float nx = (float) (p1.x - p0.x);
-        float ny = (float) (p1.y - p0.y);
-        float nz = (float) (p1.z - p0.z);
-        float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (len > 1.0E-5F) {
-            nx /= len;
-            ny /= len;
-            nz /= len;
-        } else {
-            nx = 0.0F;
-            ny = 1.0F;
-            nz = 0.0F;
+    private static void drawRingWall(VertexConsumer consumer, Matrix4f mat4,
+                                     double cx, double yBottom, double yTop, double cz,
+                                     double radius, int segments, float r, float g, float b, float a) {
+        for (int i = 0; i < segments; i++) {
+            double ang0 = (Mth.TWO_PI * i) / segments;
+            double ang1 = (Mth.TWO_PI * (i + 1)) / segments;
+            float x0 = (float) (cx + Math.cos(ang0) * radius);
+            float z0 = (float) (cz + Math.sin(ang0) * radius);
+            float x1 = (float) (cx + Math.cos(ang1) * radius);
+            float z1 = (float) (cz + Math.sin(ang1) * radius);
+
+            consumer.vertex(mat4, x0, (float) yBottom, z0).color(r, g, b, a).endVertex();
+            consumer.vertex(mat4, x1, (float) yBottom, z1).color(r, g, b, a).endVertex();
+            consumer.vertex(mat4, x1, (float) yTop, z1).color(r, g, b, 0.0F).endVertex();
+            consumer.vertex(mat4, x0, (float) yTop, z0).color(r, g, b, 0.0F).endVertex();
         }
-        consumer.vertex(mat4, (float) p0.x, (float) p0.y, (float) p0.z)
-                .color(r, g, b, a)
-                .normal(mat3, nx, ny, nz)
-                .endVertex();
-        consumer.vertex(mat4, (float) p1.x, (float) p1.y, (float) p1.z)
-                .color(r, g, b, a)
-                .normal(mat3, nx, ny, nz)
-                .endVertex();
+    }
+
+    private static void drawCrosshairBars(VertexConsumer consumer, Matrix4f mat4,
+                                          double cx, double cy, double cz,
+                                          double halfLen, double halfW, float r, float g, float b, float a) {
+        float y = (float) cy;
+        // X 轴粗横条
+        consumer.vertex(mat4, (float) (cx - halfLen), y, (float) (cz - halfW)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (cx + halfLen), y, (float) (cz - halfW)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (cx + halfLen), y, (float) (cz + halfW)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (cx - halfLen), y, (float) (cz + halfW)).color(r, g, b, a).endVertex();
+        // Z 轴粗竖条
+        consumer.vertex(mat4, (float) (cx - halfW), y, (float) (cz - halfLen)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (cx + halfW), y, (float) (cz - halfLen)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (cx + halfW), y, (float) (cz + halfLen)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (cx - halfW), y, (float) (cz + halfLen)).color(r, g, b, a).endVertex();
+    }
+
+    private static void drawVerticalPillar(VertexConsumer consumer, Matrix4f mat4,
+                                           double cx, double yBottom, double yTop, double cz,
+                                           double halfW, float r, float g, float b, float a) {
+        float x = (float) cx;
+        float z = (float) cz;
+        float hw = (float) halfW;
+        float yb = (float) yBottom;
+        float yt = (float) yTop;
+
+        // 沿 X 展开的面
+        consumer.vertex(mat4, x - hw, yb, z).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, x + hw, yb, z).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, x + hw, yt, z).color(r, g, b, 0.0F).endVertex();
+        consumer.vertex(mat4, x - hw, yt, z).color(r, g, b, 0.0F).endVertex();
+        // 沿 Z 展开的面
+        consumer.vertex(mat4, x, yb, z - hw).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, x, yb, z + hw).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, x, yt, z + hw).color(r, g, b, 0.0F).endVertex();
+        consumer.vertex(mat4, x, yt, z - hw).color(r, g, b, 0.0F).endVertex();
+    }
+
+    private static void drawThickRibbonSegment(VertexConsumer consumer, Matrix4f mat4, Vec3 cam,
+                                               Vec3 p0, Vec3 p1, double halfWidth,
+                                               float r, float g, float b, float a) {
+        Vec3 dir = p1.subtract(p0);
+        if (dir.lengthSqr() < 1.0E-6D) {
+            return;
+        }
+        Vec3 mid = p0.add(p1).scale(0.5D);
+        Vec3 toCam = cam.subtract(mid);
+        Vec3 side = dir.cross(toCam);
+        if (side.lengthSqr() < 1.0E-6D) {
+            side = dir.cross(new Vec3(0.0D, 1.0D, 0.0D));
+            if (side.lengthSqr() < 1.0E-6D) {
+                side = new Vec3(1.0D, 0.0D, 0.0D);
+            }
+        }
+        side = side.normalize().scale(halfWidth);
+
+        Vec3 v0 = p0.subtract(side);
+        Vec3 v1 = p0.add(side);
+        Vec3 v2 = p1.add(side);
+        Vec3 v3 = p1.subtract(side);
+
+        consumer.vertex(mat4, (float) v0.x, (float) v0.y, (float) v0.z).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) v1.x, (float) v1.y, (float) v1.z).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) v2.x, (float) v2.y, (float) v2.z).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) v3.x, (float) v3.y, (float) v3.z).color(r, g, b, a).endVertex();
     }
 }

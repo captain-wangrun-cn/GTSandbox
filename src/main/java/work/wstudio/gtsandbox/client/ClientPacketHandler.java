@@ -19,9 +19,10 @@ public final class ClientPacketHandler {
     public static void handleGiantessList(ModNetwork.S2CGiantessListPacket msg) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof GiantessControlScreen existing) {
-            existing.updateSnapshot(msg.summaries(), msg.selectedUuid(), msg.quickMode());
+            existing.updateSnapshot(msg.summaries(), msg.selectedUuid(), msg.quickMode(), msg.throwFallDamage());
         } else if (msg.openGui()) {
-            mc.setScreen(new GiantessControlScreen(msg.summaries(), msg.selectedUuid(), msg.quickMode()));
+            mc.setScreen(new GiantessControlScreen(
+                    msg.summaries(), msg.selectedUuid(), msg.quickMode(), msg.throwFallDamage()));
         }
     }
 

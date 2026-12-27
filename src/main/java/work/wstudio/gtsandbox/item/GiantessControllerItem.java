@@ -24,10 +24,9 @@ import java.util.UUID;
 
 /**
  * 巨大娘控制终端（替代手打指令的一站式道具）：
- * - 普通右键巨人身体任意部位：立刻绑定/切换控制该指定巨人实体；
- * - 普通右键空气/方块：对已绑定的巨人一键执行当前快捷动作（默认“指哪走哪 Goto”，无需开界面！）；
- * - 潜行(Shift) + 右键：打开完整的【巨人实体管理与快捷行为面板】，可查看并指定全部已放置的巨人，
- *   支持实时调整大小、脚步声、传送、删除、切换右键快捷模式与触发全部行为。
+ * - 普通右键空气/方块：直接打开完整的【巨人实体管理与快捷行为面板】；
+ * - 普通右键巨人身体任意部位：立刻锁定该指定巨人实体并打开控制面板；
+ * - 潜行(Shift) + 右键：对已绑定的巨人一键执行当前快捷动作（默认“指哪走哪 Goto”，要求她走过来！）。
  */
 public class GiantessControllerItem extends Item {
 
@@ -53,17 +52,17 @@ public class GiantessControllerItem extends Item {
         ItemStack stack = player.getItemInHand(hand);
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
             if (player.isShiftKeyDown()) {
-                // Shift + 右键：打开完整巨人实体管理与快捷控制界面
-                ModNetwork.sendGiantessListTo(serverPlayer, true);
+                // Shift + 右键：对已绑定目标一键执行当前快捷动作（默认要求走过来）
+                executeQuickAction(serverPlayer, stack);
             } else {
-                // 普通右键：对已绑定目标一键执行当前快捷动作
-                this.executeQuickAction(serverPlayer, stack);
+                // 普通右键：默认打开完整巨人实体管理与快捷控制面板
+                ModNetwork.sendGiantessListTo(serverPlayer, true);
             }
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
 
-    private void executeQuickAction(ServerPlayer player, ItemStack stack) {
+    private static void executeQuickAction(ServerPlayer player, ItemStack stack) {
         ServerLevel level = player.serverLevel();
         GiantessDummyEntity target = resolveOrAutoBind(level, player, stack);
         if (target == null) {
@@ -99,9 +98,12 @@ public class GiantessControllerItem extends Item {
                         : "§7[快捷·跟随] " + label + " 已关闭跟随"), true);
             }
             case MODE_GRAB -> {
-                if (target.getGrabState() == GiantessDummyEntity.GRAB_IDLE) {
+                int grabState = target.getGrabState();
+                if (grabState == GiantessDummyEntity.GRAB_IDLE) {
                     target.startGrabbing(player);
                     player.displayClientMessage(Component.literal("§e[快捷·抓取] " + label + " 正在伸手抓你"), true);
+                } else if (grabState == GiantessDummyEntity.GRAB_WINDUP_THROW) {
+                    player.displayClientMessage(Component.literal("§6[快捷·抓取] " + label + " 正在蓄力抛出，请稍候"), true);
                 } else {
                     target.startPlacingDown();
                     player.displayClientMessage(Component.literal("§a[快捷·放下] " + label + " 正在将你温柔放回地面"), true);
@@ -130,17 +132,16 @@ public class GiantessControllerItem extends Item {
     }
 
     /**
-     * 右键巨人任意身体部件时调用：直接绑定该指定巨人实体（若同时按住 Shift 则直接打开管理面板）。
+     * 右键巨人任意身体部件时调用：绑定该指定巨人实体（普通右键打开面板，Shift + 右键执行快捷动作）。
      */
     public static void handleInteractWithGiantess(ServerPlayer player, ItemStack stack, GiantessDummyEntity target) {
         String label = formatLabel(target);
         setSelected(stack, target.getUUID(), label);
         if (player.isShiftKeyDown()) {
-            ModNetwork.sendGiantessListTo(player, true);
+            executeQuickAction(player, stack);
         } else {
-            player.displayClientMessage(Component.literal(String.format(
-                    "§b[控制终端] 已锁定指定目标：%s（右键直接执行[%s]，Shift+右键打开管理面板）",
-                    label, getQuickModeName(getQuickMode(stack)))), true);
+            ModNetwork.sendGiantessListTo(player, true);
+            player.displayClientMessage(Component.literal("§b[控制终端] 已锁定指定目标：" + label), true);
         }
     }
 
@@ -236,9 +237,9 @@ public class GiantessControllerItem extends Item {
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip, TooltipFlag flag) {
         String label = getSelectedLabel(stack);
         tooltip.add(Component.literal("§7当前绑定目标：§b" + (label.isEmpty() ? "未指定（自动选最近）" : label)));
-        tooltip.add(Component.literal("§7右键快捷模式：§e" + getQuickModeName(getQuickMode(stack))));
-        tooltip.add(Component.literal("§8• 右键巨人身体：锁定该指定巨人"));
-        tooltip.add(Component.literal("§8• 右键空处/方块：一键执行快捷动作"));
-        tooltip.add(Component.literal("§8• Shift + 右键：打开实体管理与控制面板"));
+        tooltip.add(Component.literal("§7Shift + 右键快捷：§e" + getQuickModeName(getQuickMode(stack))));
+        tooltip.add(Component.literal("§8• 右键空处/方块：打开实体管理与控制面板"));
+        tooltip.add(Component.literal("§8• 右键巨人身体：锁定该目标并打开面板"));
+        tooltip.add(Component.literal("§8• Shift + 右键：一键执行快捷动作（默认指哪走哪）"));
     }
 }

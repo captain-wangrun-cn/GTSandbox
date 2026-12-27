@@ -64,6 +64,7 @@ public final class ModNetwork {
     public static final int ACTION_RUSH_LOOK = 16;
     public static final int ACTION_SET_POSTURE = 17;
     public static final int ACTION_PLACE_SHOULDER = 18;
+    public static final int ACTION_TOGGLE_THROW_FALL_DAMAGE = 19;
 
     private static int nextPacketId = 0;
 
@@ -203,7 +204,8 @@ public final class ModNetwork {
         }
 
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new S2CGiantessListPacket(summaries, selected, quickMode, openGui));
+                new S2CGiantessListPacket(summaries, selected, quickMode, openGui,
+                        GiantessDummyEntity.enableThrowFallDamage));
     }
 
     public static ItemStack findHeldController(ServerPlayer player) {
@@ -259,7 +261,8 @@ public final class ModNetwork {
             List<GiantessSummary> summaries,
             @Nullable UUID selectedUuid,
             int quickMode,
-            boolean openGui
+            boolean openGui,
+            boolean throwFallDamage
     ) {
         public static void encode(S2CGiantessListPacket msg, FriendlyByteBuf buf) {
             buf.writeVarInt(msg.summaries.size());
@@ -272,6 +275,7 @@ public final class ModNetwork {
             }
             buf.writeVarInt(msg.quickMode);
             buf.writeBoolean(msg.openGui);
+            buf.writeBoolean(msg.throwFallDamage);
         }
 
         public static S2CGiantessListPacket decode(FriendlyByteBuf buf) {
@@ -283,7 +287,8 @@ public final class ModNetwork {
             UUID sel = buf.readBoolean() ? buf.readUUID() : null;
             int mode = buf.readVarInt();
             boolean open = buf.readBoolean();
-            return new S2CGiantessListPacket(list, sel, mode, open);
+            boolean fallDamage = buf.readBoolean();
+            return new S2CGiantessListPacket(list, sel, mode, open, fallDamage);
         }
 
         public static void handle(S2CGiantessListPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -333,8 +338,22 @@ public final class ModNetwork {
                     if (!controller.isEmpty()) {
                         GiantessControllerItem.setQuickMode(controller, mode);
                         player.displayClientMessage(Component.literal(
-                                "§b[控制终端] 右键快捷模式已切换为：" + GiantessControllerItem.getQuickModeName(mode)), true);
+                                "§b[控制终端] Shift+右键快捷模式已切换为：" + GiantessControllerItem.getQuickModeName(mode)), true);
+                    } else {
+                        player.displayClientMessage(Component.literal("§c[控制终端] 请先手持控制终端后再切换快捷模式"), true);
                     }
+                    if (msg.refreshGui) {
+                        sendGiantessListTo(player, false);
+                    }
+                    return;
+                }
+
+                if (msg.actionId == ACTION_TOGGLE_THROW_FALL_DAMAGE) {
+                    boolean nextState = !GiantessDummyEntity.enableThrowFallDamage;
+                    GiantessDummyEntity.enableThrowFallDamage = nextState;
+                    player.displayClientMessage(Component.literal(nextState
+                            ? "§c[控制终端] 投掷摔落伤害已开启（靠近预计落点范围时按当前高度结算）"
+                            : "§a[控制终端] 投掷摔落伤害已关闭（玩闹抛飞免摔）"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }

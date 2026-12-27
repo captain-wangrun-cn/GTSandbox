@@ -5,6 +5,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 
+import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
 /**
@@ -34,6 +35,10 @@ public class Config {
             .comment("Strictly protect man-made building blocks and villages even when heavy destruction is enabled")
             .define("protectBuildings", true);
 
+    private static final ForgeConfigSpec.BooleanValue ENABLE_THROW_FALL_DAMAGE = BUILDER
+            .comment("Enable fall damage when thrown by a giantess into the predicted landing zone")
+            .define("enableThrowFallDamage", true);
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -43,5 +48,6 @@ public class Config {
         GiantessStompFeedback.enableFoliageTrample = ENABLE_FOLIAGE_TRAMPLE.get();
         GiantessStompFeedback.enableHeavyDestruction = ENABLE_HEAVY_DESTRUCTION.get();
         GiantessStompFeedback.protectBuildings = PROTECT_BUILDINGS.get();
+        GiantessDummyEntity.enableThrowFallDamage = ENABLE_THROW_FALL_DAMAGE.get();
     }
 }
