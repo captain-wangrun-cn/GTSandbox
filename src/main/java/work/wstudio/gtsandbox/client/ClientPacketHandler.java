@@ -1,8 +1,11 @@
 package work.wstudio.gtsandbox.client;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.phys.Vec3;
 import work.wstudio.gtsandbox.client.gui.GiantessControlScreen;
 import work.wstudio.gtsandbox.network.ModNetwork;
+import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 
 /**
  * 仅客户端执行的网络包处理器，确保服务端永不加载任何 net.minecraft.client.* 类。
@@ -19,5 +22,25 @@ public final class ClientPacketHandler {
         } else if (msg.openGui()) {
             mc.setScreen(new GiantessControlScreen(msg.summaries(), msg.selectedUuid(), msg.quickMode()));
         }
+    }
+
+    public static void handleThrowLaunch(ModNetwork.S2CThrowLaunchPacket msg) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null) {
+            return;
+        }
+        // 若玩家正处于创造悬停飞行态，抛出瞬间临时关闭悬停（随时可再双击空格恢复飞行），
+        // 避免创造飞行 0.6/tick 超强空气阻尼把抛射初速度瞬间刹死！
+        if (player.getAbilities().flying) {
+            player.getAbilities().flying = false;
+            player.onUpdateAbilities();
+        }
+        // 先授予 750ms 巨娘自身 OBB 碰撞豁免，再立刻设置清晰起飞点与完整弹道初速度！
+        GiantessObbCollisionManager.grantThrowGrace(player, msg.giantessEntityId(), 750L);
+        player.setPos(msg.x(), msg.y(), msg.z());
+        player.setDeltaMovement(new Vec3(msg.vx(), msg.vy(), msg.vz()));
+        player.setOnGround(false);
+        player.fallDistance = 0.0F;
     }
 }

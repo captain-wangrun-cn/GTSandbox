@@ -12,6 +12,9 @@ import org.jetbrains.annotations.Nullable;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 /**
@@ -29,7 +32,63 @@ import java.util.function.Predicate;
  */
 public final class GiantessObbCollisionManager {
 
+    private record ThrowGrace(int giantessEntityId, long expireMs) {
+    }
+
+    /** 记录各实体上次稳稳站立在巨娘身上的时刻（滞回判定：已站在身上享宽容防抖，路过/下坠绝不吃半空缓降！） */
+    private static final Map<UUID, Long> CLIENT_STANDING_MS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> SERVER_STANDING_MS = new ConcurrentHashMap<>();
+    /** 抛飞出手的短暂自身 OBB 碰撞豁免期，确保甩出的玩家绝不撞到巨娘自己的前臂/手掌被当场截停！ */
+    private static final Map<UUID, ThrowGrace> CLIENT_THROW_GRACE = new ConcurrentHashMap<>();
+    private static final Map<UUID, ThrowGrace> SERVER_THROW_GRACE = new ConcurrentHashMap<>();
+
     private GiantessObbCollisionManager() {
+    }
+
+    public static void grantThrowGrace(Entity entity, int giantessEntityId, long durationMs) {
+        if (entity == null) {
+            return;
+        }
+        ThrowGrace grace = new ThrowGrace(giantessEntityId, System.currentTimeMillis() + durationMs);
+        if (entity.level().isClientSide) {
+            CLIENT_THROW_GRACE.put(entity.getUUID(), grace);
+            CLIENT_STANDING_MS.remove(entity.getUUID());
+        } else {
+            SERVER_THROW_GRACE.put(entity.getUUID(), grace);
+            SERVER_STANDING_MS.remove(entity.getUUID());
+        }
+    }
+
+    public static boolean isInThrowGrace(Entity entity, int giantessEntityId) {
+        if (entity == null) {
+            return false;
+        }
+        Map<UUID, ThrowGrace> map = entity.level().isClientSide ? CLIENT_THROW_GRACE : SERVER_THROW_GRACE;
+        ThrowGrace grace = map.get(entity.getUUID());
+        if (grace == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() > grace.expireMs()) {
+            map.remove(entity.getUUID());
+            return false;
+        }
+        return grace.giantessEntityId() == giantessEntityId;
+    }
+
+    public static boolean isInAnyThrowGrace(Entity entity) {
+        if (entity == null) {
+            return false;
+        }
+        Map<UUID, ThrowGrace> map = entity.level().isClientSide ? CLIENT_THROW_GRACE : SERVER_THROW_GRACE;
+        ThrowGrace grace = map.get(entity.getUUID());
+        if (grace == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() > grace.expireMs()) {
+            map.remove(entity.getUUID());
+            return false;
+        }
+        return true;
     }
 
     public record OccupancyInfo(
@@ -93,7 +152,7 @@ public final class GiantessObbCollisionManager {
                 double halfR = Math.max(curBox.getXsize(), curBox.getZsize()) * 0.45D;
 
                 for (GiantessDummyEntity g : giantesses) {
-                    if (g.getGrabbedEntity() == entity) {
+                    if (g.getGrabbedEntity() == entity || isInThrowGrace(entity, g.getId())) {
                         continue;
                     }
                     GiantessObbRig rig = g.getObbRig();
@@ -107,23 +166,23 @@ public final class GiantessObbCollisionManager {
                         }
                         anyHit = true;
 
-                        // 斜面/低台阶平滑走上去逻辑（让玩家沿倾斜手臂/大腿/脚背直接走上肩膀不卡脚！）
+                        // 斜面/低台阶平滑走上去逻辑（仅在非明显下坠时启用，避免路过/下落蹭到斜侧面触发“缓降”粘滞）
+                        boolean fallingFast = stepVec.y < -0.10D;
                         if (contact.standable()) {
                             touchedStandableSurface = true;
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
-                            if (!Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
+                            if (!fallingFast && !Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                 curBox = curBox.move(push);
                             }
                         } else {
-                            // 仅在玩家有明确水平移动且未处于明显下落状态时，才温和自动踏上低矮棱边，
-                            // 彻底杜绝玩家从静态巨娘身旁经过/下坠时被侧面挂住产生“缓降”粘滞感！
+                            // 仅在玩家有明确水平移动且未处于下落状态时，才温和自动踏上低矮棱边
                             double horizStepSq = stepVec.x * stepVec.x + stepVec.z * stepVec.z;
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
-                            if (horizStepSq > 1.0E-5D
-                                    && stepVec.y >= -0.14D && stepVec.y <= 0.08D
+                            if (!fallingFast && horizStepSq > 1.0E-5D
+                                    && stepVec.y <= 0.08D
                                     && !Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp) {
                                 touchedStandableSurface = true;
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
@@ -182,18 +241,36 @@ public final class GiantessObbCollisionManager {
         boolean playerOnShoulder = false;
         boolean playerOnBody = false;
 
+        Map<UUID, Long> standingMap = level.isClientSide ? CLIENT_STANDING_MS : SERVER_STANDING_MS;
+        long nowMs = System.currentTimeMillis();
+
         for (Entity entity : nearby) {
+            if (isInThrowGrace(entity, giantess.getId())) {
+                continue;
+            }
+            // 创造模式飞行中或正在攀爬巨娘身体时，绝不触发地面携带/吸附（彻底消灭飞过她身旁被吸住的粘滞感！）
+            if (entity instanceof Player player) {
+                if (player.getAbilities().flying || player.isSpectator() || BodyClimbStateRegistry.isClimbing(player)) {
+                    standingMap.remove(player.getUUID());
+                    continue;
+                }
+            }
+
+            Long prevStandMs = standingMap.get(entity.getUUID());
+            boolean wasStanding = prevStandMs != null && (nowMs - prevStandMs) <= 220L;
+            // 滞回探测半径：已经站在她身上的玩家享受完整防抖大容差；刚路过/空中经过的玩家必须脚底真正触面（<= 0.08 格）！
+            double effectiveMargin = wasStanding ? detectMargin : 0.08D;
+
             AABB eBox = entity.getBoundingBox();
-            // 1. 严格挑选唯一最贴合脚底的主承托 OBB（绝不让 12/21 个部件反复叠推同一个实体！）
+            // 1. 严格挑选唯一最贴合脚底的主承托 OBB（绝不让多个部件反复叠推同一个实体！）
             int bestIdx = -1;
             double bestAbsGap = Double.MAX_VALUE;
             double bestGap = 0.0D;
 
             for (int i = 0; i < prevBoxes.size(); i++) {
-                double gap = prevBoxes.get(i).querySupportSurfaceGap(eBox, detectMargin);
+                double gap = prevBoxes.get(i).querySupportSurfaceGap(eBox, effectiveMargin);
                 if (!Double.isNaN(gap)) {
                     double absGap = Math.abs(gap);
-                    // 优先脚底距离最近的朝上承托面（同等距离偏向头顶/肩台，提升观景台稳固性）
                     OrientedBox.BodyRegion r = prevBoxes.get(i).region;
                     double bias = (r == OrientedBox.BodyRegion.SHOULDER || r == OrientedBox.BodyRegion.HEAD) ? -0.04D : 0.0D;
                     if (absGap + bias < bestAbsGap) {
@@ -211,25 +288,20 @@ public final class GiantessObbCollisionManager {
             OrientedBox prevObb = prevBoxes.get(bestIdx);
             OrientedBox currObb = currBoxes.get(bestIdx);
 
-            // 区分动态运动 vs 静态停驻：
-            // 当该 OBB 本 tick 几乎静止（例如她原地站立/坐着/趴睡不动）时，收紧判定阈值到紧贴表面（<= 0.10 格），
-            // 绝不在半空 0.5~1.1 格处拦截经过或下坠的玩家并清零垂直速度，彻底消除静态身旁的“缓降力场”！
-            double obbMotionMetric = prevObb.center.distanceToSqr(currObb.center)
-                    + prevObb.axisY.distanceToSqr(currObb.axisY)
-                    + prevObb.axisZ.distanceToSqr(currObb.axisZ);
-            boolean obbMoving = obbMotionMetric > 1.2E-4D;
-
-            // 若玩家正在主动攀爬巨娘身体，则由攀爬控制器独占局部附着与位移，避免重复叠推！
-            if (entity instanceof Player player && BodyClimbStateRegistry.isClimbing(player)) {
+            // 若玩家正在主动向上起跳（vy > 0.14），立刻释放站立标记与携带让他干脆跳离！
+            boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.04D;
+            if (activelyJumping) {
+                standingMap.remove(entity.getUUID());
                 continue;
             }
 
-            if (!obbMoving) {
-                // 静态部件：仅在脚底真正贴紧顶面（<= 0.10 格）且并非高速下坠经过时才计入站立占位
-                if (bestGap > 0.10D || entity.getDeltaMovement().y < -0.28D) {
-                    continue;
-                }
+            // 初次接触时，如果正在高速下坠经过则不提前拦截；真正落定触面后自动登记为稳站状态
+            if (!wasStanding && entity.getDeltaMovement().y < -0.24D) {
+                continue;
             }
+
+            // 标记该实体当前稳稳站在巨娘身上（下一 tick 启用宽容防抖跟踪）
+            standingMap.put(entity.getUUID(), nowMs);
 
             if (entity instanceof Player) {
                 playerOnBody = true;
@@ -240,14 +312,14 @@ public final class GiantessObbCollisionManager {
                 }
             }
 
-            // 若玩家正在主动向上起跳（vy > 0.14），立刻释放吸附与携带让他自由跳离！
-            boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.05D;
-            if (activelyJumping) {
-                continue;
-            }
+            // 区分真实运动 vs 静止微呼吸（按体型缩放呼吸阈值，避免 20x~50x 原地呼吸被误判为大幅移动！）
+            double centerMoveSq = prevObb.center.distanceToSqr(currObb.center);
+            double rotMoveSq = prevObb.axisY.distanceToSqr(currObb.axisY) + prevObb.axisZ.distanceToSqr(currObb.axisZ);
+            double breathCenterTolSq = Math.pow(0.012D + scale * 0.0014D, 2.0D);
+            boolean obbReallyMoving = centerMoveSq > breathCenterTolSq || rotMoveSq > 2.5E-4D;
 
-            // 静态部件且玩家已稳站其上时，直接交给原版重力 + OBB 硬碰撞自然承托，不再强行吸附/零速干涉！
-            if (!obbMoving) {
+            // 静止状态：交给原版重力与 OBB 碰撞自然承托，不再强行覆盖坐标或清零速度，零粘滞！
+            if (!obbReallyMoving) {
                 if (!level.isClientSide && entity instanceof net.minecraft.server.level.ServerPlayer sp) {
                     sp.fallDistance = 0.0F;
                     sp.connection.resetPosition();
@@ -265,7 +337,7 @@ public final class GiantessObbCollisionManager {
                 continue;
             }
 
-            // 柔和贴面吸附（仅在 OBB 主动运动时启用，防止巨娘奔跑缓冲下沉或走下坡时玩家脚底微悬空导致脱钩）
+            // 柔和贴面吸附（仅当玩家已稳站且部件正在运动时启用，防止奔跑下沉或走下坡脱钩）
             double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.40D;
             double newTopY = currObb.queryTopSurfaceY(
                     oldPos.x + delta.x, oldPos.z + delta.z,
@@ -281,12 +353,10 @@ public final class GiantessObbCollisionManager {
             // 3. 按 Minecraft 双端权威精准分发，彻底根治服务端/客户端互相抢位置拉扯抖动！
             if (entity instanceof Player player) {
                 if (level.isClientSide) {
-                    // 客户端本地可控玩家：由客户端顺滑执行携带与防滑，100% 自由 WASD 走动零回弹！
                     if (player.isLocalPlayer()) {
                         applyCarrierDelta(player, delta);
                     }
                 } else {
-                    // 服务端玩家：清零摔伤与滞空计数，不强行覆盖客户端玩家坐标避免橡胶绳拉扯！
                     player.fallDistance = 0.0F;
                     player.setOnGround(true);
                     if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
@@ -294,33 +364,36 @@ public final class GiantessObbCollisionManager {
                     }
                 }
             } else if (!level.isClientSide) {
-                // 非玩家实体（村民/动物/物品）由服务端权威执行精确携带
                 applyCarrierDelta(entity, delta);
             }
         }
 
-        // 4. 补底防穿透保护（仅当未站在承托面上的实体被快速挥动的手臂/腿正面扫入 OBB 内部时柔和推至表面）
+        // 4. 补底防穿透保护（仅当移动中的手臂/腿扫入实体内部时柔和推至表面，飞行或刚抛出玩家豁免！）
         for (Entity entity : nearby) {
-            if (entity instanceof Player p && BodyClimbStateRegistry.isClimbing(p)) {
+            if (isInThrowGrace(entity, giantess.getId())) {
                 continue;
             }
-            if (entity instanceof Player && !level.isClientSide) {
-                continue;
-            }
-            if (entity instanceof Player p && level.isClientSide && !p.isLocalPlayer()) {
-                continue;
+            if (entity instanceof Player p) {
+                if (p.getAbilities().flying || p.isSpectator() || BodyClimbStateRegistry.isClimbing(p)) {
+                    continue;
+                }
+                if (!level.isClientSide) {
+                    continue;
+                }
+                if (!p.isLocalPlayer()) {
+                    continue;
+                }
             }
             AABB eBox = entity.getBoundingBox();
             for (OrientedBox obb : currBoxes) {
                 OrientedBox.SatContact contact = obb.intersectAABB(eBox);
-                if (contact != null && contact.depth() > 0.04D) {
-                    if (contact.standable()) {
+                if (contact != null && contact.depth() > 0.05D) {
+                    if (contact.standable() && entity.getDeltaMovement().y > -0.25D) {
                         Vec3 push = new Vec3(0.0D, contact.depth() + 0.01D, 0.0D);
                         entity.move(MoverType.SHULKER, push);
                         entity.fallDistance = 0.0F;
                         entity.setOnGround(true);
                     } else {
-                        // 侧面仅按 65% 柔和推离，避免站在肩台边缘蹭到头侧就被一巴掌拍飞！
                         Vec3 push = contact.normal().scale(contact.depth() * 0.65D + 0.01D);
                         entity.move(MoverType.SHULKER, push);
                     }

@@ -125,6 +125,22 @@ public final class ModNetwork {
                 S2CBodyClimbStatePacket::decode,
                 S2CBodyClimbStatePacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                S2CThrowLaunchPacket.class,
+                S2CThrowLaunchPacket::encode,
+                S2CThrowLaunchPacket::decode,
+                S2CThrowLaunchPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+    }
+
+    public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId, Vec3 launchPos, Vec3 launchVel) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new S2CThrowLaunchPacket(
+                        giantessEntityId,
+                        launchPos.x, launchPos.y, launchPos.z,
+                        launchVel.x, launchVel.y, launchVel.z
+                ));
     }
 
     /**
@@ -588,6 +604,41 @@ public final class ModNetwork {
             ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                     () -> () -> BodyClimbStateRegistry.setClientState(
                             msg.playerUuid, msg.climbing, msg.phase, msg.surfaceYawDeg)));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 巨娘蓄力抛飞玩家时由服务端直推客户端权威发射包：
+     * 立刻赋予完整抛射初速度、清理手掌碰撞豁免期，彻底解决单机/联机客户端滞后把玩家初速度清零的问题！
+     */
+    public record S2CThrowLaunchPacket(
+            int giantessEntityId,
+            double x, double y, double z,
+            double vx, double vy, double vz
+    ) {
+        public static void encode(S2CThrowLaunchPacket msg, FriendlyByteBuf buf) {
+            buf.writeVarInt(msg.giantessEntityId);
+            buf.writeDouble(msg.x);
+            buf.writeDouble(msg.y);
+            buf.writeDouble(msg.z);
+            buf.writeDouble(msg.vx);
+            buf.writeDouble(msg.vy);
+            buf.writeDouble(msg.vz);
+        }
+
+        public static S2CThrowLaunchPacket decode(FriendlyByteBuf buf) {
+            return new S2CThrowLaunchPacket(
+                    buf.readVarInt(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble()
+            );
+        }
+
+        public static void handle(S2CThrowLaunchPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> ClientPacketHandler.handleThrowLaunch(msg)));
             ctx.setPacketHandled(true);
         }
     }

@@ -316,7 +316,8 @@ public final class GiantessHoldAimController {
             Vec3 landingPos = target;
             for (int step = 0; step < 65; step++) {
                 Vec3 nextPos = simPos.add(simVel);
-                simVel = new Vec3(simVel.x * 0.98D, (simVel.y - 0.08D) * 0.98D, simVel.z * 0.98D);
+                // 严格匹配 Minecraft LivingEntity/Player 真实空中阻力（水平 0.91，垂直 (vy - 0.08) * 0.98）
+                simVel = new Vec3(simVel.x * 0.91D, (simVel.y - 0.08D) * 0.98D, simVel.z * 0.91D);
 
                 // 每隔一截画高亮点段，蓄力时拉满连贯实线！
                 if (chargeT > 0.05F || step % 2 == 0) {

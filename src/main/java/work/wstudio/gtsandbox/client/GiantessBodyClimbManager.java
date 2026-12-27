@@ -18,6 +18,7 @@ import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
+import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
 import work.wstudio.gtsandbox.physics.OrientedBox;
 
@@ -36,7 +37,7 @@ import java.util.List;
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GiantessBodyClimbManager {
 
-    private static final double LATCH_DETECT_DIST = 0.56D;
+    private static final double LATCH_DETECT_DIST = 0.38D;
     private static final double KEEP_CLIMB_DIST = 0.96D;
     private static final double SURFACE_STANDOFF = 0.40D;
 
@@ -162,12 +163,16 @@ public final class GiantessBodyClimbManager {
     }
 
     private static void tryStartClimbing(Minecraft mc, LocalPlayer player) {
-        if (relatchCooldown > 0 || player.isShiftKeyDown()) {
+        if (relatchCooldown > 0 || player.isShiftKeyDown() || GiantessObbCollisionManager.isInAnyThrowGrace(player)) {
             return;
         }
-        boolean forwardPressed = player.input.forwardImpulse > 0.15F;
+        boolean forwardPressed = player.input.forwardImpulse > 0.20F;
         boolean jumpPressed = player.input.jumping;
         if (!forwardPressed && !jumpPressed) {
+            return;
+        }
+        // 高速坠落擦身时不误粘攀爬（除非主动按住空格抓附）
+        if (player.getDeltaMovement().y < -0.45D && !jumpPressed) {
             return;
         }
 
@@ -177,7 +182,7 @@ public final class GiantessBodyClimbManager {
             return;
         }
 
-        // 必须主动面向巨娘表面推近（路过身旁时 look·intoWall <= 0.30，绝不误粘！）
+        // 必须明确面朝巨娘表面（±54° 窄锥）主动推近，斜向擦身路过绝不误粘！
         Vec3 n = hit.contact().normal();
         Vec3 intoWall = new Vec3(-n.x, 0.0D, -n.z);
         double horizLen = intoWall.length();
@@ -188,8 +193,8 @@ public final class GiantessBodyClimbManager {
         Vec3 lookHoriz = Vec3.directionFromRotation(0.0F, player.getYRot());
         double facingDot = lookHoriz.x * intoWall.x + lookHoriz.z * intoWall.z;
 
-        boolean deliberateClimb = (forwardPressed && facingDot > 0.30D)
-                || (jumpPressed && facingDot > 0.42D && hit.contact().distance() <= 0.42D);
+        boolean deliberateClimb = (forwardPressed && facingDot > 0.56D)
+                || (jumpPressed && facingDot > 0.62D && hit.contact().distance() <= 0.30D);
         if (!deliberateClimb) {
             return;
         }

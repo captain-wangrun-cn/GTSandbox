@@ -141,10 +141,43 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 上肢 2-Bone Arm IK（手肘向前屈 lowerRotX > 0）。
+     * 上肢 2-Bone Arm IK（手肘向前屈 lowerRotX > 0，带完整人体工学肩关节限位与躯干防穿模护栏）：
+     * - 自动识别左臂（shoulderPx.x >= 0）与右臂（shoulderPx.x < 0）；
+     * - 目标位于身体后方或胸腔内部时，自动将其约束至肩外侧/胸前自然可达弧面，绝不向后骨折扭曲或穿透胸腔；
+     * - 严格限定肩关节外展偏航（<= 68°）、跨胸内收偏航（<= 42°）、后伸角（>= -48°）与前举角（<= 158°）。
      */
     public static ArmIKResult solveArm2BoneIK(Vec3 shoulderPx, Vec3 targetPx, double upperLen, double lowerLen) {
-        Vec3 diff = targetPx.subtract(shoulderPx);
+        return solveArm2BoneIK(shoulderPx, targetPx, upperLen, lowerLen, shoulderPx.x >= 0.0D);
+    }
+
+    public static ArmIKResult solveArm2BoneIK(Vec3 shoulderPx, Vec3 targetPx,
+                                              double upperLen, double lowerLen, boolean isLeftArm) {
+        // 1. 躯干防穿模护栏：绝不允许目标点穿越胸腹核心区或从背侧硬折向另一侧
+        double sideSign = isLeftArm ? 1.0D : -1.0D; // 左臂在 +X，右臂在 -X
+        double tx = targetPx.x;
+        double ty = targetPx.y;
+        double tz = targetPx.z;
+
+        // 若目标落在躯干胸腔圆柱内部（|x| < 4.5, z ∈ [-2.6, 2.8], y ∈ [10, 25]），推到胸前或本侧肩外侧
+        if (Math.abs(tx) < 4.4D && tz > -2.6D && tz < 2.8D && ty > 10.0D && ty < 25.0D) {
+            if (tz <= 0.5D) {
+                tz = -2.8D;
+            } else {
+                tx = sideSign * 5.2D;
+            }
+        }
+        // 若目标在身体后方（tz > 1.2），禁止手臂向脊柱/异侧折回穿胸（保持在本侧肩外侧自然微后伸）
+        if (tz > 1.2D) {
+            double minSideX = sideSign * 4.2D;
+            if ((isLeftArm && tx < minSideX) || (!isLeftArm && tx > minSideX)) {
+                tx = minSideX;
+            }
+            // 限制极限后伸深度，避免反向脱臼
+            tz = Math.min(tz, 6.2D);
+        }
+
+        Vec3 safeTarget = new Vec3(tx, ty, tz);
+        Vec3 diff = safeTarget.subtract(shoulderPx);
         double rawDist = diff.length();
         if (rawDist < 1.0E-4D) {
             return ArmIKResult.ZERO;
@@ -154,11 +187,19 @@ public final class GiantessKinematics {
         double maxReach = upperLen + lowerLen - 0.05D;
         double dist = Mth.clamp(rawDist, minReach, maxReach);
 
+        // 2. 肩关节解剖学水平偏航限位（rotY > 0 向右侧 -X 转，rotY < 0 向左侧 +X 转）
+        // 右臂向外最多 +68°、跨胸向内最多 -42°；左臂完全镜像（向外 -68°、向内 +42°）
         double horizDist = Math.hypot(diff.x, diff.z);
         float upperRotYDeg = 0.0F;
         if (horizDist > 1.0E-3D) {
-            upperRotYDeg = (float) Math.toDegrees(Math.atan2(-diff.x, -diff.z));
-            upperRotYDeg = Mth.clamp(upperRotYDeg, -100.0F, 100.0F);
+            float rawRotY = (float) Math.toDegrees(Math.atan2(-diff.x, -diff.z));
+            // 若目标在正后方（|rawRotY| > 115°），将其投影回肩关节外侧自然旋转区而非反手扭转 180°
+            if (Math.abs(rawRotY) > 115.0F) {
+                rawRotY = isLeftArm ? -32.0F : 32.0F;
+            }
+            upperRotYDeg = isLeftArm
+                    ? Mth.clamp(rawRotY, -68.0F, 42.0F)
+                    : Mth.clamp(rawRotY, -42.0F, 68.0F);
         }
 
         double forwardProj = -diff.x * Mth.sin(upperRotYDeg * Mth.DEG_TO_RAD)
@@ -174,8 +215,11 @@ public final class GiantessKinematics {
                 / (2.0D * upperLen * lowerLen), -1.0D, 1.0D);
         float elbowBendDeg = 180.0F - (float) Math.toDegrees(Math.acos(cosBeta));
 
-        float upperRotXDeg = Mth.clamp(baseAngleDeg - alphaDeg, -75.0F, 170.0F);
-        float lowerRotXDeg = Mth.clamp(elbowBendDeg, 4.0F, 145.0F);
+        // 3. 肩关节解剖学俯仰限位：后伸不超过 -48°（跨胸内收时严禁后伸穿胸），前举不超过 +158°
+        boolean crossingInward = isLeftArm ? (upperRotYDeg > 14.0F) : (upperRotYDeg < -14.0F);
+        float minPitchDeg = crossingInward ? -8.0F : -48.0F;
+        float upperRotXDeg = Mth.clamp(baseAngleDeg - alphaDeg, minPitchDeg, 158.0F);
+        float lowerRotXDeg = Mth.clamp(elbowBendDeg, 4.0F, 142.0F);
 
         return new ArmIKResult(upperRotXDeg, upperRotYDeg, lowerRotXDeg);
     }

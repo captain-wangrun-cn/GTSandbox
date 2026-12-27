@@ -43,6 +43,7 @@ import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
 import work.wstudio.gtsandbox.physics.OrientedBox;
@@ -198,6 +199,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     // 服务端状态机与导航目标
     private int grabStateTicks = 0;
     private int grabSubPhase = 0;
+    private int throwWindupTicks = 0;
     private float lockedGrabBodyYaw = 0.0F;
     private boolean pendingPlaceOnShoulder = false;
     private float grabTorsoPitchDeg = 0.0F;
@@ -979,12 +981,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabDestinationWorld = destination;
         this.grabSubPhase = 0;
         this.grabStateTicks = 0;
+        this.throwWindupTicks = 0;
         this.entityData.set(DATA_GRAB_STATE, GRAB_WINDUP_THROW);
     }
 
     /**
-     * 精确 MC 阻力弹道解算（每 tick v=(vx*0.98, (vy-0.08)*0.98, vz*0.98)）：
-     * 双端共用同一函数，确保客户端预览抛物线与服务端实际抛射落点 100% 吻合！
+     * 精确 MC 玩家/生物空气阻力弹道解算（LivingEntity.travel 真实衰减：水平 0.91/tick，垂直 (vy-0.08)*0.98/tick）：
+     * 双端共用同一公式，确保客户端预测金橙抛物线与服务端实际抛出落点 100% 吻合且飞得出去！
      */
     public static Vec3 computeBallisticThrowVelocity(Vec3 start, Vec3 target, float scale) {
         double dx = target.x - start.x;
@@ -992,17 +995,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         double dz = target.z - start.z;
         double horizDist = Math.hypot(dx, dz);
 
-        // 根据水平距离与体型自适应飞行时间（16 ~ 60 ticks），形成舒展流畅的高抛弧线
-        double flightTicks = Mth.clamp(14.0D + horizDist * 0.56D, 16.0D, 60.0D);
-        double dragFactor = 50.0D * (1.0D - Math.pow(0.98D, flightTicks));
-        double vx = dx / dragFactor;
-        double vz = dz / dragFactor;
-        double vy = (dy + 3.92D * (flightTicks - dragFactor)) / dragFactor;
+        // 根据水平距离自适应飞行时间（18 ~ 54 ticks）
+        double flightTicks = Mth.clamp(16.0D + horizDist * 0.44D, 18.0D, 54.0D);
+        // 关键：MC 玩家空中水平阻力为 0.91（几何级数和上限 ~11.11，远小于箭矢的 0.99！）
+        double horizDragFactor = (1.0D - Math.pow(0.91D, flightTicks)) / 0.09D;
+        double vertDragFactor = 50.0D * (1.0D - Math.pow(0.98D, flightTicks));
 
-        // 保底轻扬弧度与安全速度上限
-        vy = Mth.clamp(vy, Math.max(0.38D, 0.25D + scale * 0.008D), 2.55D);
+        double vx = dx / Math.max(1.0D, horizDragFactor);
+        double vz = dz / Math.max(1.0D, horizDragFactor);
+        double vy = (dy + 3.92D * (flightTicks - vertDragFactor)) / Math.max(1.0D, vertDragFactor);
+
+        vy = Mth.clamp(vy, Math.max(0.55D, 0.36D + scale * 0.010D), 2.85D);
         double horizSpeed = Math.hypot(vx, vz);
-        double maxHorizSpeed = Mth.clamp(2.4D + scale * 0.035D, 2.5D, 3.8D);
+        double maxHorizSpeed = Mth.clamp(5.4D + scale * 0.085D, 5.5D, 9.2D);
         if (horizSpeed > maxHorizSpeed && horizSpeed > 1.0E-5D) {
             double k = maxHorizSpeed / horizSpeed;
             vx *= k;
@@ -1061,22 +1066,42 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabDestinationWorld = null;
         this.grabSubPhase = 0;
         Entity grabbed = this.getGrabbedEntity();
+        this.entityData.set(DATA_GRABBED_ID, -1);
+        this.entityData.set(DATA_GRAB_STATE, GRAB_IDLE);
+        this.grabStateTicks = 0;
+        this.throwWindupTicks = 0;
         if (grabbed != null && withThrow) {
-            float power = Mth.clamp(1.2F + this.getGiantessScale() * 0.04F, 1.2F, 2.8F);
+            float power = Mth.clamp(2.6F + this.getGiantessScale() * 0.08F, 2.8F, 5.8F);
             Vec3 look = Vec3.directionFromRotation(0.0F, this.yBodyRot).normalize();
-            grabbed.setDeltaMovement(look.x * power, Math.min(1.6D, 0.9D + this.getGiantessScale() * 0.02D), look.z * power);
-            grabbed.hurtMarked = true;
-            grabbed.fallDistance = 0.0F;
-            this.thrownSafeUuid = grabbed.getUUID();
-            this.thrownSafeTicks = 120;
+            Vec3 launchPos = this.rightGrabAnchorWorld.add(look.scale(1.25D)).add(0.0D, 0.35D, 0.0D);
+            Vec3 launchVel = new Vec3(look.x * power, Math.min(1.85D, 0.95D + this.getGiantessScale() * 0.022D), look.z * power);
+            this.launchEntityWithThrowGrace(grabbed, launchPos, launchVel);
         } else if (grabbed != null) {
             grabbed.setDeltaMovement(Vec3.ZERO);
             grabbed.hurtMarked = true;
             grabbed.fallDistance = 0.0F;
         }
-        this.entityData.set(DATA_GRABBED_ID, -1);
-        this.entityData.set(DATA_GRAB_STATE, GRAB_IDLE);
-        this.grabStateTicks = 0;
+    }
+
+    /**
+     * 安全抛射玩家/实体：清理手掌自身 OBB 碰撞豁免期 + 直推客户端权威初速度包，
+     * 彻底根治抛出瞬间被自己前臂 OBB 挡停或被客户端滞后同步包清零动量导致“飞不出去”！
+     */
+    private void launchEntityWithThrowGrace(Entity target, Vec3 launchPos, Vec3 launchVel) {
+        if (target instanceof Player p && p.getAbilities().flying) {
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+        }
+        GiantessObbCollisionManager.grantThrowGrace(target, this.getId(), 750L);
+        target.setPos(launchPos.x, launchPos.y, launchPos.z);
+        target.setDeltaMovement(launchVel);
+        target.hurtMarked = true;
+        target.fallDistance = 0.0F;
+        this.thrownSafeUuid = target.getUUID();
+        this.thrownSafeTicks = 130;
+        if (target instanceof ServerPlayer sp) {
+            ModNetwork.sendThrowLaunchTo(sp, this.getId(), launchPos, launchVel);
+        }
     }
 
     @Override
@@ -1868,16 +1893,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float targetGrabRoll = 0.0F;
         float targetGrabSquatPx = 0.0F;
         boolean activelyWalkingForGrab = false;
+        boolean deferArmReachForTurn = false;
+        float armReachWeightTarget = 1.0F;
         double ikLerpAlpha = 0.22D;
 
         Vec3 desiredWorld;
 
         if (state == GRAB_REACHING && grabbed != null) {
-            // ==================== 1. 俯身伸手接触抓取（无超时瞬移，必须手真正碰到玩家才算抓到！） ====================
+            // ==================== 1. 先转身面向玩家 -> 再俯身伸手接触抓取（绝不背对玩家反手骨折穿胸！） ====================
             double dx = grabbed.getX() - this.getX();
             double dz = grabbed.getZ() - this.getZ();
             double horizDist = Math.hypot(dx, dz);
             float targetYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
+            float yawErr = Math.abs(Mth.wrapDegrees(targetYaw - this.yBodyRot));
             double comfortableReach = Math.max(4.5D, scale * 0.88D);
             double bendStartDist = Math.max(5.8D, scale * 1.08D);
 
@@ -1892,31 +1920,43 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.setDeltaMovement(curVel.x * 0.45D, curVel.y, curVel.z * 0.45D);
             }
 
-            // 根据目标高度动态计算前倾弯腰角与屈膝微蹲（保证 2x~60x 都能真实俯身触地！）
-            if (horizDist <= bendStartDist) {
-                double relHeight = Mth.clamp((grabbed.getY() + grabbed.getBbHeight() * 0.5D - this.getY()) / Math.max(1.5D, scale * 2.0D), 0.0D, 1.0D);
-                float lowNeed = Mth.clamp((float) ((0.62D - relHeight) / 0.62D), 0.0F, 1.0F);
-                targetGrabPitch = -16.0F - lowNeed * 52.0F;      // 地面目标俯身约 -68°
-                targetGrabSquatPx = -1.2F - lowNeed * 4.4F;      // 同步微微屈膝降低骨盆 -5.6px
-                targetGrabRoll = -lowNeed * 4.5F;                // 右肩微低配合右手下探
-            }
-
-            // 视线自然低头盯着目标玩家
+            // 视线自然先回头看向玩家
             double dyEye = (grabbed.getY() + grabbed.getBbHeight() * 0.5D) - this.getEyeY();
             float pitchToTarget = (float) Mth.clamp(-Math.toDegrees(Math.atan2(dyEye, Math.max(1.0D, horizDist))), -30.0D, 60.0D);
             this.yHeadRot = targetYaw;
             this.setXRot(pitchToTarget);
 
+            // 肢体自然转向就绪度：背对玩家（yawErr > 54°）时先稳稳转过身，绝不反手穿胸伸臂！
+            float reachReady = Mth.clamp((56.0F - yawErr) / 30.0F, 0.0F, 1.0F);
+            if (reachReady <= 0.02F) {
+                deferArmReachForTurn = true;
+                armReachWeightTarget = 0.0F;
+            } else {
+                armReachWeightTarget = reachReady;
+            }
+
+            // 根据目标高度与转向就绪度动态计算前倾弯腰角与屈膝微蹲（保证 2x~60x 都能真实俯身触地！）
+            if (horizDist <= bendStartDist && reachReady > 0.05F) {
+                double relHeight = Mth.clamp((grabbed.getY() + grabbed.getBbHeight() * 0.5D - this.getY()) / Math.max(1.5D, scale * 2.0D), 0.0D, 1.0D);
+                float lowNeed = Mth.clamp((float) ((0.62D - relHeight) / 0.62D), 0.0F, 1.0F);
+                targetGrabPitch = (-16.0F - lowNeed * 52.0F) * reachReady;
+                targetGrabSquatPx = (-1.2F - lowNeed * 4.4F) * reachReady;
+                targetGrabRoll = (-lowNeed * 4.5F) * reachReady;
+            }
+
             Vec3 shoulderWorld = GiantessKinematics.modelPxToWorld(this, -5.5D, 23.0D + basePelvisPx, 0.0D);
             Vec3 rawTarget = grabbed.position().add(0.0D, grabbed.getBbHeight() * 0.48D, 0.0D);
-            desiredWorld = GiantessKinematics.computeObstacleAwareTarget(this.level(), this, shoulderWorld, rawTarget);
+            desiredWorld = deferArmReachForTurn
+                    ? GiantessKinematics.modelPxToWorld(this, -5.5D, 14.0D + basePelvisPx, -2.5D)
+                    : GiantessKinematics.computeObstacleAwareTarget(this.level(), this, shoulderWorld, rawTarget);
             ikLerpAlpha = 0.28D;
 
-            // 真实手掌接触判定（绝不强行瞬移抓取！）
+            // 真实手掌接触判定（仅在已转过身并伸手后生效，绝不强行瞬移或用后背误抓！）
             double contactRadius = Mth.clamp(scale * 0.14D + 0.95D, 1.55D, 4.2D);
             double handDist = this.rightGrabAnchorWorld.distanceTo(rawTarget);
-            boolean handTouched = handDist <= contactRadius
-                    || grabbed.getBoundingBox().inflate(contactRadius * 0.55D).contains(this.rightGrabAnchorWorld);
+            boolean handTouched = reachReady >= 0.45F
+                    && (handDist <= contactRadius
+                    || grabbed.getBoundingBox().inflate(contactRadius * 0.55D).contains(this.rightGrabAnchorWorld));
 
             if (handTouched && this.grabStateTicks >= 4) {
                 this.lockedGrabBodyYaw = this.yBodyRot;
@@ -1933,7 +1973,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.grabStateTicks = 0;
                 this.grabSubPhase = 0;
             } else if (this.grabStateTicks >= 260) {
-                // 长时间完全够不到（如玩家飞走/躲入狭缝），礼貌放弃并直起身
                 if (grabbed instanceof Player p) {
                     p.displayClientMessage(Component.literal("§7[GTSandbox] 她没能碰到你，收回了手。"), true);
                 }
@@ -2012,64 +2051,75 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 }
             }
         } else if (state == GRAB_WINDUP_THROW && this.grabDestinationWorld != null) {
-            // ==================== 4. 转身蓄力后拉 -> 挥臂弹道投掷向指定地点 ====================
+            // ==================== 4. 先转身正对目标方向 -> 蓄力后拉 -> 挥臂弹道抛射 ====================
             Vec3 dest = this.grabDestinationWorld;
             double dx = dest.x - this.getX();
             double dz = dest.z - this.getZ();
             float throwYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
+            float throwYawErr = Math.abs(Mth.wrapDegrees(throwYaw - this.yBodyRot));
             this.lockedGrabBodyYaw = throwYaw;
             this.yHeadRot = throwYaw;
             this.setXRot(6.0F);
 
             if (this.grabSubPhase == 0) {
-                if (this.grabStateTicks <= 18) {
-                    // 蓄力后拉阶段（0..18 ticks）：躯干后仰侧拧，右手高举拉向肩后蓄势
-                    float chargeT = Mth.clamp(this.grabStateTicks / 16.0F, 0.0F, 1.0F);
-                    targetGrabPitch = 14.0F * chargeT;
-                    targetGrabRoll = -10.0F * chargeT;
-                    targetGrabSquatPx = -1.4F * chargeT;
-                    // 左臂向前微指保持重心与瞄准感
-                    this.desiredLeftArmWalkX = Mth.lerp(chargeT, this.desiredLeftArmWalkX, 46.0F);
-                    this.desiredLeftArmWalkZ = Mth.lerp(chargeT, this.desiredLeftArmWalkZ, -14.0F);
-
-                    Vec3 backPx = GiantessKinematics.rotateAroundPelvis(
-                            new Vec3(-8.4D, 25.2D + basePelvisPx, 6.8D),
+                // 若目标在身后，先稳稳转过身（最多等待 26 ticks）再开始蓄力后拉，杜绝背身反手丢！
+                if (this.throwWindupTicks == 0 && throwYawErr > 38.0F && this.grabStateTicks < 26) {
+                    Vec3 holdPx = GiantessKinematics.rotateAroundPelvis(
+                            new Vec3(-2.4D, 22.8D + basePelvisPx, -7.4D),
                             12.0D + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
                             .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
-                    desiredWorld = GiantessKinematics.modelPxToWorld(this, backPx);
-                    ikLerpAlpha = 0.28D;
+                    desiredWorld = GiantessKinematics.modelPxToWorld(this, holdPx);
+                    ikLerpAlpha = 0.24D;
                 } else {
-                    // 爆发前挥阶段（19..24 ticks）：躯干前压，右手迅猛向前甩出
-                    targetGrabPitch = -22.0F;
-                    targetGrabRoll = 7.0F;
-                    targetGrabSquatPx = -1.6F;
-                    Vec3 whipPx = GiantessKinematics.rotateAroundPelvis(
-                            new Vec3(-3.4D, 25.8D + basePelvisPx, -11.5D),
-                            12.0D + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
-                            .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
-                    desiredWorld = GiantessKinematics.modelPxToWorld(this, whipPx);
-                    ikLerpAlpha = 0.58D;
+                    this.throwWindupTicks++;
+                    if (this.throwWindupTicks <= 17) {
+                        // 蓄力后拉阶段（1..17 ticks）：躯干后仰侧拧，右手沿肩外侧高举拉向斜后方蓄势
+                        float chargeT = Mth.clamp(this.throwWindupTicks / 15.0F, 0.0F, 1.0F);
+                        targetGrabPitch = 14.0F * chargeT;
+                        targetGrabRoll = -10.0F * chargeT;
+                        targetGrabSquatPx = -1.4F * chargeT;
+                        this.desiredLeftArmWalkX = Mth.lerp(chargeT, this.desiredLeftArmWalkX, 46.0F);
+                        this.desiredLeftArmWalkZ = Mth.lerp(chargeT, this.desiredLeftArmWalkZ, -14.0F);
 
-                    if (this.grabStateTicks >= 23 && grabbed != null) {
-                        // 精准弹道发射（与客户端预览抛物线公式 100% 同源！）
-                        Vec3 launchPos = this.rightGrabAnchorWorld.add(0.0D, 0.25D, 0.0D);
-                        Vec3 launchVel = computeBallisticThrowVelocity(launchPos, dest, scale);
-                        grabbed.setPos(launchPos.x, launchPos.y, launchPos.z);
-                        grabbed.setDeltaMovement(launchVel);
-                        grabbed.hurtMarked = true;
-                        grabbed.fallDistance = 0.0F;
-                        this.thrownSafeUuid = grabbed.getUUID();
-                        this.thrownSafeTicks = 130;
-                        if (grabbed instanceof Player p) {
-                            p.displayClientMessage(Component.literal("§6[GTSandbox] 呼——她蓄力将你抛向了指定方向！"), true);
+                        Vec3 backPx = GiantessKinematics.rotateAroundPelvis(
+                                new Vec3(-8.8D, 25.4D + basePelvisPx, 5.2D),
+                                12.0D + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
+                                .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
+                        desiredWorld = GiantessKinematics.modelPxToWorld(this, backPx);
+                        ikLerpAlpha = 0.28D;
+                    } else {
+                        // 爆发前挥阶段（18..22 ticks）：躯干前压，右手迅猛向前甩出
+                        targetGrabPitch = -22.0F;
+                        targetGrabRoll = 7.0F;
+                        targetGrabSquatPx = -1.6F;
+                        Vec3 whipPx = GiantessKinematics.rotateAroundPelvis(
+                                new Vec3(-3.8D, 25.8D + basePelvisPx, -11.5D),
+                                12.0D + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
+                                .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
+                        desiredWorld = GiantessKinematics.modelPxToWorld(this, whipPx);
+                        ikLerpAlpha = 0.58D;
+
+                        if (this.throwWindupTicks >= 22 && grabbed != null) {
+                            // 先解除抓取绑定，再带 OBB 豁免与客户端直推包全动量发射（绝不撞手臂、绝不被清零！）
+                            Vec3 rawLaunch = this.rightGrabAnchorWorld.add(0.0D, 0.35D, 0.0D);
+                            Vec3 launchVel = computeBallisticThrowVelocity(rawLaunch, dest, scale);
+                            Vec3 launchDir = launchVel.lengthSqr() > 1.0E-5D
+                                    ? launchVel.normalize()
+                                    : Vec3.directionFromRotation(0.0F, throwYaw);
+                            Vec3 clearLaunchPos = rawLaunch.add(launchDir.scale(1.25D));
+
+                            this.entityData.set(DATA_GRABBED_ID, -1);
+                            this.launchEntityWithThrowGrace(grabbed, clearLaunchPos, launchVel);
+
+                            if (grabbed instanceof Player p) {
+                                p.displayClientMessage(Component.literal("§6[GTSandbox] 呼——她蓄力将你抛向了指定方向！"), true);
+                            }
+                            this.level().playSound(null, clearLaunchPos.x, clearLaunchPos.y, clearLaunchPos.z,
+                                    SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.NEUTRAL,
+                                    Mth.clamp(scale * 0.16F, 1.0F, 6.0F), 0.65F);
+                            this.grabSubPhase = 1;
+                            this.grabStateTicks = 0;
                         }
-                        // 播放清脆破风挥臂声
-                        this.level().playSound(null, launchPos.x, launchPos.y, launchPos.z,
-                                SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.NEUTRAL,
-                                Mth.clamp(scale * 0.16F, 1.0F, 6.0F), 0.65F);
-                        this.entityData.set(DATA_GRABBED_ID, -1);
-                        this.grabSubPhase = 1;
-                        this.grabStateTicks = 0;
                     }
                 }
             } else {
@@ -2141,6 +2191,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         // 平滑叠加抓取俯身弯腰 / 屈膝微蹲（双脚始终钉死在地面方块上，膝盖真实弯曲！）
         this.applyGrabBodyLean(targetGrabPitch, targetGrabRoll, targetGrabSquatPx, activelyWalkingForGrab);
 
+        if (deferArmReachForTurn) {
+            this.desiredRightArmIkWeight = Mth.lerp(0.25F, this.desiredRightArmIkWeight, 0.0F);
+            if (this.desiredRightArmIkWeight < 0.01F) {
+                this.desiredRightArmIkWeight = 0.0F;
+            }
+            return;
+        }
+
         double effectivePelvisPx = this.getPelvisOffsetPx();
         if (this.smoothedIkTargetWorld == null) {
             this.smoothedIkTargetWorld = desiredWorld;
@@ -2154,9 +2212,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         Vec3 targetInTorso = GiantessKinematics.inverseRotateAroundPelvis(
                 targetPxUnshifted, pelvisPivotY, this.getTorsoPitchDeg(), this.getTorsoRollDeg());
         GiantessKinematics.ArmIKResult ik = GiantessKinematics.solveArm2BoneIK(
-                new Vec3(-5.5D, 23.0D + effectivePelvisPx, 0.0D), targetInTorso, 5.0D, 6.0D);
+                new Vec3(-5.5D, 23.0D + effectivePelvisPx, 0.0D), targetInTorso, 5.0D, 6.0D, false);
 
-        this.desiredRightArmIkWeight = Mth.lerp(0.32F, this.desiredRightArmIkWeight, 1.0F);
+        this.desiredRightArmIkWeight = Mth.lerp(0.30F, this.desiredRightArmIkWeight, armReachWeightTarget);
         this.desiredRightArmIkX = ik.upperRotXDeg();
         this.desiredRightArmIkY = ik.upperRotYDeg();
         this.desiredRightArmIkLowX = ik.lowerRotXDeg();
@@ -2233,7 +2291,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return;
         }
         Entity grabbed = this.getGrabbedEntity();
-        if (grabbed == null || !grabbed.isAlive()) {
+        if (grabbed == null || !grabbed.isAlive() || GiantessObbCollisionManager.isInThrowGrace(grabbed, this.getId())) {
             return;
         }
 
