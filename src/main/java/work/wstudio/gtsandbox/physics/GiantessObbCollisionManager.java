@@ -35,9 +35,12 @@ public final class GiantessObbCollisionManager {
     private record ThrowGrace(int giantessEntityId, long expireMs) {
     }
 
-    /** 记录各实体上次稳稳站立在巨娘身上的时刻（滞回判定：已站在身上享宽容防抖，路过/下坠绝不吃半空缓降！） */
-    private static final Map<UUID, Long> CLIENT_STANDING_MS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> SERVER_STANDING_MS = new ConcurrentHashMap<>();
+    private record StandingState(int giantessEntityId, long lastStandMs) {
+    }
+
+    /** 记录各实体上次稳稳站立在某巨大娘身上的时刻与实体ID（滞回判定：已站在身上享宽容防抖，路过/下坠绝不吃半空缓降！） */
+    private static final Map<UUID, StandingState> CLIENT_STANDING = new ConcurrentHashMap<>();
+    private static final Map<UUID, StandingState> SERVER_STANDING = new ConcurrentHashMap<>();
     /** 抛飞出手的短暂自身 OBB 碰撞豁免期，确保甩出的玩家绝不撞到巨娘自己的前臂/手掌被当场截停！ */
     private static final Map<UUID, ThrowGrace> CLIENT_THROW_GRACE = new ConcurrentHashMap<>();
     private static final Map<UUID, ThrowGrace> SERVER_THROW_GRACE = new ConcurrentHashMap<>();
@@ -52,10 +55,10 @@ public final class GiantessObbCollisionManager {
         ThrowGrace grace = new ThrowGrace(giantessEntityId, System.currentTimeMillis() + durationMs);
         if (entity.level().isClientSide) {
             CLIENT_THROW_GRACE.put(entity.getUUID(), grace);
-            CLIENT_STANDING_MS.remove(entity.getUUID());
+            CLIENT_STANDING.remove(entity.getUUID());
         } else {
             SERVER_THROW_GRACE.put(entity.getUUID(), grace);
-            SERVER_STANDING_MS.remove(entity.getUUID());
+            SERVER_STANDING.remove(entity.getUUID());
         }
     }
 
@@ -112,7 +115,8 @@ public final class GiantessObbCollisionManager {
      */
     public static Vec3 collideWithGiantessObbs(Entity entity, AABB startBox, Vec3 resolvedMove) {
         if (entity == null || entity.noPhysics
-                || entity instanceof GiantessDummyEntity) {
+                || entity instanceof GiantessDummyEntity
+                || (entity instanceof Player p && BodyClimbStateRegistry.isClimbing(p))) {
             return resolvedMove;
         }
         Level level = entity.level();
@@ -122,7 +126,7 @@ public final class GiantessObbCollisionManager {
 
         // 先快速扫描附近是否存在巨大娘（绝大多数 tick 附近无巨娘时开销近似 0）
         AABB movedBox = startBox.move(resolvedMove);
-        AABB queryArea = startBox.minmax(movedBox).inflate(8.0D);
+        AABB queryArea = startBox.minmax(movedBox).inflate(0.5D);
         List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
                 GiantessDummyEntity.class,
                 queryArea.inflate(48.0D),
@@ -137,8 +141,16 @@ public final class GiantessObbCollisionManager {
         int subSteps = Mth.clamp((int) Math.ceil(moveLen / 0.28D), 1, 6);
         Vec3 stepVec = resolvedMove.scale(1.0D / subSteps);
         double maxStepUp = Math.max(0.60D, entity.maxUpStep() + 0.12D);
+        boolean isFlying = entity instanceof Player p && p.getAbilities().flying;
+        // 使用整 tick 垂直位移判断是否处于下坠（避免 subSteps 稀释导致斜向下落误判为非下落！）
+        boolean fallingFast = resolvedMove.y < -0.10D;
+        double horizMoveSq = resolvedMove.x * resolvedMove.x + resolvedMove.z * resolvedMove.z;
 
         AABB curBox = startBox;
+        boolean anyCollision = false;
+        boolean modifiedX = false;
+        boolean modifiedY = false;
+        boolean modifiedZ = false;
         boolean touchedStandableSurface = false;
 
         for (int s = 0; s < subSteps; s++) {
@@ -165,30 +177,57 @@ public final class GiantessObbCollisionManager {
                             continue;
                         }
                         anyHit = true;
+                        anyCollision = true;
 
-                        // 斜面/低台阶平滑走上去逻辑（仅在非明显下坠时启用，避免路过/下落蹭到斜侧面触发“缓降”粘滞）
-                        boolean fallingFast = stepVec.y < -0.10D;
+                        // 斜面/低台阶平滑走上去逻辑（仅在非飞行、非明显下坠时启用，避免路过/下落蹭到斜侧面触发“缓降”粘滞）
                         if (contact.standable()) {
                             touchedStandableSurface = true;
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
-                            if (!fallingFast && !Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
+                            if (!isFlying && !fallingFast && !Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
+                                modifiedY = true;
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                 curBox = curBox.move(push);
+                                if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
+                                if (Math.abs(push.y) > 1.0E-9D) modifiedY = true;
+                                if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
                             }
                         } else {
-                            // 仅在玩家有明确水平移动且未处于下落状态时，才温和自动踏上低矮棱边
-                            double horizStepSq = stepVec.x * stepVec.x + stepVec.z * stepVec.z;
+                            // 仅在玩家有明确水平移动且未处于下落/飞行状态时，才温和自动踏上低矮棱边
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
-                            if (!fallingFast && horizStepSq > 1.0E-5D
-                                    && stepVec.y <= 0.08D
+                            if (!isFlying && !fallingFast && horizMoveSq > 1.0E-5D
+                                    && resolvedMove.y <= 0.08D
                                     && !Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp) {
                                 touchedStandableSurface = true;
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
+                                modifiedY = true;
+                            } else if (contact.normal().y > 0.0D && resolvedMove.y < 0.0D) {
+                                // 下坠擦碰非站立陡斜壁（normal.y ∈ (0, 0.52]）时，仅沿水平方向推离，
+                                // 绝不施加伪 +Y 托举触发原版 Entity.move 的 verticalCollision/onGround 导致反复清零 vy（缓降）！
+                                double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+                                if (horizLen > 1.0E-4D) {
+                                    double pushDist = (contact.depth() / horizLen) + 1.0E-4D;
+                                    Vec3 push = new Vec3(
+                                            (contact.normal().x / horizLen) * pushDist,
+                                            0.0D,
+                                            (contact.normal().z / horizLen) * pushDist);
+                                    curBox = curBox.move(push);
+                                    if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
+                                    if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
+                                } else {
+                                    Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
+                                    curBox = curBox.move(push);
+                                    if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
+                                    if (Math.abs(push.y) > 1.0E-9D) modifiedY = true;
+                                    if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
+                                }
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                 curBox = curBox.move(push);
+                                if (Math.abs(push.x) > 1.0E-9D) modifiedX = true;
+                                if (Math.abs(push.y) > 1.0E-9D) modifiedY = true;
+                                if (Math.abs(push.z) > 1.0E-9D) modifiedZ = true;
                             }
                         }
                     }
@@ -199,11 +238,17 @@ public final class GiantessObbCollisionManager {
             }
         }
 
-        // 若实体正稳踩在可站立 OBB 斜面/顶面上，确保返回位移使原版 Entity.move 正确识别 onGround 与零摔伤
-        double finalDx = curBox.minX - startBox.minX;
-        double finalDy = curBox.minY - startBox.minY;
-        double finalDz = curBox.minZ - startBox.minZ;
-        if (touchedStandableSurface && resolvedMove.y < 0.0D && finalDy >= resolvedMove.y + 1.0E-4D) {
+        // 零碰撞时严格原样返回原引用：杜绝浮点加减误差导致原版 Entity.move 精确 != 比较误判 verticalCollision/onGround（半空缓降！），
+        // 同时确保不对原版及其他模组的飞行/鞘翅/跳跃/摔伤物理产生任何副作用！
+        if (!anyCollision) {
+            return resolvedMove;
+        }
+
+        // 仅在真正被修改的轴上返回新分量，未修改的轴位级原样保留（例如擦撞垂直侧壁时绝不改变 Y 位移！）
+        double finalDx = modifiedX ? (curBox.minX - startBox.minX) : resolvedMove.x;
+        double finalDy = modifiedY ? (curBox.minY - startBox.minY) : resolvedMove.y;
+        double finalDz = modifiedZ ? (curBox.minZ - startBox.minZ) : resolvedMove.z;
+        if (touchedStandableSurface && modifiedY && resolvedMove.y < 0.0D && finalDy >= resolvedMove.y + 1.0E-4D) {
             entity.fallDistance = 0.0F;
         }
         return new Vec3(finalDx, finalDy, finalDz);
@@ -241,23 +286,26 @@ public final class GiantessObbCollisionManager {
         boolean playerOnShoulder = false;
         boolean playerOnBody = false;
 
-        Map<UUID, Long> standingMap = level.isClientSide ? CLIENT_STANDING_MS : SERVER_STANDING_MS;
+        Map<UUID, StandingState> standingMap = level.isClientSide ? CLIENT_STANDING : SERVER_STANDING;
         long nowMs = System.currentTimeMillis();
+        int giantessId = giantess.getId();
 
         for (Entity entity : nearby) {
-            if (isInThrowGrace(entity, giantess.getId())) {
+            if (isInThrowGrace(entity, giantessId)) {
                 continue;
             }
             // 创造模式飞行中或正在攀爬巨娘身体时，绝不触发地面携带/吸附（彻底消灭飞过她身旁被吸住的粘滞感！）
             if (entity instanceof Player player) {
                 if (player.getAbilities().flying || player.isSpectator() || BodyClimbStateRegistry.isClimbing(player)) {
-                    standingMap.remove(player.getUUID());
+                    clearStandingIfOwned(standingMap, player.getUUID(), giantessId);
                     continue;
                 }
             }
 
-            Long prevStandMs = standingMap.get(entity.getUUID());
-            boolean wasStanding = prevStandMs != null && (nowMs - prevStandMs) <= 220L;
+            StandingState prevStand = standingMap.get(entity.getUUID());
+            boolean wasStanding = prevStand != null
+                    && prevStand.giantessEntityId() == giantessId
+                    && (nowMs - prevStand.lastStandMs()) <= 220L;
             // 滞回探测半径：已经站在她身上的玩家享受完整防抖大容差；刚路过/空中经过的玩家必须脚底真正触面（<= 0.08 格）！
             double effectiveMargin = wasStanding ? detectMargin : 0.08D;
 
@@ -282,6 +330,8 @@ public final class GiantessObbCollisionManager {
             }
 
             if (bestIdx < 0) {
+                // 已经离开本巨娘承托面：立即撤销站立滞回标记，防止跳离/走下边缘后 220ms 内再次靠近被大容差吸附！
+                clearStandingIfOwned(standingMap, entity.getUUID(), giantessId);
                 continue;
             }
 
@@ -291,7 +341,7 @@ public final class GiantessObbCollisionManager {
             // 若玩家正在主动向上起跳（vy > 0.14），立刻释放站立标记与携带让他干脆跳离！
             boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.04D;
             if (activelyJumping) {
-                standingMap.remove(entity.getUUID());
+                clearStandingIfOwned(standingMap, entity.getUUID(), giantessId);
                 continue;
             }
 
@@ -300,8 +350,8 @@ public final class GiantessObbCollisionManager {
                 continue;
             }
 
-            // 标记该实体当前稳稳站在巨娘身上（下一 tick 启用宽容防抖跟踪）
-            standingMap.put(entity.getUUID(), nowMs);
+            // 标记该实体当前稳稳站在本巨娘身上（下一 tick 启用宽容防抖跟踪）
+            standingMap.put(entity.getUUID(), new StandingState(giantessId, nowMs));
 
             if (entity instanceof Player) {
                 playerOnBody = true;
@@ -388,11 +438,25 @@ public final class GiantessObbCollisionManager {
             for (OrientedBox obb : currBoxes) {
                 OrientedBox.SatContact contact = obb.intersectAABB(eBox);
                 if (contact != null && contact.depth() > 0.05D) {
-                    if (contact.standable() && entity.getDeltaMovement().y > -0.25D) {
+                    double vy = entity.getDeltaMovement().y;
+                    if (contact.standable() && vy > -0.25D && vy <= 0.08D) {
                         Vec3 push = new Vec3(0.0D, contact.depth() + 0.01D, 0.0D);
                         entity.move(MoverType.SHULKER, push);
                         entity.fallDistance = 0.0F;
                         entity.setOnGround(true);
+                    } else if (!contact.standable() && contact.normal().y > 0.0D && vy < 0.0D) {
+                        double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+                        if (horizLen > 1.0E-4D) {
+                            double pushDist = (contact.depth() * 0.65D) / horizLen + 0.01D;
+                            Vec3 push = new Vec3(
+                                    (contact.normal().x / horizLen) * pushDist,
+                                    0.0D,
+                                    (contact.normal().z / horizLen) * pushDist);
+                            entity.move(MoverType.SHULKER, push);
+                        } else {
+                            Vec3 push = contact.normal().scale(contact.depth() * 0.65D + 0.01D);
+                            entity.move(MoverType.SHULKER, push);
+                        }
                     } else {
                         Vec3 push = contact.normal().scale(contact.depth() * 0.65D + 0.01D);
                         entity.move(MoverType.SHULKER, push);
@@ -403,6 +467,13 @@ public final class GiantessObbCollisionManager {
         }
 
         return new OccupancyInfo(playerOnHead, playerOnShoulder, playerOnBody);
+    }
+
+    private static void clearStandingIfOwned(Map<UUID, StandingState> standingMap, UUID entityUuid, int giantessId) {
+        StandingState prev = standingMap.get(entityUuid);
+        if (prev != null && prev.giantessEntityId() == giantessId) {
+            standingMap.remove(entityUuid);
+        }
     }
 
     private static void applyCarrierDelta(Entity entity, Vec3 delta) {
