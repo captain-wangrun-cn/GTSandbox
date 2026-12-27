@@ -28,8 +28,8 @@ import java.util.List;
 /**
  * 玩家攀爬巨娘身体系统（旺达与巨像式 3D 旋转 OBB 全身自由攀爬）：
  * <ul>
- *   <li>面向巨娘任意垂面/陡坡部位（小腿、大腿、衣摆、躯干、手臂、脸侧）按 W 贴近即可自然抓附开爬；
- *       从静态巨娘身旁路过不面向她时绝不误触吸附！</li>
+ *   <li>面向巨娘任意垂面/陡坡部位（小腿、大腿、衣摆、躯干、手臂、脸侧）贴近时显示提示，
+ *       双击空格即可自然抓附开爬；从身旁路过不面向她时绝不误触吸附！</li>
  *   <li>支持在巨娘行走、转身、挥手、坐起等动态动作中通过 {@code prevObb -> currObb} 精确局部空间随动携带；</li>
  *   <li>操作直观：W 向上爬（低头看地时顺势向下）/ S 向下爬 / A·D 绕身横移 / Shift 抓稳停驻 /
  *       Ctrl(疾跑键) 加速攀爬 / S+空格 蹬墙跳离 / 爬至肩膀、头顶或手臂顶沿自动优雅翻越站上！</li>
@@ -38,10 +38,13 @@ import java.util.List;
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GiantessBodyClimbManager {
 
-    private static final double LATCH_DETECT_DIST = 0.38D;
+    private static final double LATCH_DETECT_DIST = 0.52D;
     private static final double KEEP_CLIMB_DIST = 0.96D;
     private static final double SURFACE_STANDOFF = 0.40D;
+    private static final double LATCH_FACING_DOT = 0.40D;       // 面向表面最小点积（约 ±66°）
+    private static final long DOUBLE_SPACE_WINDOW_MS = 420L;    // 双击空格开始攀爬时间窗
     private static final long DOUBLE_SHIFT_WINDOW_MS = 420L;    // 双击 Shift 主动松手时间窗
+    private static final int HINT_REFRESH_TICKS = 20;           // 贴近提示刷新间隔（1 秒）
 
     private static boolean climbing = false;
     private static int climbedGiantessId = -1;
@@ -54,6 +57,10 @@ public final class GiantessBodyClimbManager {
     private static float climbSurfaceYaw = 0.0F;
     private static boolean prevShiftDown = false;
     private static long lastShiftTapMs = 0L;
+    private static boolean prevJumpDown = false;
+    private static long lastJumpTapMs = 0L;
+    private static boolean prevFlying = false;
+    private static int hintCooldownTicks = 0;
 
     private GiantessBodyClimbManager() {
     }
@@ -70,6 +77,10 @@ public final class GiantessBodyClimbManager {
         relatchCooldown = 0;
         prevShiftDown = false;
         lastShiftTapMs = 0L;
+        prevJumpDown = false;
+        lastJumpTapMs = 0L;
+        prevFlying = false;
+        hintCooldownTicks = 0;
         BodyClimbStateRegistry.clearClient();
     }
 
@@ -87,20 +98,48 @@ public final class GiantessBodyClimbManager {
         if (relatchCooldown > 0) {
             relatchCooldown--;
         }
+        if (hintCooldownTicks > 0) {
+            hintCooldownTicks--;
+        }
 
-        // 飞行、旁观、乘骑或正被巨娘抓握时，立刻退出攀爬
-        if (player.getAbilities().flying || player.isSpectator() || player.isPassenger() || isHeldByAnyGiantess(mc, player)) {
+        // 旁观、乘骑或正被巨娘抓握时，立刻退出攀爬
+        if (player.isSpectator() || player.isPassenger() || isHeldByAnyGiantess(mc, player)) {
             if (climbing) {
                 stopClimbing(player, 6);
             }
+            resetJumpTapState(player);
+            return;
+        }
+
+        boolean wasFlying = prevFlying;
+        boolean nowFlying = player.getAbilities().flying;
+        prevFlying = nowFlying;
+
+        // 已在飞行中（非本 tick 双击空格刚触发的创造飞行）时直接放行并退出攀爬
+        if (nowFlying && wasFlying) {
+            if (climbing) {
+                stopClimbing(player, 6);
+            }
+            resetJumpTapState(player);
             return;
         }
 
         if (!climbing) {
-            tryStartClimbing(mc, player);
+            tryStartClimbing(mc, player, wasFlying);
         } else {
+            if (nowFlying) {
+                stopClimbing(player, 6);
+                resetJumpTapState(player);
+                return;
+            }
             tickActiveClimbing(mc, player);
         }
+    }
+
+    private static void resetJumpTapState(LocalPlayer player) {
+        prevJumpDown = player.input.jumping;
+        lastJumpTapMs = 0L;
+        hintCooldownTicks = 0;
     }
 
     private static boolean isHeldByAnyGiantess(Minecraft mc, LocalPlayer player) {
@@ -168,44 +207,70 @@ public final class GiantessBodyClimbManager {
         return best;
     }
 
-    private static void tryStartClimbing(Minecraft mc, LocalPlayer player) {
+    private static void tryStartClimbing(Minecraft mc, LocalPlayer player, boolean wasFlying) {
         if (mc.screen != null || relatchCooldown > 0 || player.isShiftKeyDown()
                 || GiantessObbCollisionManager.isInAnyThrowGrace(player)) {
+            prevJumpDown = player.input.jumping;
+            hintCooldownTicks = 0;
             return;
         }
-        boolean forwardPressed = player.input.forwardImpulse > 0.20F;
-        boolean jumpPressed = player.input.jumping;
-        if (!forwardPressed && !jumpPressed) {
-            return;
-        }
-        // 高速坠落擦身时不误粘攀爬（除非主动按住空格抓附）
-        if (player.getDeltaMovement().y < -0.45D && !jumpPressed) {
-            return;
-        }
+
+        boolean jumpDown = player.input.jumping;
+        boolean jumpEdge = jumpDown && !prevJumpDown;
+        prevJumpDown = jumpDown;
 
         Vec3 chestPos = player.position().add(0.0D, player.getBbHeight() * 0.54D, 0.0D);
         BestObbHit hit = findNearestClimbableSurface(mc, chestPos, null, LATCH_DETECT_DIST);
-        if (hit == null) {
+        Vec3 intoWall = null;
+        boolean facingSurface = false;
+        if (hit != null) {
+            Vec3 n = hit.contact().normal();
+            Vec3 horizInto = new Vec3(-n.x, 0.0D, -n.z);
+            double horizLen = horizInto.length();
+            if (horizLen >= 1.0E-4D) {
+                intoWall = horizInto.scale(1.0D / horizLen);
+                Vec3 lookHoriz = Vec3.directionFromRotation(0.0F, player.getYRot());
+                double facingDot = lookHoriz.x * intoWall.x + lookHoriz.z * intoWall.z;
+                facingSurface = facingDot > LATCH_FACING_DOT;
+            }
+        }
+
+        // 贴近且面向可攀爬表面时给出操作提示（只要提示出现，双击空格就能触发）
+        if (hit != null && facingSurface && !wasFlying && !player.getAbilities().flying) {
+            if (hintCooldownTicks <= 0) {
+                player.displayClientMessage(Component.literal("§e[攀爬] §f贴近时双击空格开始攀爬"), true);
+                hintCooldownTicks = HINT_REFRESH_TICKS;
+            }
+        } else {
+            hintCooldownTicks = 0;
+        }
+
+        if (!jumpEdge) {
             return;
         }
 
-        // 必须明确面朝巨娘表面（±54° 窄锥）主动推近，斜向擦身路过绝不误粘！
-        Vec3 n = hit.contact().normal();
-        Vec3 intoWall = new Vec3(-n.x, 0.0D, -n.z);
-        double horizLen = intoWall.length();
-        if (horizLen < 1.0E-4D) {
-            return;
-        }
-        intoWall = intoWall.scale(1.0D / horizLen);
-        Vec3 lookHoriz = Vec3.directionFromRotation(0.0F, player.getYRot());
-        double facingDot = lookHoriz.x * intoWall.x + lookHoriz.z * intoWall.z;
-
-        boolean deliberateClimb = (forwardPressed && facingDot > 0.56D)
-                || (jumpPressed && facingDot > 0.62D && hit.contact().distance() <= 0.30D);
-        if (!deliberateClimb) {
+        long now = System.currentTimeMillis();
+        boolean isDoubleSpace = (now - lastJumpTapMs) <= DOUBLE_SPACE_WINDOW_MS;
+        if (!isDoubleSpace) {
+            lastJumpTapMs = now;
             return;
         }
 
+        // 双击空格：若此刻未贴近且未面向表面，则仅更新时间戳，不误触发
+        if (hit == null || !facingSurface || intoWall == null) {
+            lastJumpTapMs = now;
+            return;
+        }
+
+        // 创造模式下第 2 下空格可能刚切进飞行，这里顺手取消飞行并改为抓附攀爬
+        if (player.getAbilities().flying && !wasFlying) {
+            player.getAbilities().flying = false;
+            player.onUpdateAbilities();
+            prevFlying = false;
+        }
+
+        lastJumpTapMs = 0L;
+        hintCooldownTicks = 0;
         climbing = true;
         climbedGiantessId = hit.giantess().getId();
         climbedPartId = hit.box().partId;
@@ -446,6 +511,7 @@ public final class GiantessBodyClimbManager {
         relatchCooldown = cooldownTicks;
         prevShiftDown = false;
         lastShiftTapMs = 0L;
+        resetJumpTapState(player);
         BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F);
         syncClimbState(player, false);
     }
