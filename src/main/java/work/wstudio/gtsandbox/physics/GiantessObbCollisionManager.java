@@ -118,10 +118,13 @@ public final class GiantessObbCollisionManager {
                                 curBox = curBox.move(push);
                             }
                         } else {
-                            // 侧面轻微蹭到略高于脚底的低矮可站立棱边（<= maxStepUp）时，自动温和踏上顶面！
+                            // 仅在玩家有明确水平移动且未处于明显下落状态时，才温和自动踏上低矮棱边，
+                            // 彻底杜绝玩家从静态巨娘身旁经过/下坠时被侧面挂住产生“缓降”粘滞感！
+                            double horizStepSq = stepVec.x * stepVec.x + stepVec.z * stepVec.z;
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
-                            if (!Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp
-                                    && stepVec.y <= 0.08D) {
+                            if (horizStepSq > 1.0E-5D
+                                    && stepVec.y >= -0.14D && stepVec.y <= 0.08D
+                                    && !Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp) {
                                 touchedStandableSurface = true;
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
                             } else {
@@ -208,6 +211,26 @@ public final class GiantessObbCollisionManager {
             OrientedBox prevObb = prevBoxes.get(bestIdx);
             OrientedBox currObb = currBoxes.get(bestIdx);
 
+            // 区分动态运动 vs 静态停驻：
+            // 当该 OBB 本 tick 几乎静止（例如她原地站立/坐着/趴睡不动）时，收紧判定阈值到紧贴表面（<= 0.10 格），
+            // 绝不在半空 0.5~1.1 格处拦截经过或下坠的玩家并清零垂直速度，彻底消除静态身旁的“缓降力场”！
+            double obbMotionMetric = prevObb.center.distanceToSqr(currObb.center)
+                    + prevObb.axisY.distanceToSqr(currObb.axisY)
+                    + prevObb.axisZ.distanceToSqr(currObb.axisZ);
+            boolean obbMoving = obbMotionMetric > 1.2E-4D;
+
+            // 若玩家正在主动攀爬巨娘身体，则由攀爬控制器独占局部附着与位移，避免重复叠推！
+            if (entity instanceof Player player && BodyClimbStateRegistry.isClimbing(player)) {
+                continue;
+            }
+
+            if (!obbMoving) {
+                // 静态部件：仅在脚底真正贴紧顶面（<= 0.10 格）且并非高速下坠经过时才计入站立占位
+                if (bestGap > 0.10D || entity.getDeltaMovement().y < -0.28D) {
+                    continue;
+                }
+            }
+
             if (entity instanceof Player) {
                 playerOnBody = true;
                 if (currObb.region == OrientedBox.BodyRegion.HEAD) {
@@ -218,12 +241,21 @@ public final class GiantessObbCollisionManager {
             }
 
             // 若玩家正在主动向上起跳（vy > 0.14），立刻释放吸附与携带让他自由跳离！
-            boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.06D;
+            boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.05D;
             if (activelyJumping) {
                 continue;
             }
 
-            // 2. 计算精确 3D 局部空间刚体携带位移（自动包含平移 + 绕转身/低头/挥手的完整 3D 公转！）
+            // 静态部件且玩家已稳站其上时，直接交给原版重力 + OBB 硬碰撞自然承托，不再强行吸附/零速干涉！
+            if (!obbMoving) {
+                if (!level.isClientSide && entity instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    sp.fallDistance = 0.0F;
+                    sp.connection.resetPosition();
+                }
+                continue;
+            }
+
+            // 2. 动态移动/旋转部件：计算精确 3D 局部空间刚体携带位移（自动包含平移 + 绕转身/低头/挥手的完整 3D 公转！）
             Vec3 oldPos = entity.position();
             Vec3 localPos = prevObb.worldToLocal(oldPos);
             Vec3 targetWorld = currObb.localToWorld(localPos);
@@ -233,15 +265,15 @@ public final class GiantessObbCollisionManager {
                 continue;
             }
 
-            // 柔和贴面吸附：防止巨娘奔跑缓冲下沉或走下坡时玩家脚底微悬空导致下 tick 脱钩！
-            double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.42D;
+            // 柔和贴面吸附（仅在 OBB 主动运动时启用，防止巨娘奔跑缓冲下沉或走下坡时玩家脚底微悬空导致脱钩）
+            double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.40D;
             double newTopY = currObb.queryTopSurfaceY(
                     oldPos.x + delta.x, oldPos.z + delta.z,
                     oldPos.y + delta.y - 0.8D, oldPos.y + delta.y + eBox.getYsize() + 0.4D, halfR);
             if (!Double.isNaN(newTopY)) {
                 double expectedY = oldPos.y + delta.y;
                 double snapDiff = newTopY - expectedY;
-                if (snapDiff >= -0.45D && snapDiff <= 0.55D) {
+                if (snapDiff >= -0.35D && snapDiff <= 0.45D) {
                     delta = new Vec3(delta.x, delta.y + snapDiff + 1.0E-3D, delta.z);
                 }
             }
@@ -269,6 +301,9 @@ public final class GiantessObbCollisionManager {
 
         // 4. 补底防穿透保护（仅当未站在承托面上的实体被快速挥动的手臂/腿正面扫入 OBB 内部时柔和推至表面）
         for (Entity entity : nearby) {
+            if (entity instanceof Player p && BodyClimbStateRegistry.isClimbing(p)) {
+                continue;
+            }
             if (entity instanceof Player && !level.isClientSide) {
                 continue;
             }

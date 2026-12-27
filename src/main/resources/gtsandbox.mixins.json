@@ -10,7 +10,8 @@
     "ServerInteractObbMixin"
   ],
   "client": [
-    "EntityRenderDispatcherObbMixin"
+    "EntityRenderDispatcherObbMixin",
+    "HumanoidModelClimbMixin"
   ],
   "injectors": {
     "defaultRequire": 1

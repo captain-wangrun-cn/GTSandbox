@@ -21,6 +21,7 @@ import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.ClientPacketHandler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -102,6 +103,27 @@ public final class ModNetwork {
                 S2CHorizonGiantsPacket::encode,
                 S2CHorizonGiantsPacket::decode,
                 S2CHorizonGiantsPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SGrabAimConfirmPacket.class,
+                C2SGrabAimConfirmPacket::encode,
+                C2SGrabAimConfirmPacket::decode,
+                C2SGrabAimConfirmPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SBodyClimbStatePacket.class,
+                C2SBodyClimbStatePacket::encode,
+                C2SBodyClimbStatePacket::decode,
+                C2SBodyClimbStatePacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                S2CBodyClimbStatePacket.class,
+                S2CBodyClimbStatePacket::encode,
+                S2CBodyClimbStatePacket::decode,
+                S2CBodyClimbStatePacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
@@ -443,6 +465,129 @@ public final class ModNetwork {
                     sendGiantessListTo(player, false);
                 }
             });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端确认【放到目标地点】或【蓄力丢向目标地点】后发往服务端执行。
+     */
+    public record C2SGrabAimConfirmPacket(
+            int giantessEntityId,
+            boolean isThrow,
+            double targetX,
+            double targetY,
+            double targetZ
+    ) {
+        public static void encode(C2SGrabAimConfirmPacket msg, FriendlyByteBuf buf) {
+            buf.writeVarInt(msg.giantessEntityId);
+            buf.writeBoolean(msg.isThrow);
+            buf.writeDouble(msg.targetX);
+            buf.writeDouble(msg.targetY);
+            buf.writeDouble(msg.targetZ);
+        }
+
+        public static C2SGrabAimConfirmPacket decode(FriendlyByteBuf buf) {
+            return new C2SGrabAimConfirmPacket(
+                    buf.readVarInt(),
+                    buf.readBoolean(),
+                    buf.readDouble(),
+                    buf.readDouble(),
+                    buf.readDouble()
+            );
+        }
+
+        public static void handle(C2SGrabAimConfirmPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null) {
+                    return;
+                }
+                Entity ent = player.serverLevel().getEntity(msg.giantessEntityId);
+                if (!(ent instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
+                    return;
+                }
+                if (giantess.getGrabbedEntity() != player || giantess.getGrabState() != GiantessDummyEntity.GRAB_HOLDING) {
+                    return;
+                }
+                Vec3 dest = new Vec3(msg.targetX, msg.targetY, msg.targetZ);
+                if (msg.isThrow) {
+                    giantess.startWindupThrowTo(dest);
+                    player.displayClientMessage(Component.literal("§6[GTSandbox] 她拉臂蓄力，准备将你抛向目标位置..."), true);
+                } else {
+                    giantess.startWalkAndPlaceAt(dest);
+                    player.displayClientMessage(Component.literal(String.format(
+                            "§a[GTSandbox] 她捧着你走向 (%.0f, %.0f, %.0f) 准备温柔放下...",
+                            dest.x, dest.y, dest.z)), true);
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 玩家在巨娘身上攀爬时同步给服务端：清零摔伤、重置滞空防踢计数并广播给周围玩家呈现第三人称攀爬动画。
+     */
+    public record C2SBodyClimbStatePacket(
+            boolean climbing,
+            float phase,
+            float surfaceYawDeg
+    ) {
+        public static void encode(C2SBodyClimbStatePacket msg, FriendlyByteBuf buf) {
+            buf.writeBoolean(msg.climbing);
+            buf.writeFloat(msg.phase);
+            buf.writeFloat(msg.surfaceYawDeg);
+        }
+
+        public static C2SBodyClimbStatePacket decode(FriendlyByteBuf buf) {
+            return new C2SBodyClimbStatePacket(buf.readBoolean(), buf.readFloat(), buf.readFloat());
+        }
+
+        public static void handle(C2SBodyClimbStatePacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null) {
+                    return;
+                }
+                BodyClimbStateRegistry.setServerClimbing(player.getUUID(), msg.climbing);
+                if (msg.climbing) {
+                    player.fallDistance = 0.0F;
+                    player.connection.resetPosition();
+                }
+                CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> player),
+                        new S2CBodyClimbStatePacket(player.getUUID(), msg.climbing, msg.phase, msg.surfaceYawDeg));
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 服务端广播其他玩家的巨娘身体攀爬视觉状态给客户端（用于第三人称与联机攀爬动作同步）。
+     */
+    public record S2CBodyClimbStatePacket(
+            UUID playerUuid,
+            boolean climbing,
+            float phase,
+            float surfaceYawDeg
+    ) {
+        public static void encode(S2CBodyClimbStatePacket msg, FriendlyByteBuf buf) {
+            buf.writeUUID(msg.playerUuid);
+            buf.writeBoolean(msg.climbing);
+            buf.writeFloat(msg.phase);
+            buf.writeFloat(msg.surfaceYawDeg);
+        }
+
+        public static S2CBodyClimbStatePacket decode(FriendlyByteBuf buf) {
+            return new S2CBodyClimbStatePacket(buf.readUUID(), buf.readBoolean(), buf.readFloat(), buf.readFloat());
+        }
+
+        public static void handle(S2CBodyClimbStatePacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> BodyClimbStateRegistry.setClientState(
+                            msg.playerUuid, msg.climbing, msg.phase, msg.surfaceYawDeg)));
             ctx.setPacketHandled(true);
         }
     }

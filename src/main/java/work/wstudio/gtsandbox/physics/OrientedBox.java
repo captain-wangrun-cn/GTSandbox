@@ -44,6 +44,16 @@ public final class OrientedBox {
     ) {
     }
 
+    /**
+     * 世界点到本 OBB 表面的最近接触信息（供玩家攀爬巨娘身体时精准贴面、绕身横移与翻越顶沿）。
+     */
+    public record SurfaceContact(
+            Vec3 surfacePoint, // OBB 表面最近点（世界坐标）
+            Vec3 normal,       // 该表面朝外的单位法线（世界坐标）
+            double distance    // 点到表面的非负距离（点在内部时为 0）
+    ) {
+    }
+
     public OrientedBox(String partId, BodyRegion region,
                        Vec3 center, double hx, double hy, double hz,
                        Vec3 axisX, Vec3 axisY, Vec3 axisZ) {
@@ -121,7 +131,7 @@ public final class OrientedBox {
                 entityBox.minY,
                 (entityBox.minZ + entityBox.maxZ) * 0.5D
         );
-        double halfEntR = Math.max(entityBox.getXsize(), entityBox.getZsize()) * 0.5D + 0.08D;
+        double halfEntR = Math.max(entityBox.getXsize(), entityBox.getZsize()) * 0.42D;
         Vec3 localFoot = this.worldToLocal(footCenter);
 
         double bestGap = Double.NaN;
@@ -377,6 +387,62 @@ public final class OrientedBox {
         double dy = Math.max(0.0D, Math.abs(local.y) - this.hy);
         double dz = Math.max(0.0D, Math.abs(local.z) - this.hz);
         return dx * dx + dy * dy + dz * dz;
+    }
+
+    /**
+     * 计算世界空间任意点到本旋转 OBB 表面的最近点、外法线与距离（超出 {@code maxDistance} 快速返回 null）。
+     */
+    @Nullable
+    public SurfaceContact queryClosestSurface(Vec3 point, double maxDistance) {
+        if (!this.broadPhase.inflate(maxDistance + 0.15D).contains(point)) {
+            return null;
+        }
+        Vec3 local = this.worldToLocal(point);
+        double cx = Mth.clamp(local.x, -this.hx, this.hx);
+        double cy = Mth.clamp(local.y, -this.hy, this.hy);
+        double cz = Mth.clamp(local.z, -this.hz, this.hz);
+
+        double ox = local.x - cx;
+        double oy = local.y - cy;
+        double oz = local.z - cz;
+        double distSq = ox * ox + oy * oy + oz * oz;
+        if (distSq > maxDistance * maxDistance) {
+            return null;
+        }
+
+        Vec3 localNormal;
+        double dist;
+        if (distSq > 1.0E-8D) {
+            dist = Math.sqrt(distSq);
+            localNormal = new Vec3(ox / dist, oy / dist, oz / dist);
+        } else {
+            // 点已略微进入 OBB 内部：投影到最近的 6 个面之一并取该面外法线
+            dist = 0.0D;
+            double penX = this.hx - Math.abs(local.x);
+            double penY = this.hy - Math.abs(local.y);
+            double penZ = this.hz - Math.abs(local.z);
+            if (penX <= penY && penX <= penZ) {
+                double s = local.x >= 0.0D ? 1.0D : -1.0D;
+                cx = s * this.hx;
+                localNormal = new Vec3(s, 0.0D, 0.0D);
+            } else if (penY <= penZ) {
+                double s = local.y >= 0.0D ? 1.0D : -1.0D;
+                cy = s * this.hy;
+                localNormal = new Vec3(0.0D, s, 0.0D);
+            } else {
+                double s = local.z >= 0.0D ? 1.0D : -1.0D;
+                cz = s * this.hz;
+                localNormal = new Vec3(0.0D, 0.0D, s);
+            }
+        }
+
+        Vec3 surfaceWorld = this.localToWorld(new Vec3(cx, cy, cz));
+        Vec3 normalWorld = new Vec3(
+                this.axisX.x * localNormal.x + this.axisY.x * localNormal.y + this.axisZ.x * localNormal.z,
+                this.axisX.y * localNormal.x + this.axisY.y * localNormal.y + this.axisZ.y * localNormal.z,
+                this.axisX.z * localNormal.x + this.axisY.z * localNormal.y + this.axisZ.z * localNormal.z
+        ).normalize();
+        return new SurfaceContact(surfaceWorld, normalWorld, dist);
     }
 
     /**

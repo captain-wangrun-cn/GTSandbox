@@ -13,6 +13,9 @@
     },
     "work/wstudio/gtsandbox/mixin/EntityRenderDispatcherObbMixin": {
       "renderHitbox(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;F)V": "m_114441_(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;F)V"
+    },
+    "work/wstudio/gtsandbox/mixin/HumanoidModelClimbMixin": {
+      "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V": "m_6973_(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V"
     }
   },
   "data": {
@@ -30,6 +33,9 @@
       },
       "work/wstudio/gtsandbox/mixin/EntityRenderDispatcherObbMixin": {
         "renderHitbox(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;F)V": "m_114441_(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;F)V"
+      },
+      "work/wstudio/gtsandbox/mixin/HumanoidModelClimbMixin": {
+        "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V": "m_6973_(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V"
       }
     }
   }
