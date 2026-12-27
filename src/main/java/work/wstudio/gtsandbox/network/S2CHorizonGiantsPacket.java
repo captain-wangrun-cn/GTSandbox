@@ -73,7 +73,7 @@ public record S2CHorizonGiantsPacket(List<HorizonGiantSnapshot> giants) {
                 buf.writeByte(PRESET_ID_ANIME);
             } else {
                 buf.writeByte(PRESET_ID_CUSTOM);
-                buf.writeUtf(this.modelPreset, 32);
+                buf.writeUtf(this.modelPreset, 128);
             }
 
             buf.writeShort(Mth.clamp(Math.round(this.legSwingRad * SWING_RAD_QUANT), Short.MIN_VALUE, Short.MAX_VALUE));
@@ -94,7 +94,7 @@ public record S2CHorizonGiantsPacket(List<HorizonGiantSnapshot> giants) {
             int presetId = buf.readUnsignedByte();
             String modelPreset = switch (presetId) {
                 case PRESET_ID_ANIME -> GiantessDummyEntity.MODEL_ANIME;
-                case PRESET_ID_CUSTOM -> buf.readUtf(32);
+                case PRESET_ID_CUSTOM -> buf.readUtf(128);
                 default -> GiantessDummyEntity.MODEL_DUMMY;
             };
 

@@ -1,15 +1,39 @@
 package work.wstudio.gtsandbox.client.model;
 
+import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.core.animatable.model.CoreGeoBone;
+import software.bernie.geckolib.core.animation.Animation;
 import software.bernie.geckolib.core.animation.AnimationState;
+import software.bernie.geckolib.core.state.BoneSnapshot;
 import software.bernie.geckolib.model.GeoModel;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessClientPoseSmoother;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.model.GiantessBoneSlot;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
+import work.wstudio.gtsandbox.model.ModelAlignmentMetrics;
+import work.wstudio.gtsandbox.network.ModNetwork;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 巨大娘统一 GeckoLib 模型驱动器：
+ * <ul>
+ *   <li>无缝支持内置体素白模、内置秦弦精模，以及 {@code data/gtsandbox/models/} 热加载的任意外置模型包；</li>
+ *   <li>通过 {@link SkeletonRigProfile} 自动重映射 14 根核心 IK 骨与 11 根次级物理骨；</li>
+ *   <li>对单段四肢外置模型自动启用「等效 2-Bone IK 弦角折叠补偿」，对无独立骨盆/非嵌套兄弟骨自动启用偏移补偿，
+ *       确保视觉动作与 12 块 3D OBB 碰撞箱和抓取锚点严格对齐。</li>
+ * </ul>
+ */
 public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     private static final ResourceLocation DUMMY_MODEL_RES =
@@ -26,23 +50,93 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     private static final ResourceLocation ANIME_ANIMATION_RES =
             new ResourceLocation(Gtsandbox.MODID, "animations/giantess_anime.animation.json");
 
-    private static boolean isAnimeModel(GiantessDummyEntity animatable) {
-        return animatable != null && GiantessDummyEntity.MODEL_ANIME.equals(animatable.getModelPreset());
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    @Nullable
+    private BakedGeoModel activeBakedModel;
+    @Nullable
+    private String lastLoggedExternalModelId;
+    private final Map<UUID, Long> lastRigSyncTimeMs = new HashMap<>();
+
+    private static String resolveModelId(@Nullable GiantessDummyEntity animatable) {
+        return animatable != null
+                ? GiantessModelCatalog.normalizeModelId(animatable.getModelPreset())
+                : GiantessModelCatalog.DEFAULT_MODEL_ID;
+    }
+
+    private static boolean useBuiltinDummy(String modelId) {
+        return GiantessModelCatalog.MODEL_DUMMY.equals(modelId);
+    }
+
+    /**
+     * 获取当前实体所使用模型的 32px OBB 几何对齐参数（供渲染器施加脚底贴地与身高归一化）。
+     */
+    public ModelAlignmentMetrics getAlignment(@Nullable GiantessDummyEntity animatable) {
+        String modelId = resolveModelId(animatable);
+        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        return provider != null ? provider.getAlignment(modelId) : ModelAlignmentMetrics.IDENTITY;
+    }
+
+    private SkeletonRigProfile resolveRigProfile(@Nullable GiantessDummyEntity animatable) {
+        String modelId = resolveModelId(animatable);
+        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        return provider != null ? provider.getRigProfile(modelId) : SkeletonRigProfile.NATIVE_PROFILE;
     }
 
     @Override
     public ResourceLocation getModelResource(GiantessDummyEntity animatable) {
-        return isAnimeModel(animatable) ? ANIME_MODEL_RES : DUMMY_MODEL_RES;
+        String modelId = resolveModelId(animatable);
+        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        if (provider != null) {
+            return provider.getModelResource(animatable, modelId);
+        }
+        // 未安装对应外置包的联机客户端自动回退为内置动漫精模，绝不崩溃或隐形
+        return useBuiltinDummy(modelId) ? DUMMY_MODEL_RES : ANIME_MODEL_RES;
     }
 
     @Override
     public ResourceLocation getTextureResource(GiantessDummyEntity animatable) {
-        return isAnimeModel(animatable) ? ANIME_TEXTURE_RES : DUMMY_TEXTURE_RES;
+        String modelId = resolveModelId(animatable);
+        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        if (provider != null) {
+            return provider.getTextureResource(animatable, modelId);
+        }
+        return useBuiltinDummy(modelId) ? DUMMY_TEXTURE_RES : ANIME_TEXTURE_RES;
     }
 
     @Override
     public ResourceLocation getAnimationResource(GiantessDummyEntity animatable) {
-        return isAnimeModel(animatable) ? ANIME_ANIMATION_RES : DUMMY_ANIMATION_RES;
+        String modelId = resolveModelId(animatable);
+        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        if (provider != null) {
+            return provider.getAnimationResource(animatable, modelId);
+        }
+        return useBuiltinDummy(modelId) ? DUMMY_ANIMATION_RES : ANIME_ANIMATION_RES;
+    }
+
+    @Override
+    public BakedGeoModel getBakedModel(ResourceLocation location) {
+        BakedGeoModel external = ExternalModelRegistry.getInstance().resolveBakedModelByLocation(location);
+        BakedGeoModel resolved = external != null ? external : super.getBakedModel(location);
+        // 统一追踪当前激活模型，避免外置模型切回内置模型时跳过 AnimationProcessor.setActiveModel
+        if (resolved != this.activeBakedModel) {
+            this.getAnimationProcessor().setActiveModel(resolved);
+            this.activeBakedModel = resolved;
+        }
+        return resolved;
+    }
+
+    @Override
+    public Animation getAnimation(GiantessDummyEntity animatable, String name) {
+        String modelId = resolveModelId(animatable);
+        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        if (provider != null) {
+            Animation externalAnim = provider.resolveAnimation(animatable, modelId, name);
+            if (externalAnim != null) {
+                return externalAnim;
+            }
+        }
+        return super.getAnimation(animatable, name);
     }
 
     @Override
@@ -54,11 +148,52 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         GiantessClientPoseSmoother s = animatable.getClientPoseSmoother();
         s.advanceToRenderFrame(animatable, animationState.getPartialTick());
 
+        SkeletonRigProfile rig = this.resolveRigProfile(animatable);
+        String modelId = resolveModelId(animatable);
+        boolean isExternalModel = (rig != SkeletonRigProfile.NATIVE_PROFILE);
+        boolean preserveRestPose = isExternalModel;
+        ModelAlignmentMetrics align = rig.getAlignment();
+
+        if (isExternalModel && !modelId.equals(this.lastLoggedExternalModelId)) {
+            this.lastLoggedExternalModelId = modelId;
+            LOGGER.info("[GTSandbox][Model] 激活外置模型渲染: {} | {}", modelId, rig.getShortSummary());
+        }
+
+        // 若当前实体的同步 OBB 解剖比例尚未与本地已加载的外置模型比例一致（例如旧存档或热重载后），
+        // 自动补同步一次至服务端，使 12 块 3D OBB 与 2-Bone IK 立刻严丝合缝贴合当前模型轮廓！
+        if (isExternalModel) {
+            GiantessRigProportions desiredProps = rig.getProportions();
+            if (!desiredProps.approxEquals(animatable.getRigProportions())) {
+                long nowMs = System.currentTimeMillis();
+                long prevMs = this.lastRigSyncTimeMs.getOrDefault(animatable.getUUID(), 0L);
+                if (nowMs - prevMs >= 1000L) {
+                    this.lastRigSyncTimeMs.put(animatable.getUUID(), nowMs);
+                    ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SSyncModelRigPacket(
+                            animatable.getUUID(), modelId, desiredProps));
+                }
+            }
+        }
+
+        // 关键防飞走复位：外置模型通常使用无骨骼轨道的 EMPTY_LOOP_ANIMATION，
+        // GeckoLib 不会自动把未受关键帧驱动的骨骼复位回 initialSnapshot；
+        // 若直接用 getPosY()+offset 或 getRotX()+angle，每帧会无限累加把整个人推入地心或甩出视野！
+        if (isExternalModel) {
+            this.resetMappedBonesToInitialSnapshot(rig);
+        }
+
         float torsoPitchDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_PITCH);
         float torsoRollDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_ROLL);
+        // 外置模型经渲染器施加 visualScale 缩放，因此局部像素级骨盆位移需按 1 / visualScale 逆缩放，
+        // 保证最终世界空间中的下蹲、坐姿和重心侧移与 12 块 3D OBB 保持 100% 像素级同高！
+        float invVisualScale = align.visualScale() > 0.05F ? (1.0F / align.visualScale()) : 1.0F;
+        float breathPx = isExternalModel
+                ? Mth.sin((animatable.tickCount + animationState.getPartialTick()) * 0.08F) * 0.08F
+                : 0.0F;
+        float pelvisShiftX = s.get(GiantessClientPoseSmoother.CH_PELVIS_SHIFT_X) * invVisualScale;
+        float pelvisOffsetY = (s.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET) + breathPx) * invVisualScale;
 
         // 1. 头部注视（高精度 32-bit 浮点朝向 + 满帧平滑，彻底消除原版 1.4° 旋转包量化锯齿）与低头看路平滑融合
-        CoreGeoBone head = this.getAnimationProcessor().getBone("head");
+        CoreGeoBone head = this.getSlotBone(rig, GiantessBoneSlot.HEAD);
         if (head != null) {
             float basePitchDeg = -s.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
             float baseYawDeg = -s.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW);
@@ -72,34 +207,79 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
             float finalHeadPitch = Mth.lerp(watchW, basePitchDeg, watchPitchDeg);
             float finalHeadYaw = Mth.lerp(watchW, baseYawDeg, watchYawDeg);
+            float finalHeadRoll = -torsoRollDeg * 0.45F;
 
-            head.setRotX(finalHeadPitch * Mth.DEG_TO_RAD);
-            head.setRotY(finalHeadYaw * Mth.DEG_TO_RAD);
-            head.setRotZ(-torsoRollDeg * 0.45F * Mth.DEG_TO_RAD);
+            // 若外置模型的 head 未嵌套在 torso 下，叠加躯干俯仰与侧倾，避免俯身/坐下时头部悬空脱节
+            if (!rig.isHeadParentedToTorso()) {
+                finalHeadPitch += torsoPitchDeg * 0.65F;
+                finalHeadRoll += torsoRollDeg * 0.65F;
+                applyUnparentedUpperBodyOffset(head, torsoPitchDeg, torsoRollDeg, 12.0F);
+            }
+
+            setBoneRotationDeg(head, finalHeadPitch, finalHeadYaw, finalHeadRoll, preserveRestPose);
         }
 
         // 1.5 猫咪蜷缩睡眠态温柔闭眼（覆盖 idle 眨眼通道，安详合上眼睑）
         if (animatable.areEyesClosed()) {
-            CoreGeoBone eyelids = this.getAnimationProcessor().getBone("eyelids");
+            CoreGeoBone eyelids = this.getSlotBone(rig, GiantessBoneSlot.EYELIDS);
             if (eyelids != null) {
                 eyelids.setPosZ(eyelids.getInitialSnapshot().getOffsetZ() - 0.22F);
                 eyelids.setScaleY(1.0F);
             }
         }
 
-        // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（满帧平滑）
-        CoreGeoBone pelvis = this.getAnimationProcessor().getBone("pelvis");
+        // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（支持无独立骨盆与非嵌套双腿外置模型）
+        CoreGeoBone root = this.getSlotBone(rig, GiantessBoneSlot.ROOT);
+        CoreGeoBone pelvis = this.getSlotBone(rig, GiantessBoneSlot.PELVIS);
+        CoreGeoBone torso = this.getSlotBone(rig, GiantessBoneSlot.TORSO);
+        CoreGeoBone leftLegUpper = this.getSlotBone(rig, GiantessBoneSlot.LEFT_LEG_UPPER);
+        CoreGeoBone rightLegUpper = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_LEG_UPPER);
+        CoreGeoBone leftArmUpper = this.getSlotBone(rig, GiantessBoneSlot.LEFT_ARM_UPPER);
+        CoreGeoBone rightArmUpper = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_ARM_UPPER);
+
         if (pelvis != null) {
-            pelvis.setPosX(pelvis.getPosX() + s.get(GiantessClientPoseSmoother.CH_PELVIS_SHIFT_X));
-            pelvis.setPosY(pelvis.getPosY() + s.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET));
+            addBoneTranslation(pelvis, pelvisShiftX, pelvisOffsetY);
+            if (torso != null && !rig.isTorsoParentedToPelvis()) {
+                addBoneTranslation(torso, pelvisShiftX, pelvisOffsetY);
+            }
+            if (!rig.areLegsParentedToPelvis()) {
+                addBoneTranslation(leftLegUpper, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(rightLegUpper, pelvisShiftX, pelvisOffsetY);
+            }
+            if (head != null && !rig.isHeadParentedToTorso()) {
+                addBoneTranslation(head, pelvisShiftX, pelvisOffsetY);
+            }
+            if (!rig.isLeftArmParentedToTorso()) {
+                addBoneTranslation(leftArmUpper, pelvisShiftX, pelvisOffsetY);
+            }
+            if (!rig.isRightArmParentedToTorso()) {
+                addBoneTranslation(rightArmUpper, pelvisShiftX, pelvisOffsetY);
+            }
+        } else if (root != null) {
+            // 无独立 pelvis 骨但有 root 骨：由 root 整体承接重心起伏与侧移，全身协调不撕裂
+            addBoneTranslation(root, pelvisShiftX, pelvisOffsetY);
+        } else {
+            // 既无 pelvis 也无 root（典型平级 Steve / 旧版 TLM 骨架）：同步施加到全部顶层肢体与躯干
+            addBoneTranslation(torso, pelvisShiftX, pelvisOffsetY);
+            if (!rig.isHeadParentedToTorso()) {
+                addBoneTranslation(head, pelvisShiftX, pelvisOffsetY);
+            }
+            if (!rig.isLeftArmParentedToTorso()) {
+                addBoneTranslation(leftArmUpper, pelvisShiftX, pelvisOffsetY);
+            }
+            if (!rig.isRightArmParentedToTorso()) {
+                addBoneTranslation(rightArmUpper, pelvisShiftX, pelvisOffsetY);
+            }
+            addBoneTranslation(leftLegUpper, pelvisShiftX, pelvisOffsetY);
+            addBoneTranslation(rightLegUpper, pelvisShiftX, pelvisOffsetY);
         }
-        CoreGeoBone torso = this.getAnimationProcessor().getBone("torso");
+
         if (torso != null) {
             torso.setRotX(torso.getRotX() + torsoPitchDeg * Mth.DEG_TO_RAD);
             torso.setRotZ(torso.getRotZ() + torsoRollDeg * Mth.DEG_TO_RAD);
         }
 
-        // 3. 双腿 3D 2-Bone Leg IK（满帧平滑，与 21 碰撞箱精准对齐）
+        // 3. 双腿 3D 2-Bone Leg IK（满帧平滑，严格使用绝对 IK 角度，与 14 块 OBB 0.00° 误差同构）
         float lLegX = s.get(GiantessClientPoseSmoother.CH_L_LEG_UP_X);
         float lLegY = s.get(GiantessClientPoseSmoother.CH_L_LEG_UP_Y);
         float lLegZ = s.get(GiantessClientPoseSmoother.CH_L_LEG_UP_Z);
@@ -110,118 +290,239 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         float rLegZ = s.get(GiantessClientPoseSmoother.CH_R_LEG_UP_Z);
         float rLegLowX = s.get(GiantessClientPoseSmoother.CH_R_LEG_LOW_X);
 
-        CoreGeoBone leftLegUpper = this.getAnimationProcessor().getBone("left_leg_upper");
-        CoreGeoBone leftLegLower = this.getAnimationProcessor().getBone("left_leg_lower");
+        CoreGeoBone leftLegLower = this.getSlotBone(rig, GiantessBoneSlot.LEFT_LEG_LOWER);
         if (leftLegUpper != null) {
-            leftLegUpper.setRotX(lLegX * Mth.DEG_TO_RAD);
-            leftLegUpper.setRotY(-lLegY * Mth.DEG_TO_RAD);
-            leftLegUpper.setRotZ(lLegZ * Mth.DEG_TO_RAD);
+            float appliedLeftLegX = (leftLegLower != null)
+                    ? lLegX
+                    : computeSingleSegmentPitchDeg(lLegX, lLegLowX, align.legUpperLenPx(), align.legLowerLenPx());
+            setBoneRotationDeg(leftLegUpper, appliedLeftLegX, -lLegY, lLegZ, false);
         }
         if (leftLegLower != null) {
-            leftLegLower.setRotX(lLegLowX * Mth.DEG_TO_RAD);
-            leftLegLower.setRotY(0.0F);
-            leftLegLower.setRotZ(0.0F);
+            setBoneRotationDeg(leftLegLower, lLegLowX, 0.0F, 0.0F, false);
         }
 
-        CoreGeoBone rightLegUpper = this.getAnimationProcessor().getBone("right_leg_upper");
-        CoreGeoBone rightLegLower = this.getAnimationProcessor().getBone("right_leg_lower");
+        CoreGeoBone rightLegLower = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_LEG_LOWER);
         if (rightLegUpper != null) {
-            rightLegUpper.setRotX(rLegX * Mth.DEG_TO_RAD);
-            rightLegUpper.setRotY(-rLegY * Mth.DEG_TO_RAD);
-            rightLegUpper.setRotZ(rLegZ * Mth.DEG_TO_RAD);
+            float appliedRightLegX = (rightLegLower != null)
+                    ? rLegX
+                    : computeSingleSegmentPitchDeg(rLegX, rLegLowX, align.legUpperLenPx(), align.legLowerLenPx());
+            setBoneRotationDeg(rightLegUpper, appliedRightLegX, -rLegY, rLegZ, false);
         }
         if (rightLegLower != null) {
-            rightLegLower.setRotX(rLegLowX * Mth.DEG_TO_RAD);
-            rightLegLower.setRotY(0.0F);
-            rightLegLower.setRotZ(0.0F);
+            setBoneRotationDeg(rightLegLower, rLegLowX, 0.0F, 0.0F, false);
         }
 
         // 3.5 分片百褶裙：满帧大腿顶起防穿模 + 轻柔空气次级微摆（始终基于 getInitialSnapshot 绝对赋值，绝不累加飞舞！）
         float skPitch = s.getSkirtPitchDeg();
         float skRoll = s.getSkirtRollDeg();
-        CoreGeoBone skirtFront = this.getAnimationProcessor().getBone("skirt_front");
+        CoreGeoBone skirtFront = this.getSlotBone(rig, GiantessBoneSlot.SKIRT_FRONT);
         if (skirtFront != null) {
             float maxForwardLeg = Math.max(0.0F, Math.max(lLegX, rLegX));
-            // 坐下/蜷缩时大腿高达 86°~96°，柔和放宽前裙摆顶起上限至 66° 保证坐姿自然贴合大腿不穿模！
             float liftFront = Mth.clamp((maxForwardLeg - 10.0F) * 0.72F, 0.0F, 66.0F);
-            // 前裙摆只叠极轻正向轻弹（绝不反向压进大腿）
             float frontAir = Math.max(0.0F, skPitch * 0.45F);
             skirtFront.setRotX(skirtFront.getInitialSnapshot().getRotX() + (liftFront + frontAir) * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone skirtBack = this.getAnimationProcessor().getBone("skirt_back");
+        CoreGeoBone skirtBack = this.getSlotBone(rig, GiantessBoneSlot.SKIRT_BACK);
         if (skirtBack != null) {
             float maxBackLeg = Math.max(0.0F, Math.max(-lLegX, -rLegX));
             float liftBack = Mth.clamp((maxBackLeg - 10.0F) * 0.58F, 0.0F, 32.0F);
-            // 前进时 skPitch < 0 使后裙自然微微向后飘扬
             float backAir = Math.min(0.0F, skPitch);
             skirtBack.setRotX(skirtBack.getInitialSnapshot().getRotX() + (-liftBack + backAir) * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone skirtLeft = this.getAnimationProcessor().getBone("skirt_left");
+        CoreGeoBone skirtLeft = this.getSlotBone(rig, GiantessBoneSlot.SKIRT_LEFT);
         if (skirtLeft != null) {
             float liftLeft = lLegZ < -6.0F ? Mth.clamp((lLegZ + 6.0F) * 0.55F, -24.0F, 0.0F) : 0.0F;
             float leftAir = Math.min(0.0F, skRoll * 0.75F);
             skirtLeft.setRotZ(skirtLeft.getInitialSnapshot().getRotZ() + (liftLeft + leftAir) * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone skirtRight = this.getAnimationProcessor().getBone("skirt_right");
+        CoreGeoBone skirtRight = this.getSlotBone(rig, GiantessBoneSlot.SKIRT_RIGHT);
         if (skirtRight != null) {
             float liftRight = rLegZ > 6.0F ? Mth.clamp((rLegZ - 6.0F) * 0.55F, 0.0F, 24.0F) : 0.0F;
             float rightAir = Math.max(0.0F, skRoll * 0.75F);
             skirtRight.setRotZ(skirtRight.getInitialSnapshot().getRotZ() + (liftRight + rightAir) * Mth.DEG_TO_RAD);
         }
 
-        // 3.6 动漫模型发丝/高马尾/呆毛满帧次级弹性物理（在 idle 轻柔呼吸微风基础上叠加，体素白模自动跳过）
-        CoreGeoBone ponytail = this.getAnimationProcessor().getBone("hair_ponytail");
+        // 3.6 动漫模型发丝/高马尾/呆毛满帧次级弹性物理（外置模型若含对应骨骼同样自动享受满帧发丝物理）
+        CoreGeoBone ponytail = this.getSlotBone(rig, GiantessBoneSlot.HAIR_PONYTAIL);
         if (ponytail != null) {
             ponytail.setRotX(ponytail.getRotX() + s.getPonytailPitchDeg() * Mth.DEG_TO_RAD);
             ponytail.setRotZ(ponytail.getRotZ() + s.getPonytailRollDeg() * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone ahoge = this.getAnimationProcessor().getBone("ahoge");
+        CoreGeoBone ahoge = this.getSlotBone(rig, GiantessBoneSlot.AHOGE);
         if (ahoge != null) {
             ahoge.setRotX(ahoge.getRotX() + s.getAhogePitchDeg() * Mth.DEG_TO_RAD);
             ahoge.setRotZ(ahoge.getRotZ() + s.getAhogeRollDeg() * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone hairBack = this.getAnimationProcessor().getBone("hair_back");
+        CoreGeoBone hairBack = this.getSlotBone(rig, GiantessBoneSlot.HAIR_BACK);
         if (hairBack != null) {
             hairBack.setRotX(hairBack.getRotX() + s.getBackHairPitchDeg() * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone hairSideL = this.getAnimationProcessor().getBone("hair_side_left");
+        CoreGeoBone hairSideL = this.getSlotBone(rig, GiantessBoneSlot.HAIR_SIDE_LEFT);
         if (hairSideL != null) {
             hairSideL.setRotZ(hairSideL.getRotZ() + s.getSideHairRollDeg() * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone hairSideR = this.getAnimationProcessor().getBone("hair_side_right");
+        CoreGeoBone hairSideR = this.getSlotBone(rig, GiantessBoneSlot.HAIR_SIDE_RIGHT);
         if (hairSideR != null) {
             hairSideR.setRotZ(hairSideR.getRotZ() + s.getSideHairRollDeg() * Mth.DEG_TO_RAD);
         }
-        CoreGeoBone hairBangs = this.getAnimationProcessor().getBone("hair_bangs");
+        CoreGeoBone hairBangs = this.getSlotBone(rig, GiantessBoneSlot.HAIR_BANGS);
         if (hairBangs != null) {
             hairBangs.setRotX(hairBangs.getRotX() + s.getBangsPitchDeg() * Mth.DEG_TO_RAD);
         }
 
-        // 4. 双臂满帧平滑输出（完整融合自然摆臂 / 配重平衡 / 山壁避让 / 抓取与攀爬 IK）
-        CoreGeoBone leftArmUpper = this.getAnimationProcessor().getBone("left_arm_upper");
-        CoreGeoBone leftArmLower = this.getAnimationProcessor().getBone("left_arm_lower");
+        // 4. 双臂满帧平滑输出（不叠加 Blockbench 静态 A-Pose 外展角，确保视觉手臂与 OBB/抓取锚点 0.00° 误差贴合！）
+        float lArmUpX = s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_X);
+        float lArmUpY = s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Y);
+        float lArmUpZ = s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Z);
+        float lArmLowX = s.get(GiantessClientPoseSmoother.CH_L_ARM_LOW_X);
+
+        CoreGeoBone leftArmLower = this.getSlotBone(rig, GiantessBoneSlot.LEFT_ARM_LOWER);
         if (leftArmUpper != null) {
-            leftArmUpper.setRotX(s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_X) * Mth.DEG_TO_RAD);
-            leftArmUpper.setRotY(-s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Y) * Mth.DEG_TO_RAD);
-            leftArmUpper.setRotZ(s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Z) * Mth.DEG_TO_RAD);
+            float appliedLeftArmX = (leftArmLower != null)
+                    ? lArmUpX
+                    : computeSingleSegmentPitchDeg(lArmUpX, lArmLowX, align.armUpperLenPx(), align.armLowerLenPx());
+            float appliedLeftArmZ = lArmUpZ;
+            if (!rig.isLeftArmParentedToTorso()) {
+                appliedLeftArmX += torsoPitchDeg;
+                appliedLeftArmZ += torsoRollDeg;
+                applyUnparentedUpperBodyOffset(leftArmUpper, torsoPitchDeg, torsoRollDeg, 11.0F);
+            }
+            setBoneRotationDeg(leftArmUpper, appliedLeftArmX, -lArmUpY, appliedLeftArmZ, false);
         }
         if (leftArmLower != null) {
-            leftArmLower.setRotX(s.get(GiantessClientPoseSmoother.CH_L_ARM_LOW_X) * Mth.DEG_TO_RAD);
-            leftArmLower.setRotY(0.0F);
-            leftArmLower.setRotZ(0.0F);
+            setBoneRotationDeg(leftArmLower, lArmLowX, 0.0F, 0.0F, false);
         }
 
-        CoreGeoBone rightUpper = this.getAnimationProcessor().getBone("right_arm_upper");
-        CoreGeoBone rightLower = this.getAnimationProcessor().getBone("right_arm_lower");
-        if (rightUpper != null) {
-            rightUpper.setRotX(s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_X) * Mth.DEG_TO_RAD);
-            rightUpper.setRotY(-s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_Y) * Mth.DEG_TO_RAD);
-            rightUpper.setRotZ(s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_Z) * Mth.DEG_TO_RAD);
+        float rArmUpX = s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_X);
+        float rArmUpY = s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_Y);
+        float rArmUpZ = s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_Z);
+        float rArmLowX = s.get(GiantessClientPoseSmoother.CH_R_ARM_LOW_X);
+
+        CoreGeoBone rightArmLower = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_ARM_LOWER);
+        if (rightArmUpper != null) {
+            float appliedRightArmX = (rightArmLower != null)
+                    ? rArmUpX
+                    : computeSingleSegmentPitchDeg(rArmUpX, rArmLowX, align.armUpperLenPx(), align.armLowerLenPx());
+            float appliedRightArmZ = rArmUpZ;
+            if (!rig.isRightArmParentedToTorso()) {
+                appliedRightArmX += torsoPitchDeg;
+                appliedRightArmZ += torsoRollDeg;
+                applyUnparentedUpperBodyOffset(rightArmUpper, torsoPitchDeg, torsoRollDeg, 11.0F);
+            }
+            setBoneRotationDeg(rightArmUpper, appliedRightArmX, -rArmUpY, appliedRightArmZ, false);
         }
-        if (rightLower != null) {
-            rightLower.setRotX(s.get(GiantessClientPoseSmoother.CH_R_ARM_LOW_X) * Mth.DEG_TO_RAD);
-            rightLower.setRotY(0.0F);
-            rightLower.setRotZ(0.0F);
+        if (rightArmLower != null) {
+            setBoneRotationDeg(rightArmLower, rArmLowX, 0.0F, 0.0F, false);
         }
+    }
+
+    @Nullable
+    private CoreGeoBone getSlotBone(SkeletonRigProfile rig, GiantessBoneSlot slot) {
+        String boneName = rig.getBoneName(slot);
+        if (boneName == null) {
+            return null;
+        }
+        return this.getAnimationProcessor().getBone(boneName);
+    }
+
+    /**
+     * 每帧渲染外置模型前，将全部已映射槽位骨骼的位移与旋转复位至初始静态快照，
+     * 彻底避免无动画轨道的骨骼在 {@code getPosY() + offset} / {@code getRotX() + delta} 叠加中无限漂移飞走。
+     */
+    private void resetMappedBonesToInitialSnapshot(SkeletonRigProfile rig) {
+        for (String boneName : rig.getSlotMappings().values()) {
+            CoreGeoBone bone = this.getAnimationProcessor().getBone(boneName);
+            if (bone == null) {
+                continue;
+            }
+            BoneSnapshot init = bone.getInitialSnapshot();
+            if (init == null) {
+                continue;
+            }
+            bone.setPosX(init.getOffsetX());
+            bone.setPosY(init.getOffsetY());
+            bone.setPosZ(init.getOffsetZ());
+            bone.setRotX(init.getRotX());
+            bone.setRotY(init.getRotY());
+            bone.setRotZ(init.getRotZ());
+        }
+    }
+
+    /**
+     * 对单段肢体（无肘/膝二级骨骼的经典 Bedrock/TLM 模型）计算等效 2-Bone IK 弦角：
+     * 使末端手掌/脚掌朝向与双段 IK 解算出的真实末端方向保持数学一致。
+     */
+    private static float computeSingleSegmentPitchDeg(
+            float upperRotXDeg,
+            float lowerRotXDeg,
+            float upperLenPx,
+            float lowerLenPx
+    ) {
+        if (Math.abs(lowerRotXDeg) < 1.0E-3F) {
+            return upperRotXDeg;
+        }
+        float lowerRad = lowerRotXDeg * Mth.DEG_TO_RAD;
+        float chordOffsetDeg = (float) (Math.atan2(
+                lowerLenPx * Math.sin(lowerRad),
+                upperLenPx + lowerLenPx * Math.cos(lowerRad)
+        ) * Mth.RAD_TO_DEG);
+        return upperRotXDeg + chordOffsetDeg;
+    }
+
+    /**
+     * 写入骨骼旋转（外置模型在初始静息快照之上叠加，避免破坏 Blockbench 默认肩/裙角度）。
+     */
+    private static void setBoneRotationDeg(
+            CoreGeoBone bone,
+            float rotXDeg,
+            float rotYDeg,
+            float rotZDeg,
+            boolean preserveRestPose
+    ) {
+        if (preserveRestPose) {
+            BoneSnapshot init = bone.getInitialSnapshot();
+            bone.setRotX(init.getRotX() + rotXDeg * Mth.DEG_TO_RAD);
+            bone.setRotY(init.getRotY() + rotYDeg * Mth.DEG_TO_RAD);
+            bone.setRotZ(init.getRotZ() + rotZDeg * Mth.DEG_TO_RAD);
+        } else {
+            bone.setRotX(rotXDeg * Mth.DEG_TO_RAD);
+            bone.setRotY(rotYDeg * Mth.DEG_TO_RAD);
+            bone.setRotZ(rotZDeg * Mth.DEG_TO_RAD);
+        }
+    }
+
+    private static void addBoneTranslation(@Nullable CoreGeoBone bone, float dxPx, float dyPx) {
+        if (bone == null) {
+            return;
+        }
+        if (dxPx != 0.0F) {
+            bone.setPosX(bone.getPosX() + dxPx);
+        }
+        if (dyPx != 0.0F) {
+            bone.setPosY(bone.getPosY() + dyPx);
+        }
+    }
+
+    /**
+     * 当外置模型的头部/手臂未嵌套在 torso 下时，按躯干绕骨盆（Y=12px）的俯仰/侧倾估算刚体位移，
+     * 防止俯身抓取或坐姿前倾时头臂原地悬空。
+     */
+    private static void applyUnparentedUpperBodyOffset(
+            CoreGeoBone bone,
+            float torsoPitchDeg,
+            float torsoRollDeg,
+            float leverArmPx
+    ) {
+        if (Math.abs(torsoPitchDeg) < 0.05F && Math.abs(torsoRollDeg) < 0.05F) {
+            return;
+        }
+        float pitchRad = torsoPitchDeg * Mth.DEG_TO_RAD;
+        float rollRad = torsoRollDeg * Mth.DEG_TO_RAD;
+        float dz = (float) (Math.sin(pitchRad) * leverArmPx);
+        float dy = (float) ((Math.cos(pitchRad) * Math.cos(rollRad) - 1.0D) * leverArmPx);
+        float dx = (float) (-Math.sin(rollRad) * leverArmPx);
+        bone.setPosX(bone.getPosX() + dx);
+        bone.setPosY(bone.getPosY() + dy);
+        bone.setPosZ(bone.getPosZ() + dz);
     }
 }

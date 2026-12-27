@@ -9,8 +9,12 @@ import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
+import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
+import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 import work.wstudio.gtsandbox.network.GiantessSummary;
 import work.wstudio.gtsandbox.network.ModNetwork;
 
@@ -69,6 +73,8 @@ public class GiantessControlScreen extends Screen {
     private Button deleteButton;
     @Nullable
     private Button quickModeButton;
+    @Nullable
+    private Button modelSelectorButton;
 
     public GiantessControlScreen(List<GiantessSummary> summaries, @Nullable UUID selectedUuid,
                                  int quickMode, boolean throwFallDamage) {
@@ -162,6 +168,7 @@ public class GiantessControlScreen extends Screen {
 
         this.deleteButton = null;
         this.quickModeButton = null;
+        this.modelSelectorButton = null;
 
         int left = this.panelLeft;
         int top = this.panelTop;
@@ -258,26 +265,63 @@ public class GiantessControlScreen extends Screen {
         plusBtn.active = hasSelection;
         this.addRenderableWidget(plusBtn);
 
-        // 第 1 行：模型外观切换
+        // 第 1 行：模型外观切换（无缝支持内置模型 + data/gtsandbox/models/ 外置热加载模型包）
         int row1Y = this.getRowY(1);
-        int modelGap = 3;
-        int modelCount = GiantessDummyEntity.MODEL_PRESETS.length;
-        int modelBtnW = (btnAreaW - modelGap * (modelCount - 1)) / modelCount;
-        String currentModel = selected != null
-                ? GiantessDummyEntity.normalizeModelPreset(selected.modelPreset())
-                : GiantessDummyEntity.DEFAULT_MODEL_PRESET;
-        for (int i = 0; i < modelCount; i++) {
-            String preset = GiantessDummyEntity.MODEL_PRESETS[i];
-            int idx = i;
-            boolean activePreset = hasSelection && preset.equals(currentModel);
-            String label = (activePreset ? "§a▶ " : "§f") + GiantessDummyEntity.getModelPresetDisplayName(preset);
-            Button modelBtn = Button.builder(Component.literal(label),
-                    btn -> this.sendAction(selected, ModNetwork.ACTION_SET_MODEL, idx, true, false))
-                    .bounds(btnAreaX + i * (modelBtnW + modelGap), row1Y, modelBtnW, this.rightBtnH)
-                    .build();
-            modelBtn.active = hasSelection;
-            this.addRenderableWidget(modelBtn);
-        }
+        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
+        String currentModelId = selected != null
+                ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
+                : GiantessModelCatalog.DEFAULT_MODEL_ID;
+        int currentModelIdx = findModelIndex(allModels, currentModelId);
+        GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
+
+        int navBtnW = 18;
+        int reloadBtnW = 34;
+        int gap = 2;
+        int centerBtnW = Math.max(60, btnAreaW - navBtnW * 2 - reloadBtnW - gap * 3);
+
+        Button prevModelBtn = Button.builder(Component.literal("<"),
+                btn -> this.cycleSelectedModel(selected, -1))
+                .bounds(btnAreaX, row1Y, navBtnW, this.rightBtnH)
+                .tooltip(Tooltip.create(Component.literal("切换到上一个内置/外置模型")))
+                .build();
+        prevModelBtn.active = hasSelection && allModels.size() > 1;
+        this.addRenderableWidget(prevModelBtn);
+
+        String idxBadge = currentModelIdx >= 0
+                ? String.format(" §7(%d/%d)", currentModelIdx + 1, allModels.size())
+                : " §c(未安装)";
+        String displayName = GiantessModelCatalog.getDisplayName(currentModelId);
+        int maxModelLabelW = Math.max(24, centerBtnW - this.font.width(idxBadge) - 10);
+        String clippedModelName = this.font.plainSubstrByWidth(displayName, maxModelLabelW);
+        String centerLabel = (currentDesc != null && currentDesc.external() ? "§b" : "§a")
+                + clippedModelName + idxBadge;
+
+        String modelTooltip = buildModelTooltip(currentModelId, currentDesc, allModels.size());
+        Button selectorBtn = Button.builder(Component.literal(centerLabel),
+                btn -> this.cycleSelectedModel(selected, 1))
+                .bounds(btnAreaX + navBtnW + gap, row1Y, centerBtnW, this.rightBtnH)
+                .tooltip(Tooltip.create(Component.literal(modelTooltip)))
+                .build();
+        selectorBtn.active = hasSelection && !allModels.isEmpty();
+        this.modelSelectorButton = selectorBtn;
+        this.addRenderableWidget(selectorBtn);
+
+        Button nextModelBtn = Button.builder(Component.literal(">"),
+                btn -> this.cycleSelectedModel(selected, 1))
+                .bounds(btnAreaX + navBtnW + gap + centerBtnW + gap, row1Y, navBtnW, this.rightBtnH)
+                .tooltip(Tooltip.create(Component.literal("切换到下一个内置/外置模型")))
+                .build();
+        nextModelBtn.active = hasSelection && allModels.size() > 1;
+        this.addRenderableWidget(nextModelBtn);
+
+        Button reloadModelsBtn = Button.builder(Component.literal("§e重载"),
+                btn -> this.reloadExternalModelPacks())
+                .bounds(btnAreaX + navBtnW * 2 + centerBtnW + gap * 3, row1Y, reloadBtnW, this.rightBtnH)
+                .tooltip(Tooltip.create(Component.literal(
+                        "无重启热重载 data/gtsandbox/models/ 外置模型包\n当前已加载外置模型："
+                                + GiantessModelCatalog.getExternalModelCount() + " 个")))
+                .build();
+        this.addRenderableWidget(reloadModelsBtn);
 
         // 第 2 行：步伐模式切换
         int row2Y = this.getRowY(2);
@@ -480,6 +524,68 @@ public class GiantessControlScreen extends Screen {
         this.rebuildWidgets();
     }
 
+    private static int findModelIndex(List<GiantessModelDescriptor> allModels, String modelId) {
+        for (int i = 0; i < allModels.size(); i++) {
+            if (allModels.get(i).modelId().equals(modelId)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String buildModelTooltip(
+            String modelId,
+            @Nullable GiantessModelDescriptor desc,
+            int totalModels
+    ) {
+        if (desc == null) {
+            return String.format(
+                    "模型 ID：%s\n§c当前客户端未安装该外置模型包（渲染已自动回退内置精模）\n左键切换下一个 / 右键切换上一个（共 %d 个可用模型）",
+                    modelId, totalModels
+            );
+        }
+        return String.format(
+                "%s  [%s]\n作者：%s\nID：%s\n骨架对齐：%s\n%s\n§7左键切换下一个 · 右键切换上一个（共 %d 个可用）",
+                desc.displayName(),
+                desc.external() ? "外置模型包" : "内置模型",
+                desc.author(),
+                desc.modelId(),
+                desc.rigSummary(),
+                desc.description(),
+                totalModels
+        );
+    }
+
+    private void cycleSelectedModel(@Nullable GiantessSummary selected, int delta) {
+        if (selected == null) {
+            return;
+        }
+        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
+        if (allModels.isEmpty()) {
+            return;
+        }
+        String currentId = GiantessModelCatalog.normalizeModelId(selected.modelPreset());
+        int idx = findModelIndex(allModels, currentId);
+        int nextIdx = idx < 0 ? 0 : Math.floorMod(idx + delta, allModels.size());
+        String nextModelId = allModels.get(nextIdx).modelId();
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessSetModelPacket(
+                selected.uuid(), nextModelId, GiantessModelCatalog.getRigProportions(nextModelId), true));
+    }
+
+    private void reloadExternalModelPacks() {
+        ExternalModelPackLoader.LoadReport report = ExternalModelRegistry.getInstance().reloadNow();
+        if (this.minecraft != null && this.minecraft.player != null) {
+            String msg = String.format("§a[模型包热重载] 已扫描 %d 个包，成功加载 %d 个外置模型",
+                    report.scannedPackCount(), report.entries().size());
+            if (report.skippedEncryptedCount() > 0) {
+                msg += String.format(" §7(跳过 %d 个加密 .ysm)", report.skippedEncryptedCount());
+            }
+            this.minecraft.player.displayClientMessage(Component.literal(msg), true);
+        }
+        this.rebuildWidgets();
+    }
+
     private void requestRefresh() {
         this.clearDeleteConfirm();
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SRequestGiantessListPacket(false));
@@ -537,11 +643,16 @@ public class GiantessControlScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        // 右键点击底部「Shift+右键快捷」按钮时反向切换上一个模式
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && this.quickModeButton != null
-                && this.quickModeButton.isMouseOver(mouseX, mouseY)) {
-            this.cycleQuickMode(-1);
-            return true;
+        // 右键点击底部「Shift+右键快捷」或「模型」按钮时反向切换上一个
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            if (this.quickModeButton != null && this.quickModeButton.isMouseOver(mouseX, mouseY)) {
+                this.cycleQuickMode(-1);
+                return true;
+            }
+            if (this.modelSelectorButton != null && this.modelSelectorButton.isMouseOver(mouseX, mouseY)) {
+                this.cycleSelectedModel(this.getSelectedSummary(), -1);
+                return true;
+            }
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }

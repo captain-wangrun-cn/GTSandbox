@@ -30,7 +30,7 @@ public record GiantessSummary(
         buf.writeUtf(this.label, 64);
         buf.writeFloat(this.scale);
         buf.writeFloat(this.soundScale);
-        buf.writeUtf(this.modelPreset, 32);
+        buf.writeUtf(this.modelPreset, 128);
         buf.writeVarInt(this.paceMode);
         buf.writeVarInt(this.posture);
         buf.writeBoolean(this.rushing);
@@ -50,7 +50,7 @@ public record GiantessSummary(
                 buf.readUtf(64),
                 buf.readFloat(),
                 buf.readFloat(),
-                buf.readUtf(32),
+                buf.readUtf(128),
                 buf.readVarInt(),
                 buf.readVarInt(),
                 buf.readBoolean(),

@@ -8,6 +8,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
+
 /**
  * 连续实时斜坡/岩壁攀爬行为引擎（Continuous Terrain-Reactive 4-Limb Slope Climbing）：
  *
@@ -215,8 +217,10 @@ public class GiantessClimbController {
         this.leftFoot.snapTo(initLeftFoot, true);
         this.rightFoot.snapTo(initRightFoot, true);
 
-        Vec3 curLeftHand = GiantessKinematics.modelPxToWorld(entity, 5.5D, 13.5D, -1.2D);
-        Vec3 curRightHand = GiantessKinematics.modelPxToWorld(entity, -5.5D, 13.5D, -1.2D);
+        GiantessRigProportions rig = entity.getRigProportions();
+        double initHandY = Math.max(4.0D, rig.shoulderY() - rig.totalArmLen() * 0.85D);
+        Vec3 curLeftHand = GiantessKinematics.modelPxToWorld(entity, rig.shoulderX(), initHandY, -1.2D);
+        Vec3 curRightHand = GiantessKinematics.modelPxToWorld(entity, -rig.shoulderX(), initHandY, -1.2D);
         this.leftHand.snapTo(curLeftHand, false);
         this.rightHand.snapTo(curRightHand, false);
 
@@ -343,15 +347,34 @@ public class GiantessClimbController {
         double baseClimbSpeed = Mth.clamp(0.056D * Math.pow(scale, 0.58D), 0.085D, 0.58D);
         double stepSpeed = baseClimbSpeed * traction;
 
-        // 计算真实山坡倾角 theta：陡崖偏竖直向上，缓坡偏斜前上方，山顶平滑过渡为水平步行！
+        // 计算真实山坡倾角 theta：陡崖偏竖直向上，缓坡偏斜前上方，前方无真实高岩时严禁强行抬升飞天！
         float rawSlopeDeg;
         if (this.stage == STAGE_EXITING_TOP) {
-            rawSlopeDeg = (float) Mth.clamp(Math.toDegrees(Math.atan2(Math.max(0.0D, nearRise), probeNear)), 0.0D, 36.0D);
+            rawSlopeDeg = (float) Mth.clamp(Math.toDegrees(Math.atan2(Math.max(0.0D, nearRise), probeNear)), 0.0D, 32.0D);
+        } else if (effectiveRise <= 0.35D) {
+            rawSlopeDeg = 0.0F;
         } else {
-            rawSlopeDeg = (float) Mth.clamp(Math.toDegrees(Math.atan2(Math.max(0.5D, effectiveRise), probeNear)), 30.0D, 82.0D);
+            rawSlopeDeg = (float) Mth.clamp(Math.toDegrees(Math.atan2(effectiveRise, probeNear)), 10.0D, 78.0D);
         }
         this.smoothedSlopeAngleDeg = Mth.lerp(0.14F, this.smoothedSlopeAngleDeg, rawSlopeDeg);
         float slopeRad = this.smoothedSlopeAngleDeg * Mth.DEG_TO_RAD;
+
+        // 严格验证已锚定手点是否真的贴着实心岩壁（防止离岩后继续凭空扒空气往上飞！）
+        if (this.leftHand.anchored && !hasSolidRockNear(level, this.leftHand.curPos, scale)) {
+            this.leftHand.anchored = false;
+        }
+        if (this.rightHand.anchored && !hasSolidRockNear(level, this.rightHand.curPos, scale)) {
+            this.rightHand.anchored = false;
+        }
+        anchoredHands = (this.leftHand.anchored && !this.leftHand.isMoving() ? 1 : 0)
+                + (this.rightHand.anchored && !this.rightHand.isMoving() ? 1 : 0);
+
+        // 若前方已无需要攀爬的实心岩壁且双臂都失去有效岩点，立刻脱离攀岩由重力自然落地，绝不浮空！
+        if (this.activeTicks > 14 && anchoredHands == 0
+                && !this.leftHand.isMoving() && !this.rightHand.isMoving()
+                && effectiveRise <= maxWalkClimb * 0.75D) {
+            return this.buildExitFrame(entity, true);
+        }
 
         double prevY = pos.y;
         double nextX = pos.x;
@@ -360,7 +383,7 @@ public class GiantessClimbController {
 
         if (stepSpeed > 1.0E-4D) {
             double moveHoriz = stepSpeed * Mth.cos(slopeRad);
-            double moveUp = stepSpeed * Mth.sin(slopeRad);
+            double moveUp = (anchoredHands > 0 && effectiveRise > 0.25D) ? (stepSpeed * Mth.sin(slopeRad)) : 0.0D;
 
             // 若已在登顶过渡阶段，直接温和贴合山顶实心地面高度
             if (this.stage == STAGE_EXITING_TOP) {
@@ -369,11 +392,17 @@ public class GiantessClimbController {
                 nextZ = pos.z + forward.z * Math.max(moveHoriz, stepSpeed * 0.72D);
                 nextY = Mth.lerp(0.22D, pos.y, targetTopY);
             } else {
-                // 防止向上拉升超过当前已抓稳双手所允许的物理上限（绝不出现手在脚底下还能凭空往上飞！）
-                double highestHandY = Math.max(
-                        this.leftHand.anchored ? this.leftHand.curPos.y : pos.y + scale * 1.1D,
-                        this.rightHand.anchored ? this.rightHand.curPos.y : pos.y + scale * 1.1D);
-                double maxAllowedBodyY = highestHandY - scale * 0.45D;
+                // 仅按真实已扣稳岩点的最高手位限制上升上限：绝不允许未扣稳的手充当“空气把手”把身体拉上高空！
+                double highestHandY = Double.NEGATIVE_INFINITY;
+                if (this.leftHand.anchored) {
+                    highestHandY = Math.max(highestHandY, this.leftHand.curPos.y);
+                }
+                if (this.rightHand.anchored) {
+                    highestHandY = Math.max(highestHandY, this.rightHand.curPos.y);
+                }
+                double maxAllowedBodyY = Double.isFinite(highestHandY)
+                        ? (highestHandY - scale * 0.55D)
+                        : pos.y;
 
                 nextX = pos.x + forward.x * moveHoriz;
                 nextZ = pos.z + forward.z * moveHoriz;
@@ -514,32 +543,33 @@ public class GiantessClimbController {
         this.smoothedTorsoPitch = Mth.lerp(0.16F, this.smoothedTorsoPitch, targetPitch);
         this.smoothedTorsoRoll = Mth.lerp(0.16F, this.smoothedTorsoRoll, targetRoll * this.climbBlend);
 
+        GiantessRigProportions rig = entity.getRigProportions();
         double pelvisPx = this.smoothedPelvisPx;
         double shiftX = this.smoothedShiftX;
-        double pelvisPivotY = 12.0D + pelvisPx;
+        double pelvisPivotY = rig.torsoPivotY() + pelvisPx;
 
         GiantessKinematics.ArmIKResult leftArmIk = solveHandToWorld(
-                entity, this.leftHand.curPos, true, pelvisPx, shiftX, pelvisPivotY,
+                entity, rig, this.leftHand.curPos, true, pelvisPx, shiftX, pelvisPivotY,
                 this.smoothedTorsoPitch, this.smoothedTorsoRoll);
         GiantessKinematics.ArmIKResult rightArmIk = solveHandToWorld(
-                entity, this.rightHand.curPos, false, pelvisPx, shiftX, pelvisPivotY,
+                entity, rig, this.rightHand.curPos, false, pelvisPx, shiftX, pelvisPivotY,
                 this.smoothedTorsoPitch, this.smoothedTorsoRoll);
 
-        Vec3 leftHipPx = new Vec3(2.0D + shiftX, 12.0D + pelvisPx, 0.0D);
-        Vec3 rightHipPx = new Vec3(-2.0D + shiftX, 12.0D + pelvisPx, 0.0D);
+        Vec3 leftHipPx = new Vec3(rig.hipX() + shiftX, rig.hipY() + pelvisPx, rig.hipZ());
+        Vec3 rightHipPx = new Vec3(-rig.hipX() + shiftX, rig.hipY() + pelvisPx, rig.hipZ());
         Vec3 leftFootPx = GiantessKinematics.worldToModelPx(entity, this.leftFoot.curPos);
         Vec3 rightFootPx = GiantessKinematics.worldToModelPx(entity, this.rightFoot.curPos);
 
         float frogYaw = 14.0F * this.climbBlend;
         GiantessKinematics.LegIKResult leftLegIk = GiantessKinematics.solveLeg2BoneIK(
-                leftHipPx, leftFootPx, 6.0D, 6.0D, true, -frogYaw);
+                leftHipPx, leftFootPx, rig.legUpperLen(), rig.legLowerLen(), true, -frogYaw);
         GiantessKinematics.LegIKResult rightLegIk = GiantessKinematics.solveLeg2BoneIK(
-                rightHipPx, rightFootPx, 6.0D, 6.0D, false, frogYaw);
+                rightHipPx, rightFootPx, rig.legUpperLen(), rig.legLowerLen(), false, frogYaw);
 
         float desiredHeadPitch = -14.0F * this.climbBlend;
         float desiredHeadYaw = 0.0F;
         if (activeLookTarget != null) {
-            Vec3 eyePx = new Vec3(shiftX, 28.0D + pelvisPx, 0.0D);
+            Vec3 eyePx = new Vec3(shiftX, rig.neckY() + rig.headCenterOffsetY() + pelvisPx, rig.neckZ());
             Vec3 lookPx = GiantessKinematics.worldToModelPx(entity, activeLookTarget);
             Vec3 diff = lookPx.subtract(eyePx);
             double horiz = Math.max(1.0D, Math.hypot(diff.x, diff.z));
@@ -552,7 +582,8 @@ public class GiantessClimbController {
         int reportedStage = finished ? STAGE_NONE : this.stage;
         if (finished) {
             this.stage = STAGE_NONE;
-            entity.setOnGround(true);
+            double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(level, updatedPos.x, updatedPos.z, updatedPos.y, scale);
+            entity.setOnGround(updatedPos.y <= groundY + 0.65D);
         }
 
         return new ClimbFrame(
@@ -941,14 +972,35 @@ public class GiantessClimbController {
         return highest;
     }
 
-    private static GiantessKinematics.ArmIKResult solveHandToWorld(GiantessDummyEntity entity, Vec3 handWorld,
-                                                                   boolean isLeft, double pelvisPx, double shiftX,
+    private static boolean hasSolidRockNear(Level level, Vec3 point, float scale) {
+        int bx = Mth.floor(point.x);
+        int by = Mth.floor(point.y);
+        int bz = Mth.floor(point.z);
+        int r = Math.max(1, Math.min(2, Mth.ceil(scale * 0.08F)));
+        BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    mpos.set(bx + dx, by + dy, bz + dz);
+                    if (GiantessMacroLocomotion.isSolidTerrain(level, mpos, scale)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static GiantessKinematics.ArmIKResult solveHandToWorld(GiantessDummyEntity entity, GiantessRigProportions rig,
+                                                                   Vec3 handWorld, boolean isLeft,
+                                                                   double pelvisPx, double shiftX,
                                                                    double pelvisPivotY, float torsoPitch, float torsoRoll) {
         Vec3 worldPx = GiantessKinematics.worldToModelPx(entity, handWorld);
         Vec3 unshifted = new Vec3(worldPx.x - shiftX, worldPx.y, worldPx.z);
         Vec3 inTorso = GiantessKinematics.inverseRotateAroundPelvis(unshifted, pelvisPivotY, torsoPitch, torsoRoll);
-        double shoulderX = isLeft ? 5.5D : -5.5D;
+        double shoulderX = isLeft ? rig.shoulderX() : -rig.shoulderX();
         return GiantessKinematics.solveArm2BoneIK(
-                new Vec3(shoulderX, 23.0D + pelvisPx, 0.0D), inTorso, 5.0D, 6.0D);
+                new Vec3(shoulderX, rig.shoulderY() + pelvisPx, rig.shoulderZ()),
+                inTorso, rig.armUpperLen(), rig.armLowerLen(), isLeft);
     }
 }

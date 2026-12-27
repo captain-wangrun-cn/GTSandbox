@@ -6,6 +6,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
+
 /**
  * 物理重心驱动（True CoM-Driven）+ 摆动脚实时越障防穿模 + 零抽搐站姿锁步态控制器：
  *
@@ -517,6 +519,7 @@ public class BipedalGaitController {
         double lowerTrackPxY = Math.min(leftGroundPxY, rightGroundPxY);
 
         float targetPelvisPx;
+        GiantessRigProportions rig = entity.getRigProportions();
         if (this.runPhaseSynced && runW > 0.22F) {
             // 跑步周期双峰骨盆弹性波：
             // 支撑中段（φ ≈ 0.4π 或 1.4π）骨盆最低柔和屈膝缓冲；蹬离腾空瞬间（φ ≈ 0.85π 或 1.85π）轻盈弹出！
@@ -525,17 +528,17 @@ public class BipedalGaitController {
             float baseDrop = Mth.lerp(strideW, -0.45F, -0.92F);
             float bounceAmp = Mth.lerp(strideW, 0.55F, 0.85F);
             float runPelvis = baseDrop + bounceWave * bounceAmp + this.landingDipPx * 0.45F;
-            // 确保双脚中支撑脚绝不被拉脱节（保留腿长上限约束）
-            double leftStanceLim = computeStancePelvisPx(leftFootPx, 2.0D);
-            double rightStanceLim = computeStancePelvisPx(rightFootPx, -2.0D);
+            // 确保双脚中支撑脚绝不被拉脱节（按当前模型真实腿长约束上限）
+            double leftStanceLim = computeStancePelvisPx(leftFootPx, rig.hipX(), rig);
+            double rightStanceLim = computeStancePelvisPx(rightFootPx, -rig.hipX(), rig);
             double maxReachLim = Math.max(leftStanceLim, rightStanceLim) + 0.35D;
             targetPelvisPx = (float) Mth.clamp(Math.min(runPelvis, maxReachLim), -3.2D, 0.90D);
         } else {
             double walkPelvisBase = Mth.lerp(flatness, -0.30D, -0.06D);
             double steadyCruisePelvisPx = lowerTrackPxY + walkPelvisBase;
 
-            double leftStanceLimit = computeStancePelvisPx(leftFootPx, 2.0D);
-            double rightStanceLimit = computeStancePelvisPx(rightFootPx, -2.0D);
+            double leftStanceLimit = computeStancePelvisPx(leftFootPx, rig.hipX(), rig);
+            double rightStanceLimit = computeStancePelvisPx(rightFootPx, -rig.hipX(), rig);
             double stanceLimitPx;
             if (this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
                 stanceLimitPx = rightStanceLimit;
@@ -648,17 +651,17 @@ public class BipedalGaitController {
         this.smoothedHeadWatchPitch = Mth.lerp(0.14F, this.smoothedHeadWatchPitch, targetWatchPitch);
         this.smoothedHeadWatchYaw = Mth.lerp(0.14F, this.smoothedHeadWatchYaw, targetWatchYaw);
 
-        // 6. 3D 2-Bone Leg IK + 步行/B类直立跑/A类压迫大步跑三态屈肘摆臂
-        Vec3 leftHipPx = new Vec3(2.0D + this.smoothedPelvisShiftXPx, 12.0D + this.smoothedPelvisOffsetPx, 0.0D);
-        Vec3 rightHipPx = new Vec3(-2.0D + this.smoothedPelvisShiftXPx, 12.0D + this.smoothedPelvisOffsetPx, 0.0D);
+        // 6. 3D 2-Bone Leg IK + 步行/B类直立跑/A类压迫大步跑三态屈肘摆臂（严格使用当前模型实测髋枢轴与腿长）
+        Vec3 leftHipPx = new Vec3(rig.hipX() + this.smoothedPelvisShiftXPx, rig.hipY() + this.smoothedPelvisOffsetPx, rig.hipZ());
+        Vec3 rightHipPx = new Vec3(-rig.hipX() + this.smoothedPelvisShiftXPx, rig.hipY() + this.smoothedPelvisOffsetPx, rig.hipZ());
 
         float leftHipYaw = Mth.clamp(Mth.wrapDegrees(this.leftFoot.currentYawDeg - entity.yBodyRot), -52.0F, 52.0F);
         float rightHipYaw = Mth.clamp(Mth.wrapDegrees(this.rightFoot.currentYawDeg - entity.yBodyRot), -52.0F, 52.0F);
 
         GiantessKinematics.LegIKResult leftIK = GiantessKinematics.solveLeg2BoneIK(
-                leftHipPx, leftFootPx, 6.0D, 6.0D, true, leftHipYaw);
+                leftHipPx, leftFootPx, rig.legUpperLen(), rig.legLowerLen(), true, leftHipYaw);
         GiantessKinematics.LegIKResult rightIK = GiantessKinematics.solveLeg2BoneIK(
-                rightHipPx, rightFootPx, 6.0D, 6.0D, false, rightHipYaw);
+                rightHipPx, rightFootPx, rig.legUpperLen(), rig.legLowerLen(), false, rightHipYaw);
 
         boolean anyStepping = this.leftFoot.isStepping() || this.rightFoot.isStepping();
         float swingEnable = (isMoving || anyStepping) ? 1.0F : 0.0F;
@@ -718,12 +721,13 @@ public class BipedalGaitController {
         );
     }
 
-    private static double computeStancePelvisPx(Vec3 footPx, double hipX) {
+    private static double computeStancePelvisPx(Vec3 footPx, double hipX, GiantessRigProportions rig) {
         double dx = footPx.x - hipX;
-        double dz = footPx.z;
+        double dz = footPx.z - rig.hipZ();
         double horizSq = dx * dx + dz * dz;
-        double maxVertReach = Math.sqrt(Math.max(16.0D, STANCE_LEG_REACH_PX * STANCE_LEG_REACH_PX - horizSq));
-        return footPx.y + maxVertReach - 12.0D;
+        double reach = Math.max(STANCE_LEG_REACH_PX, rig.totalLegLen() * 0.99D);
+        double maxVertReach = Math.sqrt(Math.max(16.0D, reach * reach - horizSq));
+        return footPx.y + maxVertReach - rig.hipY();
     }
 
     public void resetToGround(GiantessDummyEntity entity) {

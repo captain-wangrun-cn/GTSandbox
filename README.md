@@ -33,7 +33,7 @@
 ### 4. 巨型感官反馈与超远地平线剪影
 - **重踏视听反馈**：随体型放大的远距低沉脚步声（50x 默认有效半径约 324 格）、低频电影感微震镜头、尘浪/水花冲击粒子环、自然植被微踏压痕，以及默认关闭且带**严格建筑保护白名单**的重踏地形压陷（支持 `/gtsandbox fx` 与配置文件热切）。
 - **150 ~ 2400 格超远视距地平线剪影**：即使在 6–8 区块低视距下，2000 格外的地平线仍可见融合大气雾霾与前景山体遮挡的巨娘剪影，靠近后无缝交接给真模型渲染。
-- **多模型热切换 & 控制终端**：内置「体素白模」与「秦弦（128×128 YSM 二次元风格）」双预设实时切换；配备一站式道具**巨大娘控制终端**与管理 GUI。
+- **多模型热切换、外置模型包热加载 & 控制终端**：内置「体素白模」与「秦弦（128×128 精模）」双预设，并支持 `<游戏目录>/data/gtsandbox/models/` 外置未加密 Bedrock 实体模型包无重启热加载（支持文件夹与 `.zip`、标准 Bedrock 1.8~1.21 几何模型、多皮肤切换、可选 `model.json` 清单及零配置自动探测），内置**自动骨骼重映射 + 单段等效 2-Bone IK 补偿 + 32px OBB 身高/脚底严格对齐引擎**；配备一站式道具**巨大娘控制终端**与管理 GUI。
 
 ---
 
@@ -81,7 +81,8 @@ cd GTSandbox
 ### 调试指令速查
 ```text
 /gtsandbox scale <2~60>                             # 实时调整体型倍率（10x ≈ 20 格高）
-/gtsandbox model dummy|anime                        # 热切换 体素白模 / 秦弦动漫模型
+/gtsandbox model dummy|anime|set <modelId>          # 热切换内置预设或任意外置模型包 ID
+/gtmodels reload|list|inspect <modelId>|folder      # 客户端热重载/查看外置模型包与骨骼 OBB 对齐诊断
 /gtsandbox pose stand|sit|kneel|lie|sleep           # 切换 5 种物理重心生活姿态
 /gtsandbox pace auto|walk|jog|stride                # 切换步行 / 日常直立跑(B) / 压迫大步(A)
 /gtsandbox goto <x> <y> <z>                         # 宏观 A* 前往目标点
@@ -101,9 +102,10 @@ cd GTSandbox
 src/main/
 ├── java/work/wstudio/gtsandbox/
 │   ├── entity/     # 核心巨娘实体、双脚步态、宏观A*、四肢攀岩、生活姿态与客户端满帧平滑
+│   ├── model/      # 双端共享模型目录、标准骨骼槽位枚举与 32px OBB 对齐度量数据结构
 │   ├── physics/    # 3D 旋转 OBB 刚体骨架、15轴 SAT 碰撞、射线求交与局部空间防抖携带
 │   ├── mixin/      # 轻量 Mixin（实体碰撞、投射物/准星 OBB 求交、交互距离、F3+B、玩家攀爬动画）
-│   ├── client/     # GeckoLib 渲染器、控制终端 GUI、掌心瞄准、身体攀爬、相机震动与超远地平线剪影
+│   ├── client/     # GeckoLib 渲染器、外置模型包热加载与自动骨架映射、控制终端 GUI、掌心瞄准、身体攀爬与超远地平线剪影
 │   ├── world/      # 脚步重踏反馈/建筑保护与超远地平线追踪广播
 │   ├── network/    # Forge SimpleChannel 双端同步协议
 │   ├── item/       # 巨大娘控制终端道具

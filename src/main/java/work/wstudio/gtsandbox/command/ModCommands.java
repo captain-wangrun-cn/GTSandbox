@@ -2,9 +2,11 @@ package work.wstudio.gtsandbox.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.AABB;
@@ -16,6 +18,7 @@ import net.minecraftforge.fml.common.Mod;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
 import java.util.Comparator;
@@ -206,16 +209,34 @@ public class ModCommands {
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_DUMMY);
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§d[GTSandbox] 已切换为：体素白模"), false);
+                                            "§d[GTSandbox] 已切换为："
+                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_DUMMY)), false);
                                     return 1;
                                 })))
                         .then(Commands.literal("anime").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_ANIME);
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§d[GTSandbox] 已切换为：日式动漫 (YSM)"), false);
+                                            "§d[GTSandbox] 已切换为："
+                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_ANIME)), false);
                                     return 1;
-                                }))))
+                                })))
+                        .then(Commands.literal("set")
+                                .then(Commands.argument("modelId", StringArgumentType.greedyString())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                GiantessModelCatalog.getAllModelIds(), builder))
+                                        .executes(ctx -> {
+                                            String rawId = StringArgumentType.getString(ctx, "modelId");
+                                            return executeOnNearest(ctx.getSource(), (player, giantess) -> {
+                                                String normalized = GiantessModelCatalog.normalizeModelId(rawId);
+                                                giantess.setModelPreset(normalized);
+                                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                                        "§d[GTSandbox] 已将模型切换为："
+                                                                + GiantessModelCatalog.getDisplayName(normalized)
+                                                                + " §7(" + normalized + ")"), false);
+                                                return 1;
+                                            });
+                                        }))))
         );
     }
 

@@ -26,6 +26,8 @@ import org.joml.Vector3f;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -253,7 +255,8 @@ public final class GiantessHorizonRenderer {
                     alpha = Mth.lerp(fadeT, 1.0F, 0.28F);
                 }
 
-                boolean isAnime = GiantessDummyEntity.MODEL_ANIME.equals(candidate.giant().getModelPreset());
+                GiantessModelDescriptor.HorizonPalette palette =
+                        GiantessModelCatalog.getHorizonPalette(candidate.giant().getModelPreset());
 
                 poseStack.pushPose();
                 try {
@@ -266,7 +269,7 @@ public final class GiantessHorizonRenderer {
                             poseStack,
                             partsScratch,
                             centerTmp,
-                            isAnime,
+                            palette,
                             candidate.legSwingRad(),
                             candidate.armSwingRad(),
                             candidate.torsoPitchDeg(),
@@ -302,33 +305,20 @@ public final class GiantessHorizonRenderer {
             PoseStack poseStack,
             List<BoxPart> outParts,
             Vector3f tmp,
-            boolean isAnime,
+            GiantessModelDescriptor.HorizonPalette palette,
             float legSwingRad,
             float armSwingRad,
             float torsoPitchDeg,
             float ambientLight,
             float alpha
     ) {
-        // 调色板：anime（秦弦：雪白长发+冰青挑染+白蓝开衫+深炭灰百褶裙+柔和肤色/长袜） / dummy（低饱和蓝灰青）
-        final float legR, legG, legB;
-        final float skirtR, skirtG, skirtB;
-        final float torsoR, torsoG, torsoB;
-        final float armR, armG, armB;
-        final float headR, headG, headB;
-
-        if (isAnime) {
-            legR = 0.90F; legG = 0.91F; legB = 0.95F;       // 柔白长袜/腿部轮廓
-            skirtR = 0.20F; skirtG = 0.22F; skirtB = 0.27F; // 深炭灰百褶裙
-            torsoR = 0.87F; torsoG = 0.93F; torsoB = 0.99F; // 白/天蓝开衫上衣
-            armR = 0.82F; armG = 0.90F; armB = 0.98F;       // 天蓝白长袖
-            headR = 0.96F; headG = 0.86F; headB = 0.80F;    // 柔和肤色脸部
-        } else {
-            legR = 0.30F; legG = 0.37F; legB = 0.46F;       // 深板岩灰双腿
-            skirtR = 0.27F; skirtG = 0.41F; skirtB = 0.51F; // 暗青灰骨盆
-            torsoR = 0.36F; torsoG = 0.52F; torsoB = 0.64F; // 柔和板岩蓝躯干
-            armR = 0.46F; armG = 0.64F; armB = 0.72F;       // 柔和蓝青双臂
-            headR = 0.76F; headG = 0.81F; headB = 0.86F;    // 浅灰白头部
-        }
+        boolean isAnime = palette.animeSilhouette();
+        float legR = palette.legR(), legG = palette.legG(), legB = palette.legB();
+        float skirtR = palette.skirtR(), skirtG = palette.skirtG(), skirtB = palette.skirtB();
+        float torsoR = palette.torsoR(), torsoG = palette.torsoG(), torsoB = palette.torsoB();
+        float armR = palette.armR(), armG = palette.armG(), armB = palette.armB();
+        float headR = palette.headR(), headG = palette.headG(), headB = palette.headB();
+        float hairR = palette.hairR(), hairG = palette.hairG(), hairB = palette.hairB();
 
         // 限制极端摆角，防止远景剪影出现夸张失真
         float clampedLeg = Mth.clamp(legSwingRad, -1.15F, 1.15F);
@@ -411,21 +401,21 @@ public final class GiantessHorizonRenderer {
             addBox(poseStack, outParts, tmp, -0.22F, 0.76F, -0.22F, 0.22F, 1.23F, 0.22F,
                     headR, headG, headB, ambientLight, alpha);
 
-            // 8. 秦弦雪白发冠与后脑长发轮廓（微向后偏，正面保留柔和肤色轮廓）
+            // 8. 动漫发冠与后脑长发轮廓（随内置/外置模型发色自适应，正面保留柔和肤色轮廓）
             addBox(poseStack, outParts, tmp, -0.26F, 0.68F, -0.275F, 0.26F, 1.28F, 0.155F,
-                    0.94F, 0.96F, 0.99F, ambientLight, alpha);
+                    hairR, hairG, hairB, ambientLight, alpha);
 
-            // 9. 冰青色内层挑染长发尾（远距极具识别度的冷青点缀）
+            // 9. 内层长发尾（远距辨识轮廓）
             addBox(poseStack, outParts, tmp, -0.225F, 0.53F, -0.255F, 0.225F, 0.71F, -0.075F,
-                    0.56F, 0.86F, 0.96F, ambientLight, alpha);
+                    hairR * 0.85F, hairG * 0.92F, Math.min(1.0F, hairB * 1.02F), ambientLight, alpha);
 
-            // 10. 标志性左侧高侧马尾（+X 侧斜向外后垂落，千里外一眼认出秦弦剪影）
+            // 10. 侧马尾轮廓（随发色联动）
             poseStack.pushPose();
             poseStack.translate(0.26F, 1.18F, -0.04F);
             poseStack.mulPose(Axis.ZP.rotationDegrees(18.0F));
             poseStack.mulPose(Axis.XP.rotationDegrees(12.0F));
             addBox(poseStack, outParts, tmp, -0.06F, -0.46F, -0.10F, 0.11F, 0.08F, 0.09F,
-                    0.93F, 0.96F, 0.99F, ambientLight, alpha);
+                    hairR, hairG, hairB, ambientLight, alpha);
             poseStack.popPose();
         } else {
             addBox(poseStack, outParts, tmp, -0.25F, 0.75F, -0.25F, 0.25F, 1.25F, 0.25F,

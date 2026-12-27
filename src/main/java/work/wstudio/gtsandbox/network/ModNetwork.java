@@ -22,6 +22,7 @@ import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.ClientPacketHandler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 
 import java.util.ArrayList;
@@ -134,6 +135,20 @@ public final class ModNetwork {
                 S2CThrowLaunchPacket::decode,
                 S2CThrowLaunchPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SGiantessSetModelPacket.class,
+                C2SGiantessSetModelPacket::encode,
+                C2SGiantessSetModelPacket::decode,
+                C2SGiantessSetModelPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SSyncModelRigPacket.class,
+                C2SSyncModelRigPacket::encode,
+                C2SSyncModelRigPacket::decode,
+                C2SSyncModelRigPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 
     public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId, Vec3 launchPos, Vec3 launchVel) {
@@ -659,6 +674,112 @@ public final class ModNetwork {
             NetworkEvent.Context ctx = ctxSupplier.get();
             ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                     () -> () -> ClientPacketHandler.handleThrowLaunch(msg)));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端在控制终端切换任意内置或外置模型 ID 时发往服务端持久化并广播同步（同时携带实测 OBB 解剖比例）。
+     */
+    public record C2SGiantessSetModelPacket(
+            @Nullable UUID targetUuid,
+            String modelId,
+            @Nullable GiantessRigProportions rigProportions,
+            boolean refreshGui
+    ) {
+        public static void encode(C2SGiantessSetModelPacket msg, FriendlyByteBuf buf) {
+            buf.writeBoolean(msg.targetUuid != null);
+            if (msg.targetUuid != null) {
+                buf.writeUUID(msg.targetUuid);
+            }
+            buf.writeUtf(msg.modelId == null ? GiantessDummyEntity.DEFAULT_MODEL_PRESET : msg.modelId, 128);
+            buf.writeBoolean(msg.rigProportions != null);
+            if (msg.rigProportions != null) {
+                msg.rigProportions.write(buf);
+            }
+            buf.writeBoolean(msg.refreshGui);
+        }
+
+        public static C2SGiantessSetModelPacket decode(FriendlyByteBuf buf) {
+            UUID uuid = buf.readBoolean() ? buf.readUUID() : null;
+            String id = buf.readUtf(128);
+            GiantessRigProportions rig = buf.readBoolean() ? GiantessRigProportions.read(buf) : null;
+            boolean refresh = buf.readBoolean();
+            return new C2SGiantessSetModelPacket(uuid, id, rig, refresh);
+        }
+
+        public static void handle(C2SGiantessSetModelPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null) {
+                    return;
+                }
+                GiantessDummyEntity target = resolveTargetGiantess(player.serverLevel(), msg.targetUuid);
+                if (target == null) {
+                    player.displayClientMessage(Component.literal("§c[控制终端] 指定的巨人实体不存在或已被卸载"), true);
+                    if (msg.refreshGui) {
+                        sendGiantessListTo(player, false);
+                    }
+                    return;
+                }
+                String normalized = GiantessDummyEntity.normalizeModelPreset(msg.modelId);
+                target.setModelPreset(normalized);
+                if (msg.rigProportions != null) {
+                    target.setRigProportions(msg.rigProportions);
+                }
+                String label = target.hasCustomName() && target.getCustomName() != null
+                        ? target.getCustomName().getString()
+                        : String.format("巨人(%.0fx)", target.getGiantessScale());
+                player.displayClientMessage(Component.literal(
+                        "§d[控制终端] " + label + " 模型已切换为："
+                                + GiantessDummyEntity.getModelPresetDisplayName(normalized)), true);
+                if (msg.refreshGui) {
+                    sendGiantessListTo(player, false);
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端在渲染旧存档实体、执行 /gtsandbox model set 或热重载外置模型包后，
+     * 自动将该外置模型实测的 12 块 OBB 解剖比例补同步至服务端（服务端做合法范围钳制并广播给所有客户端）。
+     */
+    public record C2SSyncModelRigPacket(
+            UUID targetUuid,
+            String modelId,
+            GiantessRigProportions rigProportions
+    ) {
+        public static void encode(C2SSyncModelRigPacket msg, FriendlyByteBuf buf) {
+            buf.writeUUID(msg.targetUuid);
+            buf.writeUtf(msg.modelId, 128);
+            msg.rigProportions.write(buf);
+        }
+
+        public static C2SSyncModelRigPacket decode(FriendlyByteBuf buf) {
+            UUID uuid = buf.readUUID();
+            String id = buf.readUtf(128);
+            GiantessRigProportions rig = GiantessRigProportions.read(buf);
+            return new C2SSyncModelRigPacket(uuid, id, rig);
+        }
+
+        public static void handle(C2SSyncModelRigPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null) {
+                    return;
+                }
+                GiantessDummyEntity target = resolveTargetGiantess(player.serverLevel(), msg.targetUuid);
+                if (target == null) {
+                    return;
+                }
+                String normalized = GiantessDummyEntity.normalizeModelPreset(msg.modelId);
+                if (normalized.equals(target.getModelPreset())) {
+                    target.setRigProportions(msg.rigProportions);
+                }
+            });
             ctx.setPacketHandled(true);
         }
     }

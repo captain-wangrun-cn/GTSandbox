@@ -3,6 +3,8 @@ package work.wstudio.gtsandbox.entity;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
+
 /**
  * 纯物理重心驱动 + 真实地形采样 IK 的生活姿态控制器（零硬编码死动画！）：
  * <ul>
@@ -95,20 +97,25 @@ public final class GiantessPostureController {
      */
     private PosturePose computeSittingPose(GiantessDummyEntity entity, boolean rightArmBusy, boolean playerOnHead) {
         float scale = entity.getGiantessScale();
-        double unit = scale / 16.0D;
         double baseY = entity.getY();
+        GiantessRigProportions rig = entity.getRigProportions();
 
         // 每 10 tick 检测一次前方是否为空旷崖边（高于下方地面 >= 0.25 * scale）
         if (this.postureTicks == 1 || this.postureTicks % 10 == 0) {
-            Vec3 frontProbe = GiantessKinematics.modelPxToWorld(entity, 0.0D, 0.0D, -7.8D);
+            double probeZ = -Math.max(7.2D, rig.legUpperLen() * 1.15D);
+            Vec3 frontProbe = GiantessKinematics.modelPxToWorld(entity, 0.0D, 0.0D, probeZ);
             double frontY = GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), frontProbe.x, frontProbe.z, baseY, scale);
             this.cliffEdgeSitting = (baseY - frontY) >= Math.max(1.8D, scale * 0.24D);
         }
 
-        float targetPelvisPx = this.cliffEdgeSitting ? -10.2F : -9.8F;
+        // 按当前模型真实髋高与大腿厚度计算坐地骨盆下沉量，彻底消除长腿动漫模型坐下悬空！
+        float seatClearance = Math.max(1.55F, rig.legUpperHalfD() * 1.05F);
+        float targetPelvisPx = this.cliffEdgeSitting
+                ? -(rig.hipY() - seatClearance * 0.85F)
+                : -(rig.hipY() - seatClearance);
         this.smoothedPelvisPx = Mth.lerp(0.18F, this.smoothedPelvisPx, targetPelvisPx);
         this.smoothedShiftXPx = Mth.lerp(0.18F, this.smoothedShiftXPx, 0.0F);
-        double pelvisPivotY = 12.0D + this.smoothedPelvisPx;
+        double hipPivotY = rig.hipY() + this.smoothedPelvisPx;
 
         // 缓慢自然呼吸微动
         float breath = Mth.sin(this.postureTicks * 0.055F);
@@ -132,20 +139,23 @@ public final class GiantessPostureController {
             rLegUpZ = 4.5F;
             rLegLowX = Mth.clamp(-84.0F + swayR, -108.0F, -56.0F);
         } else {
-            // 平地优雅屈膝坐姿：左右脚掌真实贴合脚下地面方块高度
-            Vec3 lFootWorld = sampleGroundedModelPoint(entity, 3.2D, -7.8D, baseY, scale);
-            Vec3 rFootWorld = sampleGroundedModelPoint(entity, -3.2D, -7.2D, baseY, scale);
+            // 平地优雅屈膝坐姿：按当前模型真实腿长放置双脚并精准贴地
+            double footX = Math.max(2.6D, rig.hipX() + rig.legUpperHalfW() * 0.72D);
+            double footZL = -Math.max(6.2D, rig.totalLegLen() * 0.64D);
+            double footZR = -Math.max(5.8D, rig.totalLegLen() * 0.59D);
+            Vec3 lFootWorld = sampleGroundedModelPoint(entity, footX, footZL, baseY, scale);
+            Vec3 rFootWorld = sampleGroundedModelPoint(entity, -footX, footZR, baseY, scale);
             Vec3 lFootPx = GiantessKinematics.worldToModelPx(entity, lFootWorld);
             Vec3 rFootPx = GiantessKinematics.worldToModelPx(entity, rFootWorld);
 
             GiantessKinematics.LegIKResult lIK = GiantessKinematics.solveLeg2BoneIK(
-                    new Vec3(2.0D, pelvisPivotY, 0.0D),
+                    new Vec3(rig.hipX(), hipPivotY, rig.hipZ()),
                     new Vec3(lFootPx.x, Math.max(lFootPx.y, 0.0D), lFootPx.z),
-                    6.0D, 6.0D, true, -10.0F);
+                    rig.legUpperLen(), rig.legLowerLen(), true, -10.0F);
             GiantessKinematics.LegIKResult rIK = GiantessKinematics.solveLeg2BoneIK(
-                    new Vec3(-2.0D, pelvisPivotY, 0.0D),
+                    new Vec3(-rig.hipX(), hipPivotY, rig.hipZ()),
                     new Vec3(rFootPx.x, Math.max(rFootPx.y, 0.0D), rFootPx.z),
-                    6.0D, 6.0D, false, 10.0F);
+                    rig.legUpperLen(), rig.legLowerLen(), false, 10.0F);
 
             lLegUpX = lIK.upperRotXDeg();
             lLegUpY = lIK.upperRotYDeg();
@@ -158,13 +168,14 @@ public final class GiantessPostureController {
             rLegLowX = rIK.lowerRotXDeg();
         }
 
-        // 双手 2-Bone Arm IK 真实撑在身侧/略后方的真实台面方块上（用重心三角形支撑上半身！）
+        // 双手 2-Bone Arm IK 真实撑在身侧/略后方的真实台面方块上（按当前肩宽与臂长计算）
+        double handX = Math.max(4.4D, rig.shoulderX() + rig.armUpperHalfW() * 0.85D);
         double handZPx = this.cliffEdgeSitting ? -1.4D : 2.6D;
         GiantessKinematics.ArmIKResult leftArmIK = solveGroundedSupportHand(
-                entity, true, 6.4D, handZPx, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
+                entity, rig, true, handX, handZPx, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
         GiantessKinematics.ArmIKResult rightArmIK = rightArmBusy
                 ? GiantessKinematics.ArmIKResult.ZERO
-                : solveGroundedSupportHand(entity, false, -6.4D, handZPx, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
+                : solveGroundedSupportHand(entity, rig, false, -handX, handZPx, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
 
         float watchW = playerOnHead ? 0.0F : (this.cliffEdgeSitting ? 0.35F : 0.0F);
         float watchPitch = this.cliffEdgeSitting ? 14.0F : 0.0F;
@@ -190,40 +201,51 @@ public final class GiantessPostureController {
     private PosturePose computeKneelingObservePose(GiantessDummyEntity entity, boolean rightArmBusy, boolean playerOnHead) {
         float scale = entity.getGiantessScale();
         double baseY = entity.getY();
+        GiantessRigProportions rig = entity.getRigProportions();
 
-        this.smoothedPelvisPx = Mth.lerp(0.18F, this.smoothedPelvisPx, -5.8F);
+        // 右膝精准落草地：骨盆下降量 = 小腿长 - 膝盖垫厚，彻底消除单膝跪地浮空！
+        float kneeClearance = Math.max(0.85F, rig.legUpperHalfD() * 0.58F);
+        float targetPelvisPx = -(rig.legLowerLen() - kneeClearance);
+        this.smoothedPelvisPx = Mth.lerp(0.18F, this.smoothedPelvisPx, targetPelvisPx);
         this.smoothedShiftXPx = Mth.lerp(0.18F, this.smoothedShiftXPx, 0.35F);
-        double pelvisPivotY = 12.0D + this.smoothedPelvisPx;
+        double hipPivotY = rig.hipY() + this.smoothedPelvisPx;
+        double pelvisPivotY = rig.torsoPivotY() + this.smoothedPelvisPx;
 
         float breath = Mth.sin(this.postureTicks * 0.06F);
         float torsoPitch = -26.0F + breath * 1.2F;
         float torsoRoll = 2.5F;
 
         // 左腿前踩立膝支撑（真实贴地），右腿后折单膝跪地
-        Vec3 lFootWorld = sampleGroundedModelPoint(entity, 3.0D, -5.2D, baseY, scale);
+        double frontFootX = Math.max(2.6D, rig.hipX() + rig.legUpperHalfW() * 0.55D);
+        double frontFootZ = -Math.max(4.6D, rig.legUpperLen() * 0.86D);
+        Vec3 lFootWorld = sampleGroundedModelPoint(entity, frontFootX, frontFootZ, baseY, scale);
         Vec3 lFootPx = GiantessKinematics.worldToModelPx(entity, lFootWorld);
         GiantessKinematics.LegIKResult lIK = GiantessKinematics.solveLeg2BoneIK(
-                new Vec3(2.0D + this.smoothedShiftXPx, pelvisPivotY, 0.0D),
+                new Vec3(rig.hipX() + this.smoothedShiftXPx, hipPivotY, rig.hipZ()),
                 new Vec3(lFootPx.x, Math.max(lFootPx.y, 0.0D), lFootPx.z),
-                6.0D, 6.0D, true, -8.0F);
+                rig.legUpperLen(), rig.legLowerLen(), true, -8.0F);
 
         // 右腿膝盖着地、小腿自然向后平放地面
-        float rLegUpX = -6.0F;
+        float rLegUpX = -4.0F;
         float rLegUpY = 6.0F;
         float rLegUpZ = 5.0F;
-        float rLegLowX = -96.0F;
+        float rLegLowX = -92.0F;
 
         // 左手轻搭在立起的左膝上方/侧面，右手若未抓取则柔和撑在前方地面形成稳定三角重心
-        Vec3 leftKneeTopPx = new Vec3(3.4D, 7.6D, -4.4D);
+        double kneeTopY = Math.max(4.5D, rig.legLowerLen() * 0.92D);
+        Vec3 leftKneeTopPx = new Vec3(frontFootX + 0.3D, kneeTopY, frontFootZ * 0.84D);
         Vec3 leftTargetInTorso = GiantessKinematics.inverseRotateAroundPelvis(
                 new Vec3(leftKneeTopPx.x - this.smoothedShiftXPx, leftKneeTopPx.y, leftKneeTopPx.z),
                 pelvisPivotY, torsoPitch, torsoRoll);
         GiantessKinematics.ArmIKResult leftArmIK = GiantessKinematics.solveArm2BoneIK(
-                new Vec3(5.5D, 23.0D + this.smoothedPelvisPx, 0.0D), leftTargetInTorso, 5.0D, 6.0D);
+                new Vec3(rig.shoulderX(), rig.shoulderY() + this.smoothedPelvisPx, rig.shoulderZ()),
+                leftTargetInTorso, rig.armUpperLen(), rig.armLowerLen(), true);
 
+        double rightHandX = -Math.max(4.2D, rig.shoulderX() * 0.95D);
+        double rightHandZ = -Math.max(6.2D, rig.legUpperLen() * 1.10D);
         GiantessKinematics.ArmIKResult rightArmIK = rightArmBusy
                 ? GiantessKinematics.ArmIKResult.ZERO
-                : solveGroundedSupportHand(entity, false, -5.2D, -7.2D, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
+                : solveGroundedSupportHand(entity, rig, false, rightHandX, rightHandZ, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
 
         return new PosturePose(
                 this.smoothedPelvisPx, this.smoothedShiftXPx,
@@ -245,8 +267,11 @@ public final class GiantessPostureController {
     private PosturePose computeLyingRestPose(GiantessDummyEntity entity, boolean rightArmBusy, boolean playerOnHead) {
         float scale = entity.getGiantessScale();
         double baseY = entity.getY();
+        GiantessRigProportions rig = entity.getRigProportions();
 
-        this.smoothedPelvisPx = Mth.lerp(0.16F, this.smoothedPelvisPx, -9.4F);
+        float lieClearance = Math.max(1.65F, Math.max(rig.torsoHalfD(), rig.legUpperHalfD()) * 1.08F);
+        float targetPelvisPx = -(rig.hipY() - lieClearance);
+        this.smoothedPelvisPx = Mth.lerp(0.16F, this.smoothedPelvisPx, targetPelvisPx);
         this.smoothedShiftXPx = Mth.lerp(0.16F, this.smoothedShiftXPx, 0.0F);
 
         float breath = Mth.sin(this.postureTicks * 0.05F);
@@ -256,22 +281,25 @@ public final class GiantessPostureController {
         // 双大腿向后平贴地面，两只小腿向天悠闲交替轻摆（经典二次元惬意趴姿）
         float kickL = Mth.sin(this.postureTicks * 0.075F) * 16.0F;
         float kickR = Mth.sin(this.postureTicks * 0.075F + 2.6F) * 16.0F;
-        float lLegUpX = -78.0F;
+        float lLegUpX = -82.0F;
         float lLegUpY = -4.0F;
         float lLegUpZ = -6.0F;
         float lLegLowX = Mth.clamp(-58.0F + kickL, -92.0F, -24.0F);
 
-        float rLegUpX = -78.0F;
+        float rLegUpX = -82.0F;
         float rLegUpY = 4.0F;
         float rLegUpZ = 6.0F;
         float rLegLowX = Mth.clamp(-58.0F + kickR, -92.0F, -24.0F);
 
-        // 双臂撑地托起胸口，保持头颈自然抬起观察前方（绝不把脸埋进泥土！）
+        // 双臂撑地托起胸口，保持头颈自然抬起观察前方（按当前躯干与臂长自适应前伸距离）
+        double torsoSpan = Math.max(7.5D, rig.shoulderY() - rig.torsoPivotY());
+        double handX = Math.max(3.6D, rig.shoulderX() * 0.95D);
+        double handZ = -(torsoSpan * 1.02D + rig.armUpperLen() * 0.30D);
         GiantessKinematics.ArmIKResult leftArmIK = solveGroundedSupportHand(
-                entity, true, 4.8D, -12.5D, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
+                entity, rig, true, handX, handZ, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
         GiantessKinematics.ArmIKResult rightArmIK = rightArmBusy
                 ? GiantessKinematics.ArmIKResult.ZERO
-                : solveGroundedSupportHand(entity, false, -4.8D, -12.5D, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
+                : solveGroundedSupportHand(entity, rig, false, -handX, handZ, baseY, scale, this.smoothedPelvisPx, torsoPitch, torsoRoll);
 
         // 趴下时头部相对大幅前倾的躯干自然抬起平视前方（playerOnHead 时同样稳住不乱晃）
         float watchW = playerOnHead ? 0.55F : 0.45F;
@@ -295,7 +323,10 @@ public final class GiantessPostureController {
      * - 配合极慢深呼吸起伏与安详闭眼（eyesClosed = true）！
      */
     private PosturePose computeCurlSleepPose(GiantessDummyEntity entity, boolean rightArmBusy) {
-        this.smoothedPelvisPx = Mth.lerp(0.14F, this.smoothedPelvisPx, -9.8F);
+        GiantessRigProportions rig = entity.getRigProportions();
+        float sleepClearance = Math.max(1.65F, rig.legUpperHalfW() * 1.15F);
+        float targetPelvisPx = -(rig.hipY() - sleepClearance);
+        this.smoothedPelvisPx = Mth.lerp(0.14F, this.smoothedPelvisPx, targetPelvisPx);
         this.smoothedShiftXPx = Mth.lerp(0.14F, this.smoothedShiftXPx, 0.4F);
 
         // 深沉舒缓的睡眠呼吸节奏
@@ -346,7 +377,7 @@ public final class GiantessPostureController {
     }
 
     private static GiantessKinematics.ArmIKResult solveGroundedSupportHand(
-            GiantessDummyEntity entity, boolean isLeft,
+            GiantessDummyEntity entity, GiantessRigProportions rig, boolean isLeft,
             double handPxX, double handPxZ,
             double refY, float scale,
             float pelvisPx, float torsoPitch, float torsoRoll) {
@@ -354,11 +385,11 @@ public final class GiantessPostureController {
         Vec3 handPxRaw = GiantessKinematics.worldToModelPx(entity, handWorld);
         // 掌心略抬 0.8px 紧贴草面不埋地
         Vec3 handPx = new Vec3(handPxRaw.x, Math.max(0.6D, handPxRaw.y + 0.8D), handPxRaw.z);
-        double pelvisPivotY = 12.0D + pelvisPx;
+        double pelvisPivotY = rig.torsoPivotY() + pelvisPx;
         Vec3 targetInTorso = GiantessKinematics.inverseRotateAroundPelvis(handPx, pelvisPivotY, torsoPitch, torsoRoll);
-        double shoulderX = isLeft ? 5.5D : -5.5D;
+        double shoulderX = isLeft ? rig.shoulderX() : -rig.shoulderX();
         return GiantessKinematics.solveArm2BoneIK(
-                new Vec3(shoulderX, 23.0D + pelvisPx, 0.0D),
-                targetInTorso, 5.0D, 6.0D);
+                new Vec3(shoulderX, rig.shoulderY() + pelvisPx, rig.shoulderZ()),
+                targetInTorso, rig.armUpperLen(), rig.armLowerLen(), isLeft);
     }
 }

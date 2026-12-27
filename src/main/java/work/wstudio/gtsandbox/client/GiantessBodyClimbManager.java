@@ -17,6 +17,7 @@ import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
@@ -281,7 +282,7 @@ public final class GiantessBodyClimbManager {
 
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0F;
-        player.playSound(GiantessDummyEntity.MODEL_ANIME.equals(hit.giantess().getModelPreset())
+        player.playSound(GiantessModelCatalog.isSoftClothStyle(hit.giantess().getModelPreset())
                 ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP, 0.55F, 1.05F);
         player.displayClientMessage(Component.literal(
                 "§b[攀爬巨娘中] §fW/S 上下 · A/D 绕身 · Shift 停驻 · 双击Shift 松手 · S+空格 蹬离 · Ctrl 加速"), true);
@@ -445,8 +446,8 @@ public final class GiantessBodyClimbManager {
             climbPhase += (float) (movedDist * 3.8D);
             if (climbPhase - lastSoundPhase >= Mth.PI) {
                 lastSoundPhase = climbPhase;
-                boolean anime = GiantessDummyEntity.MODEL_ANIME.equals(giantess.getModelPreset());
-                player.playSound(anime ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP,
+                boolean softCloth = GiantessModelCatalog.isSoftClothStyle(giantess.getModelPreset());
+                player.playSound(softCloth ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP,
                         0.42F, 0.92F + player.getRandom().nextFloat() * 0.18F);
             }
         }

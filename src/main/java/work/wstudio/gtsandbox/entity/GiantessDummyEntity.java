@@ -44,6 +44,8 @@ import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
@@ -110,6 +112,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<String> DATA_MODEL_PRESET =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<CompoundTag> DATA_RIG_PROPORTIONS =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.COMPOUND_TAG);
     private static final EntityDataAccessor<Integer> DATA_PACE_MODE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_POSTURE =
@@ -207,6 +211,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private final GiantessClimbController climbController = new GiantessClimbController();
     private final GiantessPostureController postureController = new GiantessPostureController();
     private final GiantessObbRig obbRig = new GiantessObbRig();
+    private GiantessRigProportions cachedRigProportions = GiantessRigProportions.STANDARD;
     private GiantessObbCollisionManager.OccupancyInfo lastOccupancy = GiantessObbCollisionManager.OccupancyInfo.EMPTY;
     @Nullable
     private GiantessClientPoseSmoother clientPoseSmoother = null;
@@ -348,6 +353,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         super.defineSynchedData();
         this.entityData.define(DATA_SCALE, DEFAULT_SCALE);
         this.entityData.define(DATA_MODEL_PRESET, DEFAULT_MODEL_PRESET);
+        this.entityData.define(DATA_RIG_PROPORTIONS, new CompoundTag());
         this.entityData.define(DATA_PACE_MODE, PACE_AUTO);
         this.entityData.define(DATA_POSTURE, POSTURE_STANDING);
         this.entityData.define(DATA_EYES_CLOSED, false);
@@ -403,6 +409,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (manager != null) {
                 manager.getAnimationControllers().values().forEach(AnimationController::forceAnimationReset);
             }
+        } else if (DATA_RIG_PROPORTIONS.equals(key)) {
+            this.cachedRigProportions = GiantessRigProportions.fromNbt(this.entityData.get(DATA_RIG_PROPORTIONS));
         }
     }
 
@@ -412,6 +420,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         tag.putFloat("GiantessScale", this.getGiantessScale());
         tag.putFloat("FootstepSoundScale", this.footstepSoundScale);
         tag.putString("ModelPreset", this.getModelPreset());
+        tag.put("RigProportions", this.cachedRigProportions.toNbt());
         tag.putInt("PaceMode", this.getPaceMode());
         tag.putInt("Posture", this.getPosture());
     }
@@ -427,6 +436,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         if (tag.contains("ModelPreset")) {
             this.setModelPreset(tag.getString("ModelPreset"));
+        }
+        if (tag.contains("RigProportions", 10)) {
+            this.setRigProportions(GiantessRigProportions.fromNbt(tag.getCompound("RigProportions")));
         }
         if (tag.contains("PaceMode")) {
             this.setPaceMode(tag.getInt("PaceMode"));
@@ -470,9 +482,36 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     @Override
     public void travel(Vec3 travelVector) {
-        // 正在攀岩或处于坐下/单膝/趴下/猫睡等静态生活姿态时，保持原地平稳贴地不漂移
-        if (this.getClimbState() != CLIMB_NONE || this.getPosture() != POSTURE_STANDING) {
+        // 正在攀岩时由攀爬控制器精确接管位置
+        if (this.getClimbState() != CLIMB_NONE) {
             this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
+            this.calculateEntityAnimation(false);
+            return;
+        }
+        // 处于坐下/单膝/趴下/猫睡等静态生活姿态时，保持水平静止；若悬在半空则自然受重力落回地面绝不浮空！
+        if (this.getPosture() != POSTURE_STANDING) {
+            if (!this.level().isClientSide) {
+                float scale = this.getGiantessScale();
+                double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                        this.level(), this.getX(), this.getZ(), this.getY(), scale);
+                double curY = this.getY();
+                if (curY > groundY + 0.08D) {
+                    double vy = Math.max(this.getDeltaMovement().y - 0.08D, -Math.max(0.45D, scale * 0.04D));
+                    double nextY = Math.max(groundY, curY + vy);
+                    this.setPos(this.getX(), nextY, this.getZ());
+                    boolean landed = nextY <= groundY + 0.02D;
+                    this.setOnGround(landed);
+                    this.setDeltaMovement(0.0D, landed ? 0.0D : vy, 0.0D);
+                } else {
+                    if (curY < groundY - 0.02D && groundY - curY <= Math.max(1.5D, scale * 0.12D)) {
+                        this.setPos(this.getX(), groundY, this.getZ());
+                    }
+                    this.setOnGround(true);
+                    this.setDeltaMovement(0.0D, 0.0D, 0.0D);
+                }
+            } else {
+                this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
+            }
             this.calculateEntityAnimation(false);
             return;
         }
@@ -518,21 +557,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     public static String normalizeModelPreset(@Nullable String preset) {
-        if (MODEL_ANIME.equalsIgnoreCase(preset)) {
-            return MODEL_ANIME;
-        }
-        return MODEL_DUMMY;
+        return GiantessModelCatalog.normalizeModelId(preset);
     }
 
     public static String getModelPresetDisplayName(@Nullable String preset) {
-        return switch (normalizeModelPreset(preset)) {
-            case MODEL_ANIME -> "秦弦 (YSM动漫)";
-            default -> "体素白模";
-        };
+        return GiantessModelCatalog.getDisplayName(preset);
     }
 
     public static String getModelPresetByIndex(int index) {
-        return MODEL_PRESETS[Math.floorMod(index, MODEL_PRESETS.length)];
+        return GiantessModelCatalog.getModelIdByIndex(index);
     }
 
     public String getModelPreset() {
@@ -540,7 +573,21 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     public void setModelPreset(@Nullable String preset) {
-        this.entityData.set(DATA_MODEL_PRESET, normalizeModelPreset(preset));
+        String normalized = normalizeModelPreset(preset);
+        this.entityData.set(DATA_MODEL_PRESET, normalized);
+        if (GiantessModelCatalog.isBuiltin(normalized)) {
+            this.setRigProportions(GiantessRigProportions.STANDARD);
+        }
+    }
+
+    public GiantessRigProportions getRigProportions() {
+        return this.cachedRigProportions;
+    }
+
+    public void setRigProportions(@Nullable GiantessRigProportions proportions) {
+        GiantessRigProportions safe = proportions != null ? proportions.clamped() : GiantessRigProportions.STANDARD;
+        this.cachedRigProportions = safe;
+        this.entityData.set(DATA_RIG_PROPORTIONS, safe.toNbt());
     }
 
     public int getPaceMode() {
@@ -1755,7 +1802,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         // 下肢全段防穿模保护（非攀爬且站立行走态下检测膝盖/小腿/脚踝防穿模；生活姿态由重心地形 IK 直接贴地）
         double pelvisPx = this.getPelvisOffsetPx();
         double shiftX = this.getPelvisShiftXPx();
-        double pelvisPivotY = 12.0D + pelvisPx;
+        double pelvisPivotY = this.getRigProportions().torsoPivotY() + pelvisPx;
         if (this.getClimbState() == CLIMB_NONE && this.getPosture() == POSTURE_STANDING) {
             float lLegClip = this.measureLegTerrainClip(true, lLegTargetUpX, lLegTargetUpY, lLegTargetUpZ, lLegTargetLowX, pelvisPx, shiftX);
             if (lLegClip > 0.01F) {
@@ -1856,9 +1903,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     private float measureLegTerrainClip(boolean isLeft, float upX, float upY, float upZ, float lowX,
                                         double pelvisPx, double shiftX) {
-        double hipX = (isLeft ? 2.0D : -2.0D) + shiftX;
+        GiantessRigProportions rig = this.getRigProportions();
+        double hipX = (isLeft ? rig.hipX() : -rig.hipX()) + shiftX;
         GiantessKinematics.LimbChainPx chain = GiantessKinematics.solveLimbChain(
-                new Vec3(hipX, 12.0D + pelvisPx, 0.0D), 6.0D, 6.0D, upX, upY, upZ, lowX);
+                new Vec3(hipX, rig.hipY() + pelvisPx, rig.hipZ()),
+                rig.legUpperLen(), rig.legLowerLen(), upX, upY, upZ, lowX);
 
         // 采样点全部取在脚底上方（>= +1.35px 脚踝以上，绝不因正常踩在草地上而误触发抬腿！）
         Vec3 knee = chain.midJointPx();
@@ -1891,10 +1940,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private float measureArmTerrainClip(boolean isLeft, float upX, float upY, float upZ, float lowX,
                                         double pelvisPx, double shiftX, double pelvisPivotY,
                                         float torsoPitch, float torsoRoll) {
-        double shoulderX = isLeft ? 5.5D : -5.5D;
-        double outerOffsetPx = isLeft ? 1.8D : -1.8D;
+        GiantessRigProportions rig = this.getRigProportions();
+        double shoulderX = isLeft ? rig.shoulderX() : -rig.shoulderX();
+        double outerOffsetPx = isLeft ? rig.armLowerHalfW() : -rig.armLowerHalfW();
         GiantessKinematics.LimbChainPx local = GiantessKinematics.solveLimbChain(
-                new Vec3(shoulderX, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D, upX, upY, upZ, lowX);
+                new Vec3(shoulderX, rig.shoulderY() + pelvisPx, rig.shoulderZ()),
+                rig.armUpperLen(), rig.armLowerLen(), upX, upY, upZ, lowX);
         GiantessKinematics.LimbChainPx chain = transformLimbFromTorso(local, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
 
         Vec3[] samplePtsPx = {
@@ -2128,10 +2179,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 targetGrabRoll = (-lowNeed * 4.5F) * reachReady;
             }
 
-            Vec3 shoulderWorld = GiantessKinematics.modelPxToWorld(this, -5.5D, 23.0D + basePelvisPx, 0.0D);
+            GiantessRigProportions grabRig = this.getRigProportions();
+            Vec3 shoulderWorld = GiantessKinematics.modelPxToWorld(
+                    this, -grabRig.shoulderX(), grabRig.shoulderY() + basePelvisPx, grabRig.shoulderZ());
             Vec3 rawTarget = grabbed.position().add(0.0D, grabbed.getBbHeight() * 0.48D, 0.0D);
             desiredWorld = deferArmReachForTurn
-                    ? GiantessKinematics.modelPxToWorld(this, -5.5D, 14.0D + basePelvisPx, -2.5D)
+                    ? GiantessKinematics.modelPxToWorld(
+                            this, -grabRig.shoulderX(),
+                            Math.max(4.0D, grabRig.shoulderY() - grabRig.totalArmLen() * 0.78D) + basePelvisPx,
+                            -2.5D)
                     : GiantessKinematics.computeObstacleAwareTarget(this.level(), this, shoulderWorld, rawTarget);
             ikLerpAlpha = 0.28D;
 
@@ -2170,9 +2226,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.yHeadRot = this.lockedGrabBodyYaw;
             this.setXRot(22.0F);
 
+            GiantessRigProportions holdRig = this.getRigProportions();
             Vec3 palmPx = GiantessKinematics.rotateAroundPelvis(
-                    new Vec3(-1.8D, 22.4D + basePelvisPx, -7.8D),
-                    12.0D + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
+                    new Vec3(-Math.min(2.2D, holdRig.shoulderX() * 0.45D),
+                            holdRig.shoulderY() - 0.6D + basePelvisPx,
+                            -Math.max(5.8D, holdRig.totalArmLen() * 0.68D)),
+                    holdRig.torsoPivotY() + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
                     .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
             desiredWorld = GiantessKinematics.modelPxToWorld(this, palmPx);
             ikLerpAlpha = 0.20D;
@@ -2330,11 +2389,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.setYRot(this.lockedGrabBodyYaw);
             this.yHeadRot = this.lockedGrabBodyYaw;
             this.setXRot(12.0F);
-            double zCurve = this.grabStateTicks < 14 ? -3.0D : -0.4D;
-            double yCurve = this.grabStateTicks < 14 ? 25.4D : 24.7D;
+            GiantessRigProportions shRig = this.getRigProportions();
+            double zCurve = this.grabStateTicks < 14 ? -3.0D : shRig.shoulderZ() - 0.4D;
+            double yCurve = this.grabStateTicks < 14 ? (shRig.shoulderY() + 2.2D) : (shRig.shoulderY() + 1.4D);
             Vec3 shPx = GiantessKinematics.rotateAroundPelvis(
-                    new Vec3(4.4D, yCurve + basePelvisPx, zCurve),
-                    12.0D + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
+                    new Vec3(shRig.shoulderX() * 0.85D, yCurve + basePelvisPx, zCurve),
+                    shRig.torsoPivotY() + basePelvisPx, this.getTorsoPitchDeg(), this.getTorsoRollDeg())
                     .add(this.getPelvisShiftXPx(), 0.0D, 0.0D);
             desiredWorld = GiantessKinematics.modelPxToWorld(this, shPx);
             ikLerpAlpha = 0.20D;
@@ -2394,13 +2454,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.smoothedIkTargetWorld = this.smoothedIkTargetWorld.lerp(desiredWorld, ikLerpAlpha);
         }
 
+        GiantessRigProportions rig = this.getRigProportions();
         Vec3 targetPxRaw = GiantessKinematics.worldToModelPx(this, this.smoothedIkTargetWorld);
-        double pelvisPivotY = 12.0D + effectivePelvisPx;
+        double pelvisPivotY = rig.torsoPivotY() + effectivePelvisPx;
         Vec3 targetPxUnshifted = new Vec3(targetPxRaw.x - this.getPelvisShiftXPx(), targetPxRaw.y, targetPxRaw.z);
         Vec3 targetInTorso = GiantessKinematics.inverseRotateAroundPelvis(
                 targetPxUnshifted, pelvisPivotY, this.getTorsoPitchDeg(), this.getTorsoRollDeg());
         GiantessKinematics.ArmIKResult ik = GiantessKinematics.solveArm2BoneIK(
-                new Vec3(-5.5D, 23.0D + effectivePelvisPx, 0.0D), targetInTorso, 5.0D, 6.0D, false);
+                new Vec3(-rig.shoulderX(), rig.shoulderY() + effectivePelvisPx, rig.shoulderZ()),
+                targetInTorso, rig.armUpperLen(), rig.armLowerLen(), false);
 
         this.desiredRightArmIkWeight = Mth.lerp(0.30F, this.desiredRightArmIkWeight, armReachWeightTarget);
         this.desiredRightArmIkX = ik.upperRotXDeg();
@@ -2447,10 +2509,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         // 若正原地屈膝俯身，实时用 2-Bone Leg IK 保持双脚稳踩原地草面并自然弯曲膝盖！
         if (!walking && Math.abs(this.grabPelvisSquatPx) > 0.12F && this.getPosture() == POSTURE_STANDING) {
+            GiantessRigProportions rig = this.getRigProportions();
             float newPelvisPx = Mth.clamp(this.getPelvisOffsetPx() + this.grabPelvisSquatPx, -7.8F, 0.0F);
             this.entityData.set(DATA_PELVIS_OFFSET_PX, newPelvisPx);
             double shiftX = this.getPelvisShiftXPx();
-            double pelvisPivotY = 12.0D + newPelvisPx;
+            double hipPivotY = rig.hipY() + newPelvisPx;
 
             Vec3 lFootWorld = this.gaitController.getLeftFootWorldPos();
             Vec3 rFootWorld = this.gaitController.getRightFootWorldPos();
@@ -2458,13 +2521,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 Vec3 lFootPx = GiantessKinematics.worldToModelPx(this, lFootWorld);
                 Vec3 rFootPx = GiantessKinematics.worldToModelPx(this, rFootWorld);
                 GiantessKinematics.LegIKResult lIK = GiantessKinematics.solveLeg2BoneIK(
-                        new Vec3(2.0D + shiftX, pelvisPivotY, 0.0D),
+                        new Vec3(rig.hipX() + shiftX, hipPivotY, rig.hipZ()),
                         new Vec3(lFootPx.x, Math.max(0.0D, lFootPx.y), lFootPx.z),
-                        6.0D, 6.0D, true, 0.0F);
+                        rig.legUpperLen(), rig.legLowerLen(), true, 0.0F);
                 GiantessKinematics.LegIKResult rIK = GiantessKinematics.solveLeg2BoneIK(
-                        new Vec3(-2.0D + shiftX, pelvisPivotY, 0.0D),
+                        new Vec3(-rig.hipX() + shiftX, hipPivotY, rig.hipZ()),
                         new Vec3(rFootPx.x, Math.max(0.0D, rFootPx.y), rFootPx.z),
-                        6.0D, 6.0D, false, 0.0F);
+                        rig.legUpperLen(), rig.legLowerLen(), false, 0.0F);
                 this.desiredLeftLegUpX = lIK.upperRotXDeg();
                 this.desiredLeftLegUpY = lIK.upperRotYDeg();
                 this.desiredLeftLegUpZ = lIK.upperRotZDeg();
@@ -2502,15 +2565,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     private void updateAllSolidParts() {
+        GiantessRigProportions rig = this.getRigProportions();
         double pelvisPx = this.getPelvisOffsetPx();
         double shiftX = this.getPelvisShiftXPx();
-        double pelvisPivotY = 12.0D + pelvisPx;
+        double pelvisPivotY = rig.torsoPivotY() + pelvisPx;
         float torsoPitch = this.getTorsoPitchDeg();
         float torsoRoll = this.getTorsoRollDeg();
 
-        // 计算右手掌心抓取锚点（严格对齐统一二阶关节惯性后的同步角）
+        // 计算右手掌心抓取锚点（严格对齐当前模型真实肩肘臂长与统一二阶关节惯性后的同步角）
         GiantessKinematics.LimbChainPx rightArmLocal = GiantessKinematics.solveLimbChain(
-                new Vec3(-5.5D, 23.0D + pelvisPx, 0.0D), 5.0D, 6.0D,
+                new Vec3(-rig.shoulderX(), rig.shoulderY() + pelvisPx, rig.shoulderZ()),
+                rig.armUpperLen(), rig.armLowerLen(),
                 this.getRightArmIkUpperRotX(), this.getRightArmIkUpperRotY(),
                 this.getRightArmUpperRotZ(), this.getRightArmIkLowerRotX());
         GiantessKinematics.LimbChainPx rightArm = transformLimbFromTorso(rightArmLocal, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
