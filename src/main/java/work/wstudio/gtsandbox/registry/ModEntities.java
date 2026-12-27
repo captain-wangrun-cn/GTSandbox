@@ -25,7 +25,8 @@ public class ModEntities {
                     .sized(3.6F, 20.0F)
                     // 追踪距离 64 区块 (1024 格)，彻底防止超巨型体型在远景视距内消失
                     .clientTrackingRange(64)
-                    .updateInterval(2)
+                    // 每 tick（20Hz）全频同步位置与状态，彻底消除 10Hz 同步阶梯感
+                    .updateInterval(1)
                     .build("giantess_dummy"));
 
     public static void register(IEventBus eventBus) {

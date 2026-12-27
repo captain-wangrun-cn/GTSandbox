@@ -148,6 +148,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_ARM_SWING =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_BODY_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_HEAD_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_HEAD_PITCH =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
 
     private static final RawAnimation IDLE_ANIM =
             RawAnimation.begin().thenLoop("animation.giantess_dummy.idle");
@@ -156,6 +162,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private final BipedalGaitController gaitController = new BipedalGaitController();
     private final GiantessMacroLocomotion macroLocomotion = new GiantessMacroLocomotion();
     private final GiantessClimbController climbController = new GiantessClimbController();
+    @Nullable
+    private GiantessClientPoseSmoother clientPoseSmoother = null;
+    private boolean clientBodyYawInitialized = false;
 
     // ==================== 21 个细化紧凑固体子部件 ====================
     public final GiantessPartEntity partHead;
@@ -369,6 +378,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_RIGHT_LEG_UPPER_ROT_Z, 0.0F);
         this.entityData.define(DATA_RIGHT_LEG_LOWER_ROT_X, 0.0F);
         this.entityData.define(DATA_ARM_SWING, 0.0F);
+        this.entityData.define(DATA_BODY_YAW, Float.NaN);
+        this.entityData.define(DATA_HEAD_YAW, Float.NaN);
+        this.entityData.define(DATA_HEAD_PITCH, Float.NaN);
     }
 
     @Override
@@ -720,6 +732,25 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return this.entityData.get(DATA_ARM_SWING);
     }
 
+    public float getSyncedBodyYawDeg() {
+        return this.entityData.get(DATA_BODY_YAW);
+    }
+
+    public float getSyncedHeadYawDeg() {
+        return this.entityData.get(DATA_HEAD_YAW);
+    }
+
+    public float getSyncedHeadPitchDeg() {
+        return this.entityData.get(DATA_HEAD_PITCH);
+    }
+
+    public GiantessClientPoseSmoother getClientPoseSmoother() {
+        if (this.clientPoseSmoother == null) {
+            this.clientPoseSmoother = new GiantessClientPoseSmoother();
+        }
+        return this.clientPoseSmoother;
+    }
+
     @Nullable
     public Entity getGrabbedEntity() {
         int id = this.entityData.get(DATA_GRABBED_ID);
@@ -946,6 +977,44 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     @Override
+    public void lerpTo(double x, double y, double z, float yRot, float xRot, int lerpSteps, boolean teleport) {
+        double distSq = (x - this.getX()) * (x - this.getX())
+                + (y - this.getY()) * (y - this.getY())
+                + (z - this.getZ()) * (z - this.getZ());
+        float scale = this.getGiantessScale();
+        if (teleport || distSq > (double) (scale * scale * 4.0F)) {
+            super.lerpTo(x, y, z, yRot, xRot, 1, true);
+            if (this.level().isClientSide && this.clientPoseSmoother != null) {
+                this.clientPoseSmoother.snapToEntity(this);
+            }
+            this.clientBodyYawInitialized = false;
+            return;
+        }
+        // 配合 updateInterval(1)，将客户端位置缓冲收紧至 2 tick（约 50ms），既防抖又与骨骼和 21 碰撞箱紧贴同步
+        super.lerpTo(x, y, z, yRot, xRot, Math.min(lerpSteps, 2), false);
+    }
+
+    @Override
+    protected float tickHeadTurn(float yRot, float animStep) {
+        // 彻底接管身体朝向：服务端完全由单腿转髋惯性系统主导，客户端直接锁齐高精度 32-bit 浮点同步角，
+        // 彻底消灭原版 tickHeadTurn 偷扭身体与 1-byte (1.4°) 旋转包量化锯齿！
+        if (this.level().isClientSide) {
+            float syncedYaw = this.getSyncedBodyYawDeg();
+            if (!Float.isNaN(syncedYaw)) {
+                if (!this.clientBodyYawInitialized) {
+                    this.yBodyRot = syncedYaw;
+                    this.yBodyRotO = syncedYaw;
+                    this.clientBodyYawInitialized = true;
+                } else {
+                    float diff = Mth.wrapDegrees(syncedYaw - this.yBodyRot);
+                    this.yBodyRot += diff * 0.72F;
+                }
+            }
+        }
+        return animStep;
+    }
+
+    @Override
     public void aiStep() {
         this.hasDesiredMoveYaw = false;
         this.hasGaitAllowedBodyYaw = false;
@@ -959,6 +1028,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.tickGrabSystemServer();
             this.applyHeavyTurningInertiaServer();
             this.applyUnifiedJointInertiaServer();
+        } else {
+            this.getClientPoseSmoother().sampleClientTick(this);
         }
         this.updateAllSolidParts();
         this.syncGrabbedEntityPosition();
@@ -996,6 +1067,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.jBodyYaw.snap(this.yBodyRot);
             this.jHeadYaw.snap(this.yHeadRot);
             this.jHeadPitch.snap(this.getXRot());
+            this.entityData.set(DATA_BODY_YAW, this.yBodyRot);
+            this.entityData.set(DATA_HEAD_YAW, this.yHeadRot);
+            this.entityData.set(DATA_HEAD_PITCH, this.getXRot());
             this.rotInertiaInitialized = true;
             return;
         }
@@ -1043,6 +1117,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.setYRot(smoothBodyYaw);
         this.yHeadRot = smoothHeadYaw;
         this.setXRot(smoothHeadPitch);
+
+        this.entityData.set(DATA_BODY_YAW, smoothBodyYaw);
+        this.entityData.set(DATA_HEAD_YAW, smoothHeadYaw);
+        this.entityData.set(DATA_HEAD_PITCH, smoothHeadPitch);
     }
 
     /**

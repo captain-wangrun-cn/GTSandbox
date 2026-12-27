@@ -1,0 +1,430 @@
+package work.wstudio.gtsandbox.entity;
+
+import net.minecraft.util.Mth;
+
+/**
+ * 纯客户端高帧率姿态平滑与次级物理引擎（零 net.minecraft.client.* 依赖，安全驻留于实体实例中）：
+ * <ol>
+ *   <li>将 20 TPS 的服务端同步关节角先按 {@code partialTick} 线性内插消除阶梯，再通过
+ *       <b>帧率无关解析临界阻尼滤波器（Exact Analytic Critically-Damped Spring）</b>
+ *       打磨 50ms 拐点与偶发同步微抖动，解锁 60 / 120 / 144 / 240+ FPS 原生满帧丝滑；</li>
+ *   <li>以 {@code entity.tickCount + partialTick} 作为单调游戏时间轴，天然免疫 ESC 暂停漂移、
+ *       多实体串台与同帧重复渲染（阴影/镜像 Pass）的重复推进问题；</li>
+ *   <li>基于渲染帧真实位移/角速度/重心起伏，驱动秦弦等动漫模型的马尾、呆毛、侧发、后发、
+ *       刘海与百褶裙次级弹性物理（纯视觉增强，不影响服务端 21 固体碰撞箱）。</li>
+ * </ol>
+ */
+public final class GiantessClientPoseSmoother {
+
+    public static final int CH_PELVIS_OFFSET = 0;
+    public static final int CH_PELVIS_SHIFT_X = 1;
+    public static final int CH_TORSO_PITCH = 2;
+    public static final int CH_TORSO_ROLL = 3;
+    public static final int CH_HEAD_WATCH_WEIGHT = 4;
+    public static final int CH_HEAD_WATCH_PITCH = 5;
+    public static final int CH_HEAD_WATCH_YAW = 6;
+    public static final int CH_HEAD_REL_YAW = 7;
+    public static final int CH_HEAD_PITCH = 8;
+
+    public static final int CH_L_LEG_UP_X = 9;
+    public static final int CH_L_LEG_UP_Y = 10;
+    public static final int CH_L_LEG_UP_Z = 11;
+    public static final int CH_L_LEG_LOW_X = 12;
+
+    public static final int CH_R_LEG_UP_X = 13;
+    public static final int CH_R_LEG_UP_Y = 14;
+    public static final int CH_R_LEG_UP_Z = 15;
+    public static final int CH_R_LEG_LOW_X = 16;
+
+    public static final int CH_L_ARM_UP_X = 17;
+    public static final int CH_L_ARM_UP_Y = 18;
+    public static final int CH_L_ARM_UP_Z = 19;
+    public static final int CH_L_ARM_LOW_X = 20;
+
+    public static final int CH_R_ARM_UP_X = 21;
+    public static final int CH_R_ARM_UP_Y = 22;
+    public static final int CH_R_ARM_UP_Z = 23;
+    public static final int CH_R_ARM_LOW_X = 24;
+
+    private static final int CHANNEL_COUNT = 25;
+
+    /**
+     * 主骨骼临界阻尼自然频率（rad/s）：
+     * 44 rad/s 对应约 22ms 响应时间（不到半个 tick），零肉眼延迟、绝不超调，
+     * 同时把 20Hz 折线拐角与偶发 1-tick 同步抖动彻底磨平为 C² 光滑曲线。
+     */
+    private static final float MAIN_OMEGA = 44.0F;
+
+    private final float[] prevTick = new float[CHANNEL_COUNT];
+    private final float[] currTick = new float[CHANNEL_COUNT];
+    private final float[] smoothVal = new float[CHANNEL_COUNT];
+    private final float[] smoothVel = new float[CHANNEL_COUNT];
+
+    private boolean tickInitialized = false;
+    private boolean renderInitialized = false;
+    private double lastRenderAnimTick = -1.0D;
+
+    // 渲染帧连续运动状态采样（用于驱动高帧率头发/马尾/裙摆次级物理）
+    private double lastWorldX = 0.0D;
+    private double lastWorldY = 0.0D;
+    private double lastWorldZ = 0.0D;
+    private float lastBodyYawDeg = 0.0F;
+    private float lastHeadYawDeg = 0.0F;
+    private float lastPelvisPx = 0.0F;
+
+    private float filteredFwdVel = 0.0F;
+    private float filteredSideVel = 0.0F;
+    private float filteredVertVel = 0.0F;
+    private float filteredYawVel = 0.0F;
+    private float filteredHeadYawVel = 0.0F;
+
+    // 次级弹簧状态（阻尼欠阻尼二阶弹簧，自带克制自然的余震回摆）
+    private final SecondarySpring ponytailPitch = new SecondarySpring();
+    private final SecondarySpring ponytailRoll = new SecondarySpring();
+    private final SecondarySpring ahogePitch = new SecondarySpring();
+    private final SecondarySpring ahogeRoll = new SecondarySpring();
+    private final SecondarySpring backHairPitch = new SecondarySpring();
+    private final SecondarySpring sideHairRoll = new SecondarySpring();
+    private final SecondarySpring bangsPitch = new SecondarySpring();
+    private final SecondarySpring skirtPitch = new SecondarySpring();
+    private final SecondarySpring skirtRoll = new SecondarySpring();
+
+    private static final class SecondarySpring {
+        float val = 0.0F;
+        float vel = 0.0F;
+
+        /**
+         * 欠阻尼二阶弹簧半隐式子步积分（固定最高 4ms 子步，60~360Hz 全帧率绝对稳定）。
+         */
+        void step(float target, float stiffness, float damping, float dtSec, float clampAbs) {
+            float remaining = dtSec;
+            while (remaining > 1.0E-5F) {
+                float h = Math.min(remaining, 0.004F);
+                float acc = (target - this.val) * stiffness - this.vel * damping;
+                this.vel += acc * h;
+                this.val += this.vel * h;
+                remaining -= h;
+            }
+            if (this.val > clampAbs) {
+                this.val = clampAbs;
+                if (this.vel > 0.0F) {
+                    this.vel *= -0.25F;
+                }
+            } else if (this.val < -clampAbs) {
+                this.val = -clampAbs;
+                if (this.vel < 0.0F) {
+                    this.vel *= -0.25F;
+                }
+            }
+        }
+
+        void reset() {
+            this.val = 0.0F;
+            this.vel = 0.0F;
+        }
+    }
+
+    /**
+     * 每客户端逻辑 tick（20Hz）在 {@code GiantessDummyEntity.aiStep()} 末尾调用一次，
+     * 滚动保存上一 tick 与当前 tick 的同步姿态快照。
+     */
+    public void sampleClientTick(GiantessDummyEntity entity) {
+        if (!this.tickInitialized) {
+            this.readChannelsInto(entity, this.currTick);
+            System.arraycopy(this.currTick, 0, this.prevTick, 0, CHANNEL_COUNT);
+            System.arraycopy(this.currTick, 0, this.smoothVal, 0, CHANNEL_COUNT);
+            for (int i = 0; i < CHANNEL_COUNT; i++) {
+                this.smoothVel[i] = 0.0F;
+            }
+            this.tickInitialized = true;
+            return;
+        }
+        System.arraycopy(this.currTick, 0, this.prevTick, 0, CHANNEL_COUNT);
+        this.readChannelsInto(entity, this.currTick);
+    }
+
+    /**
+     * 当实体发生远距离传送或重置时立即对齐快照，避免产生多余拉丝拖尾。
+     */
+    public void snapToEntity(GiantessDummyEntity entity) {
+        this.readChannelsInto(entity, this.currTick);
+        System.arraycopy(this.currTick, 0, this.prevTick, 0, CHANNEL_COUNT);
+        System.arraycopy(this.currTick, 0, this.smoothVal, 0, CHANNEL_COUNT);
+        for (int i = 0; i < CHANNEL_COUNT; i++) {
+            this.smoothVel[i] = 0.0F;
+        }
+        this.tickInitialized = true;
+        this.renderInitialized = false;
+        this.resetSecondarySprings();
+    }
+
+    private void resetSecondarySprings() {
+        this.filteredFwdVel = 0.0F;
+        this.filteredSideVel = 0.0F;
+        this.filteredVertVel = 0.0F;
+        this.filteredYawVel = 0.0F;
+        this.filteredHeadYawVel = 0.0F;
+        this.ponytailPitch.reset();
+        this.ponytailRoll.reset();
+        this.ahogePitch.reset();
+        this.ahogeRoll.reset();
+        this.backHairPitch.reset();
+        this.sideHairRoll.reset();
+        this.bangsPitch.reset();
+        this.skirtPitch.reset();
+        this.skirtRoll.reset();
+    }
+
+    private void readChannelsInto(GiantessDummyEntity e, float[] out) {
+        out[CH_PELVIS_OFFSET] = e.getPelvisOffsetPx();
+        out[CH_PELVIS_SHIFT_X] = e.getPelvisShiftXPx();
+        out[CH_TORSO_PITCH] = e.getTorsoPitchDeg();
+        out[CH_TORSO_ROLL] = e.getTorsoRollDeg();
+        out[CH_HEAD_WATCH_WEIGHT] = e.getHeadWatchWeight();
+        out[CH_HEAD_WATCH_PITCH] = e.getHeadWatchPitchDeg();
+        out[CH_HEAD_WATCH_YAW] = e.getHeadWatchYawDeg();
+        float syncedBodyYaw = e.getSyncedBodyYawDeg();
+        float syncedHeadYaw = e.getSyncedHeadYawDeg();
+        float syncedHeadPitch = e.getSyncedHeadPitchDeg();
+        float bodyYaw = Float.isNaN(syncedBodyYaw) ? e.yBodyRot : syncedBodyYaw;
+        float headYaw = Float.isNaN(syncedHeadYaw) ? e.yHeadRot : syncedHeadYaw;
+        float headPitch = Float.isNaN(syncedHeadPitch) ? e.getXRot() : syncedHeadPitch;
+        out[CH_HEAD_REL_YAW] = Mth.clamp(Mth.wrapDegrees(headYaw - bodyYaw), -75.0F, 75.0F);
+        out[CH_HEAD_PITCH] = Mth.clamp(headPitch, -65.0F, 65.0F);
+
+        out[CH_L_LEG_UP_X] = e.getLeftLegUpperRotX();
+        out[CH_L_LEG_UP_Y] = e.getLeftLegUpperRotY();
+        out[CH_L_LEG_UP_Z] = e.getLeftLegUpperRotZ();
+        out[CH_L_LEG_LOW_X] = e.getLeftLegLowerRotX();
+
+        out[CH_R_LEG_UP_X] = e.getRightLegUpperRotX();
+        out[CH_R_LEG_UP_Y] = e.getRightLegUpperRotY();
+        out[CH_R_LEG_UP_Z] = e.getRightLegUpperRotZ();
+        out[CH_R_LEG_LOW_X] = e.getRightLegLowerRotX();
+
+        out[CH_L_ARM_UP_X] = e.getLeftArmIkUpperRotX();
+        out[CH_L_ARM_UP_Y] = e.getLeftArmIkUpperRotY();
+        out[CH_L_ARM_UP_Z] = e.getLeftArmUpperRotZ();
+        out[CH_L_ARM_LOW_X] = e.getLeftArmIkLowerRotX();
+
+        out[CH_R_ARM_UP_X] = e.getRightArmIkUpperRotX();
+        out[CH_R_ARM_UP_Y] = e.getRightArmIkUpperRotY();
+        out[CH_R_ARM_UP_Z] = e.getRightArmUpperRotZ();
+        out[CH_R_ARM_LOW_X] = e.getRightArmIkLowerRotX();
+    }
+
+    /**
+     * 每渲染帧在 {@code GiantessDummyModel.setCustomAnimations(...)} 入口调用一次，
+     * 将全骨骼姿态与次级物理推进到当前渲染帧精确时刻 {@code tickCount + partialTick}。
+     */
+    public void advanceToRenderFrame(GiantessDummyEntity entity, float partialTick) {
+        if (!this.tickInitialized) {
+            this.sampleClientTick(entity);
+        }
+
+        float pt = Mth.clamp(partialTick, 0.0F, 1.0F);
+        double animTick = entity.tickCount + (double) pt;
+
+        double interpX = Mth.lerp(pt, entity.xo, entity.getX());
+        double interpY = Mth.lerp(pt, entity.yo, entity.getY());
+        double interpZ = Mth.lerp(pt, entity.zo, entity.getZ());
+        float interpBodyYaw = Mth.rotLerp(pt, entity.yBodyRotO, entity.yBodyRot);
+
+        if (!this.renderInitialized) {
+            for (int i = 0; i < CHANNEL_COUNT; i++) {
+                this.smoothVal[i] = Mth.lerp(pt, this.prevTick[i], this.currTick[i]);
+                this.smoothVel[i] = 0.0F;
+            }
+            this.lastRenderAnimTick = animTick;
+            this.lastWorldX = interpX;
+            this.lastWorldY = interpY;
+            this.lastWorldZ = interpZ;
+            this.lastBodyYawDeg = interpBodyYaw;
+            this.lastHeadYawDeg = this.smoothVal[CH_HEAD_REL_YAW];
+            this.lastPelvisPx = this.smoothVal[CH_PELVIS_OFFSET];
+            this.renderInitialized = true;
+            return;
+        }
+
+        double deltaTicks = animTick - this.lastRenderAnimTick;
+        // 暂停（ESC）或同一帧重复 Pass 渲染：严格保持原值，绝不重复步进
+        if (deltaTicks <= 1.0E-5D) {
+            return;
+        }
+        // 长时间离开视野后重新出现：直接对齐，避免大幅甩动
+        if (deltaTicks > 12.0D) {
+            this.snapToEntity(entity);
+            this.advanceToRenderFrame(entity, pt);
+            return;
+        }
+
+        float dtSec = (float) Math.min(deltaTicks * 0.05D, 0.05D);
+        this.lastRenderAnimTick = animTick;
+
+        // 1. 全 25 通道：partialTick 内插 + 帧率无关解析临界阻尼微滤（零超调、C² 光滑）
+        float exp = (float) Math.exp(-MAIN_OMEGA * dtSec);
+        for (int i = 0; i < CHANNEL_COUNT; i++) {
+            float target = Mth.lerp(pt, this.prevTick[i], this.currTick[i]);
+            float x = this.smoothVal[i] - target;
+            float v = this.smoothVel[i];
+            float temp = v + MAIN_OMEGA * x;
+            this.smoothVal[i] = target + (x + temp * dtSec) * exp;
+            this.smoothVel[i] = (v - temp * MAIN_OMEGA * dtSec) * exp;
+        }
+
+        // 2. 计算按体型归一化的满帧局部速度与角速度，驱动发丝与裙摆次级弹性物理
+        float scale = Math.max(2.0F, entity.getGiantessScale());
+        double dx = interpX - this.lastWorldX;
+        double dy = interpY - this.lastWorldY;
+        double dz = interpZ - this.lastWorldZ;
+
+        // 防止瞬移帧冲爆弹簧
+        if (dx * dx + dy * dy + dz * dz > (double) (scale * scale * 2.0F)) {
+            this.lastWorldX = interpX;
+            this.lastWorldY = interpY;
+            this.lastWorldZ = interpZ;
+            this.lastBodyYawDeg = interpBodyYaw;
+            this.lastHeadYawDeg = this.smoothVal[CH_HEAD_REL_YAW];
+            this.lastPelvisPx = this.smoothVal[CH_PELVIS_OFFSET];
+            this.resetSecondarySprings();
+            return;
+        }
+
+        float invDt = 1.0F / Math.max(dtSec, 0.002F);
+        float vxWorld = (float) (dx * invDt);
+        float vyWorld = (float) (dy * invDt);
+        float vzWorld = (float) (dz * invDt);
+
+        // 实体前向单位向量 (forward = (-sin(yaw), 0, cos(yaw)))，右向单位向量 (right = (-cos(yaw), 0, -sin(yaw)))
+        float yawRad = interpBodyYaw * Mth.DEG_TO_RAD;
+        float fwdX = -Mth.sin(yawRad);
+        float fwdZ = Mth.cos(yawRad);
+        float leftX = Mth.cos(yawRad);
+        float leftZ = Mth.sin(yawRad);
+
+        // 按体型归一化的运动速度（单位：身高倍率/秒，使 5x 与 50x 飘动比例完全一致）
+        float normScale = Math.max(3.5F, scale * 0.45F);
+        float rawFwd = Mth.clamp((vxWorld * fwdX + vzWorld * fwdZ) / normScale, -2.2F, 2.2F);
+        float rawSide = Mth.clamp((vxWorld * leftX + vzWorld * leftZ) / normScale, -2.0F, 2.0F);
+        float pelvisVelPx = (this.smoothVal[CH_PELVIS_OFFSET] - this.lastPelvisPx) * invDt;
+        float rawVert = Mth.clamp(vyWorld / normScale + pelvisVelPx * 0.09F, -2.5F, 2.5F);
+
+        float rawYawVel = Mth.clamp(Mth.wrapDegrees(interpBodyYaw - this.lastBodyYawDeg) * invDt, -140.0F, 140.0F);
+        float curHeadRelYaw = this.smoothVal[CH_HEAD_REL_YAW];
+        float rawHeadYawVel = Mth.clamp((curHeadRelYaw - this.lastHeadYawDeg) * invDt, -160.0F, 160.0F);
+
+        this.lastWorldX = interpX;
+        this.lastWorldY = interpY;
+        this.lastWorldZ = interpZ;
+        this.lastBodyYawDeg = interpBodyYaw;
+        this.lastHeadYawDeg = curHeadRelYaw;
+        this.lastPelvisPx = this.smoothVal[CH_PELVIS_OFFSET];
+
+        // 帧率无关低通滤掉传感器噪声，保留顺滑真实惯性
+        float velAlpha = 1.0F - (float) Math.exp(-16.0F * dtSec);
+        this.filteredFwdVel = Mth.lerp(velAlpha, this.filteredFwdVel, rawFwd);
+        this.filteredSideVel = Mth.lerp(velAlpha, this.filteredSideVel, rawSide);
+        this.filteredVertVel = Mth.lerp(velAlpha, this.filteredVertVel, rawVert);
+        this.filteredYawVel = Mth.lerp(velAlpha, this.filteredYawVel, rawYawVel);
+        this.filteredHeadYawVel = Mth.lerp(velAlpha, this.filteredHeadYawVel, rawHeadYawVel);
+
+        // 体型越大，发丝和布料惯性越厚重沉稳（固有频率略降，更具千吨级空气动力学厚重感）
+        float sizeT = Mth.clamp((scale - 6.0F) / 48.0F, 0.0F, 1.0F);
+        float freqMul = Mth.lerp(sizeT, 1.0F, 0.68F);
+        float totalTurnVel = this.filteredYawVel + this.filteredHeadYawVel * 0.85F;
+        float torsoPitch = this.smoothVal[CH_TORSO_PITCH];
+        float torsoRoll = this.smoothVal[CH_TORSO_ROLL];
+
+        // 黄金右手系校验（模型 +X=左, +Y=上, +Z=后, -Z=前）：
+        // - 向下垂挂的骨骼（马尾/后发/侧发/裙摆）：向后扬起 = -rotX，向前甩 = +rotX；向左甩 = -rotZ，向右甩 = +rotZ
+        // - 向上伸展的骨骼（躯干/头/呆毛）：向后弯 = +rotX，向前倾 = -rotX；向左歪 = +rotZ，向右歪 = -rotZ
+
+        // 高马尾（左后侧高束，响应最灵动但克制在 ±18° 内）
+        float ptTargetPitch = Mth.clamp(
+                -this.filteredFwdVel * 9.5F + this.filteredVertVel * 6.0F - torsoPitch * 0.22F,
+                -18.0F, 12.0F);
+        float ptTargetRoll = Mth.clamp(
+                -totalTurnVel * 0.14F - this.filteredSideVel * 6.5F - torsoRoll * 0.28F,
+                -18.0F, 18.0F);
+        this.ponytailPitch.step(ptTargetPitch, 52.0F * freqMul, 8.2F * freqMul, dtSec, 20.0F);
+        this.ponytailRoll.step(ptTargetRoll, 46.0F * freqMul, 7.6F * freqMul, dtSec, 20.0F);
+
+        // 头顶呆毛（向上伸展，轻盈 Q 弹）
+        float ahTargetPitch = Mth.clamp(
+                this.filteredFwdVel * 8.0F - this.filteredVertVel * 7.5F,
+                -14.0F, 16.0F);
+        float ahTargetRoll = Mth.clamp(
+                totalTurnVel * 0.12F + this.filteredSideVel * 5.5F,
+                -16.0F, 16.0F);
+        this.ahogePitch.step(ahTargetPitch, 72.0F * freqMul, 7.8F * freqMul, dtSec, 18.0F);
+        this.ahogeRoll.step(ahTargetRoll, 68.0F * freqMul, 7.4F * freqMul, dtSec, 18.0F);
+
+        // 后发（前进优雅向后扬起 + 落地微弹，限幅 [-12°, +6°] 绝不穿入后背）
+        float backTargetPitch = Mth.clamp(
+                -this.filteredFwdVel * 6.2F + this.filteredVertVel * 3.6F - torsoPitch * 0.15F,
+                -12.0F, 5.0F);
+        this.backHairPitch.step(backTargetPitch, 58.0F * freqMul, 9.5F * freqMul, dtSec, 12.0F);
+
+        // 鬓角侧发（随转身角速度与身体侧倾轻柔垂摆，限幅 ±9°）
+        float sideTargetRoll = Mth.clamp(
+                -totalTurnVel * 0.085F - this.filteredSideVel * 4.0F - torsoRoll * 0.24F,
+                -9.0F, 9.0F);
+        this.sideHairRoll.step(sideTargetRoll, 64.0F * freqMul, 10.2F * freqMul, dtSec, 10.0F);
+
+        // 刘海（极克制微颤，向前跑时微微向后贴服不遮脸不穿脸）
+        float bangsTargetPitch = Mth.clamp(
+                -this.filteredFwdVel * 1.6F + this.filteredVertVel * 2.0F,
+                -3.5F, 3.5F);
+        this.bangsPitch.step(bangsTargetPitch, 80.0F * freqMul, 12.0F * freqMul, dtSec, 4.0F);
+
+        // 百褶裙微幅空气惯性（前进时后裙微微向后扬起 -rotX，落地微颤，绝不翻飞）
+        float skTargetPitch = Mth.clamp(
+                -this.filteredFwdVel * 4.5F + this.filteredVertVel * 2.6F,
+                -7.5F, 4.5F);
+        float skTargetRoll = Mth.clamp(
+                -this.filteredYawVel * 0.055F - this.filteredSideVel * 3.2F,
+                -6.0F, 6.0F);
+        this.skirtPitch.step(skTargetPitch, 62.0F * freqMul, 10.8F * freqMul, dtSec, 8.0F);
+        this.skirtRoll.step(skTargetRoll, 62.0F * freqMul, 10.8F * freqMul, dtSec, 7.0F);
+    }
+
+    public float get(int channel) {
+        return this.smoothVal[channel];
+    }
+
+    public float getPonytailPitchDeg() {
+        return this.ponytailPitch.val;
+    }
+
+    public float getPonytailRollDeg() {
+        return this.ponytailRoll.val;
+    }
+
+    public float getAhogePitchDeg() {
+        return this.ahogePitch.val;
+    }
+
+    public float getAhogeRollDeg() {
+        return this.ahogeRoll.val;
+    }
+
+    public float getBackHairPitchDeg() {
+        return this.backHairPitch.val;
+    }
+
+    public float getSideHairRollDeg() {
+        return this.sideHairRoll.val;
+    }
+
+    public float getBangsPitchDeg() {
+        return this.bangsPitch.val;
+    }
+
+    public float getSkirtPitchDeg() {
+        return this.skirtPitch.val;
+    }
+
+    public float getSkirtRollDeg() {
+        return this.skirtRoll.val;
+    }
+}

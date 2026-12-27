@@ -2,12 +2,11 @@ package work.wstudio.gtsandbox.client.model;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import software.bernie.geckolib.constant.DataTickets;
 import software.bernie.geckolib.core.animatable.model.CoreGeoBone;
 import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.model.GeoModel;
-import software.bernie.geckolib.model.data.EntityModelData;
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.entity.GiantessClientPoseSmoother;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
 public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
@@ -50,20 +49,25 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
                                     AnimationState<GiantessDummyEntity> animationState) {
         super.setCustomAnimations(animatable, instanceId, animationState);
 
-        float torsoPitchDeg = animatable.getTorsoPitchDeg();
-        float torsoRollDeg = animatable.getTorsoRollDeg();
+        // 驱动客户端原生满帧平滑器（partialTick 内插 + 帧率无关解析临界阻尼微滤 + 满帧发丝/裙摆次级物理）
+        GiantessClientPoseSmoother s = animatable.getClientPoseSmoother();
+        s.advanceToRenderFrame(animatable, animationState.getPartialTick());
 
-        // 1. 头部注视（LookAt）与「陡坡/高低差低头看路」平滑融合
+        float torsoPitchDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_PITCH);
+        float torsoRollDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_ROLL);
+
+        // 1. 头部注视（高精度 32-bit 浮点朝向 + 满帧平滑，彻底消除原版 1.4° 旋转包量化锯齿）与低头看路平滑融合
         CoreGeoBone head = this.getAnimationProcessor().getBone("head");
         if (head != null) {
-            EntityModelData entityData = animationState.getData(DataTickets.ENTITY_MODEL_DATA);
-            float basePitchDeg = entityData != null ? entityData.headPitch() : 0.0F;
-            float baseYawDeg = entityData != null ? entityData.netHeadYaw() : 0.0F;
+            float basePitchDeg = -s.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
+            float baseYawDeg = -s.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW);
 
             float watchW = animatable.getGrabState() == GiantessDummyEntity.GRAB_IDLE
-                    ? animatable.getHeadWatchWeight() : 0.0F;
-            float watchPitchDeg = Mth.clamp(-animatable.getHeadWatchPitchDeg() - torsoPitchDeg * 0.45F, -62.0F, 52.0F);
-            float watchYawDeg = animatable.getHeadWatchYawDeg();
+                    ? s.get(GiantessClientPoseSmoother.CH_HEAD_WATCH_WEIGHT) : 0.0F;
+            float watchPitchDeg = Mth.clamp(
+                    -s.get(GiantessClientPoseSmoother.CH_HEAD_WATCH_PITCH) - torsoPitchDeg * 0.45F,
+                    -62.0F, 52.0F);
+            float watchYawDeg = s.get(GiantessClientPoseSmoother.CH_HEAD_WATCH_YAW);
 
             float finalHeadPitch = Mth.lerp(watchW, basePitchDeg, watchPitchDeg);
             float finalHeadYaw = Mth.lerp(watchW, baseYawDeg, watchYawDeg);
@@ -73,11 +77,11 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             head.setRotZ(-torsoRollDeg * 0.45F * Mth.DEG_TO_RAD);
         }
 
-        // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾
+        // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（满帧平滑）
         CoreGeoBone pelvis = this.getAnimationProcessor().getBone("pelvis");
         if (pelvis != null) {
-            pelvis.setPosX(pelvis.getPosX() + animatable.getPelvisShiftXPx());
-            pelvis.setPosY(pelvis.getPosY() + animatable.getPelvisOffsetPx());
+            pelvis.setPosX(pelvis.getPosX() + s.get(GiantessClientPoseSmoother.CH_PELVIS_SHIFT_X));
+            pelvis.setPosY(pelvis.getPosY() + s.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET));
         }
         CoreGeoBone torso = this.getAnimationProcessor().getBone("torso");
         if (torso != null) {
@@ -85,16 +89,26 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             torso.setRotZ(torso.getRotZ() + torsoRollDeg * Mth.DEG_TO_RAD);
         }
 
-        // 3. 双腿 3D 2-Bone Leg IK（含髋部转角 rotY：转髋迈步转身 + 攀岩外展防穿模，经服务端关节惯性滤波）
+        // 3. 双腿 3D 2-Bone Leg IK（满帧平滑，与 21 碰撞箱精准对齐）
+        float lLegX = s.get(GiantessClientPoseSmoother.CH_L_LEG_UP_X);
+        float lLegY = s.get(GiantessClientPoseSmoother.CH_L_LEG_UP_Y);
+        float lLegZ = s.get(GiantessClientPoseSmoother.CH_L_LEG_UP_Z);
+        float lLegLowX = s.get(GiantessClientPoseSmoother.CH_L_LEG_LOW_X);
+
+        float rLegX = s.get(GiantessClientPoseSmoother.CH_R_LEG_UP_X);
+        float rLegY = s.get(GiantessClientPoseSmoother.CH_R_LEG_UP_Y);
+        float rLegZ = s.get(GiantessClientPoseSmoother.CH_R_LEG_UP_Z);
+        float rLegLowX = s.get(GiantessClientPoseSmoother.CH_R_LEG_LOW_X);
+
         CoreGeoBone leftLegUpper = this.getAnimationProcessor().getBone("left_leg_upper");
         CoreGeoBone leftLegLower = this.getAnimationProcessor().getBone("left_leg_lower");
         if (leftLegUpper != null) {
-            leftLegUpper.setRotX(animatable.getLeftLegUpperRotX() * Mth.DEG_TO_RAD);
-            leftLegUpper.setRotY(-animatable.getLeftLegUpperRotY() * Mth.DEG_TO_RAD);
-            leftLegUpper.setRotZ(animatable.getLeftLegUpperRotZ() * Mth.DEG_TO_RAD);
+            leftLegUpper.setRotX(lLegX * Mth.DEG_TO_RAD);
+            leftLegUpper.setRotY(-lLegY * Mth.DEG_TO_RAD);
+            leftLegUpper.setRotZ(lLegZ * Mth.DEG_TO_RAD);
         }
         if (leftLegLower != null) {
-            leftLegLower.setRotX(animatable.getLeftLegLowerRotX() * Mth.DEG_TO_RAD);
+            leftLegLower.setRotX(lLegLowX * Mth.DEG_TO_RAD);
             leftLegLower.setRotY(0.0F);
             leftLegLower.setRotZ(0.0F);
         }
@@ -102,55 +116,86 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone rightLegUpper = this.getAnimationProcessor().getBone("right_leg_upper");
         CoreGeoBone rightLegLower = this.getAnimationProcessor().getBone("right_leg_lower");
         if (rightLegUpper != null) {
-            rightLegUpper.setRotX(animatable.getRightLegUpperRotX() * Mth.DEG_TO_RAD);
-            rightLegUpper.setRotY(-animatable.getRightLegUpperRotY() * Mth.DEG_TO_RAD);
-            rightLegUpper.setRotZ(animatable.getRightLegUpperRotZ() * Mth.DEG_TO_RAD);
+            rightLegUpper.setRotX(rLegX * Mth.DEG_TO_RAD);
+            rightLegUpper.setRotY(-rLegY * Mth.DEG_TO_RAD);
+            rightLegUpper.setRotZ(rLegZ * Mth.DEG_TO_RAD);
         }
         if (rightLegLower != null) {
-            rightLegLower.setRotX(animatable.getRightLegLowerRotX() * Mth.DEG_TO_RAD);
+            rightLegLower.setRotX(rLegLowX * Mth.DEG_TO_RAD);
             rightLegLower.setRotY(0.0F);
             rightLegLower.setRotZ(0.0F);
         }
 
-        // 3.5 分片百褶裙随大腿抬腿/后摆/外展实时掀动防穿模（必须基于 getInitialSnapshot 绝对赋值，严禁累加 getRotX 导致每帧旋转飞舞！）
-        float lLegX = animatable.getLeftLegUpperRotX();
-        float rLegX = animatable.getRightLegUpperRotX();
-        float lLegZ = animatable.getLeftLegUpperRotZ();
-        float rLegZ = animatable.getRightLegUpperRotZ();
+        // 3.5 分片百褶裙：满帧大腿顶起防穿模 + 轻柔空气次级微摆（始终基于 getInitialSnapshot 绝对赋值，绝不累加飞舞！）
+        float skPitch = s.getSkirtPitchDeg();
+        float skRoll = s.getSkirtRollDeg();
         CoreGeoBone skirtFront = this.getAnimationProcessor().getBone("skirt_front");
         if (skirtFront != null) {
             float maxForwardLeg = Math.max(0.0F, Math.max(lLegX, rLegX));
-            // 大腿前抬超过 10° 后再轻柔顶起前裙摆，避免平站时过度翘起，最高 46° 绝不翻飞
             float liftFront = Mth.clamp((maxForwardLeg - 10.0F) * 0.65F, 0.0F, 46.0F);
-            skirtFront.setRotX(skirtFront.getInitialSnapshot().getRotX() + liftFront * Mth.DEG_TO_RAD);
+            // 前裙摆只叠极轻正向轻弹（绝不反向压进大腿）
+            float frontAir = Math.max(0.0F, skPitch * 0.45F);
+            skirtFront.setRotX(skirtFront.getInitialSnapshot().getRotX() + (liftFront + frontAir) * Mth.DEG_TO_RAD);
         }
         CoreGeoBone skirtBack = this.getAnimationProcessor().getBone("skirt_back");
         if (skirtBack != null) {
             float maxBackLeg = Math.max(0.0F, Math.max(-lLegX, -rLegX));
             float liftBack = Mth.clamp((maxBackLeg - 10.0F) * 0.58F, 0.0F, 32.0F);
-            skirtBack.setRotX(skirtBack.getInitialSnapshot().getRotX() - liftBack * Mth.DEG_TO_RAD);
+            // 前进时 skPitch < 0 使后裙自然微微向后飘扬
+            float backAir = Math.min(0.0F, skPitch);
+            skirtBack.setRotX(skirtBack.getInitialSnapshot().getRotX() + (-liftBack + backAir) * Mth.DEG_TO_RAD);
         }
         CoreGeoBone skirtLeft = this.getAnimationProcessor().getBone("skirt_left");
         if (skirtLeft != null) {
             float liftLeft = lLegZ < -6.0F ? Mth.clamp((lLegZ + 6.0F) * 0.55F, -24.0F, 0.0F) : 0.0F;
-            skirtLeft.setRotZ(skirtLeft.getInitialSnapshot().getRotZ() + liftLeft * Mth.DEG_TO_RAD);
+            float leftAir = Math.min(0.0F, skRoll * 0.75F);
+            skirtLeft.setRotZ(skirtLeft.getInitialSnapshot().getRotZ() + (liftLeft + leftAir) * Mth.DEG_TO_RAD);
         }
         CoreGeoBone skirtRight = this.getAnimationProcessor().getBone("skirt_right");
         if (skirtRight != null) {
             float liftRight = rLegZ > 6.0F ? Mth.clamp((rLegZ - 6.0F) * 0.55F, 0.0F, 24.0F) : 0.0F;
-            skirtRight.setRotZ(skirtRight.getInitialSnapshot().getRotZ() + liftRight * Mth.DEG_TO_RAD);
+            float rightAir = Math.max(0.0F, skRoll * 0.75F);
+            skirtRight.setRotZ(skirtRight.getInitialSnapshot().getRotZ() + (liftRight + rightAir) * Mth.DEG_TO_RAD);
         }
 
-        // 4. 双臂直接读取服务端统一惯性执行器输出（已统一融合自然摆臂 / 配重平衡 / 避让山壁 / 抓取与攀爬 IK，与 21 碰撞箱 100% 同步）
+        // 3.6 动漫模型发丝/高马尾/呆毛满帧次级弹性物理（在 idle 轻柔呼吸微风基础上叠加，体素白模自动跳过）
+        CoreGeoBone ponytail = this.getAnimationProcessor().getBone("hair_ponytail");
+        if (ponytail != null) {
+            ponytail.setRotX(ponytail.getRotX() + s.getPonytailPitchDeg() * Mth.DEG_TO_RAD);
+            ponytail.setRotZ(ponytail.getRotZ() + s.getPonytailRollDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone ahoge = this.getAnimationProcessor().getBone("ahoge");
+        if (ahoge != null) {
+            ahoge.setRotX(ahoge.getRotX() + s.getAhogePitchDeg() * Mth.DEG_TO_RAD);
+            ahoge.setRotZ(ahoge.getRotZ() + s.getAhogeRollDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone hairBack = this.getAnimationProcessor().getBone("hair_back");
+        if (hairBack != null) {
+            hairBack.setRotX(hairBack.getRotX() + s.getBackHairPitchDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone hairSideL = this.getAnimationProcessor().getBone("hair_side_left");
+        if (hairSideL != null) {
+            hairSideL.setRotZ(hairSideL.getRotZ() + s.getSideHairRollDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone hairSideR = this.getAnimationProcessor().getBone("hair_side_right");
+        if (hairSideR != null) {
+            hairSideR.setRotZ(hairSideR.getRotZ() + s.getSideHairRollDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone hairBangs = this.getAnimationProcessor().getBone("hair_bangs");
+        if (hairBangs != null) {
+            hairBangs.setRotX(hairBangs.getRotX() + s.getBangsPitchDeg() * Mth.DEG_TO_RAD);
+        }
+
+        // 4. 双臂满帧平滑输出（完整融合自然摆臂 / 配重平衡 / 山壁避让 / 抓取与攀爬 IK）
         CoreGeoBone leftArmUpper = this.getAnimationProcessor().getBone("left_arm_upper");
         CoreGeoBone leftArmLower = this.getAnimationProcessor().getBone("left_arm_lower");
         if (leftArmUpper != null) {
-            leftArmUpper.setRotX(animatable.getLeftArmIkUpperRotX() * Mth.DEG_TO_RAD);
-            leftArmUpper.setRotY(-animatable.getLeftArmIkUpperRotY() * Mth.DEG_TO_RAD);
-            leftArmUpper.setRotZ(animatable.getLeftArmUpperRotZ() * Mth.DEG_TO_RAD);
+            leftArmUpper.setRotX(s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_X) * Mth.DEG_TO_RAD);
+            leftArmUpper.setRotY(-s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Y) * Mth.DEG_TO_RAD);
+            leftArmUpper.setRotZ(s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Z) * Mth.DEG_TO_RAD);
         }
         if (leftArmLower != null) {
-            leftArmLower.setRotX(animatable.getLeftArmIkLowerRotX() * Mth.DEG_TO_RAD);
+            leftArmLower.setRotX(s.get(GiantessClientPoseSmoother.CH_L_ARM_LOW_X) * Mth.DEG_TO_RAD);
             leftArmLower.setRotY(0.0F);
             leftArmLower.setRotZ(0.0F);
         }
@@ -158,12 +203,12 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone rightUpper = this.getAnimationProcessor().getBone("right_arm_upper");
         CoreGeoBone rightLower = this.getAnimationProcessor().getBone("right_arm_lower");
         if (rightUpper != null) {
-            rightUpper.setRotX(animatable.getRightArmIkUpperRotX() * Mth.DEG_TO_RAD);
-            rightUpper.setRotY(-animatable.getRightArmIkUpperRotY() * Mth.DEG_TO_RAD);
-            rightUpper.setRotZ(animatable.getRightArmUpperRotZ() * Mth.DEG_TO_RAD);
+            rightUpper.setRotX(s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_X) * Mth.DEG_TO_RAD);
+            rightUpper.setRotY(-s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_Y) * Mth.DEG_TO_RAD);
+            rightUpper.setRotZ(s.get(GiantessClientPoseSmoother.CH_R_ARM_UP_Z) * Mth.DEG_TO_RAD);
         }
         if (rightLower != null) {
-            rightLower.setRotX(animatable.getRightArmIkLowerRotX() * Mth.DEG_TO_RAD);
+            rightLower.setRotX(s.get(GiantessClientPoseSmoother.CH_R_ARM_LOW_X) * Mth.DEG_TO_RAD);
             rightLower.setRotY(0.0F);
             rightLower.setRotZ(0.0F);
         }
