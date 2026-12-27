@@ -85,6 +85,7 @@ public class GiantessClimbController {
     private boolean manualClimbPush = false;
     private int noProgressTicks = 0;
     private int flatTerrainTicks = 0;
+    private int arrivedIdleTicks = 0;
     private int activeTicks = 0;
 
     // 交替节奏偏好：上次移动的是否为手、是否为左侧
@@ -135,6 +136,7 @@ public class GiantessClimbController {
         this.manualClimbPush = false;
         this.noProgressTicks = 0;
         this.flatTerrainTicks = 0;
+        this.arrivedIdleTicks = 0;
         this.activeTicks = 0;
         this.leftHand.anchored = false;
         this.rightHand.anchored = false;
@@ -206,6 +208,7 @@ public class GiantessClimbController {
         this.manualClimbPush = manualTrigger;
         this.noProgressTicks = 0;
         this.flatTerrainTicks = 0;
+        this.arrivedIdleTicks = 0;
         this.activeTicks = 0;
 
         // 直接继承步行瞬间的双脚世界坐标与当前自然垂臂手掌位置，过渡如丝般顺滑！
@@ -248,6 +251,7 @@ public class GiantessClimbController {
 
         // 1. 实时判断意图：是否想继续向上/斜向攀爬，或撤回/停止，或已抵达平坦山顶
         boolean wantsClimbUp = hasActiveMoveIntent || this.manualClimbPush;
+        boolean reachedNavGoal = false;
         float desiredFaceYaw = this.climbYaw;
 
         if (navGoalWorld != null) {
@@ -266,7 +270,13 @@ public class GiantessClimbController {
             if (horizGoal <= Math.max(3.0D, scale * 0.25D) && Math.abs(navGoalWorld.y - pos.y) <= scale * 0.35D) {
                 wantsClimbUp = false;
                 this.manualClimbPush = false;
+                reachedNavGoal = true;
             }
+        }
+        if (reachedNavGoal) {
+            this.arrivedIdleTicks++;
+        } else {
+            this.arrivedIdleTicks = 0;
         }
         this.climbYaw = Mth.rotLerp(0.08F, this.climbYaw, desiredFaceYaw);
 
@@ -479,7 +489,7 @@ public class GiantessClimbController {
         boolean finished = false;
         if (this.stage == STAGE_EXITING_TOP && this.climbBlend < 0.08F && this.flatTerrainTicks >= 12) {
             finished = true;
-        } else if (this.noProgressTicks >= 75 || this.activeTicks >= 2000) {
+        } else if (this.noProgressTicks >= 75 || this.activeTicks >= 2000 || this.arrivedIdleTicks >= 12) {
             finished = true;
         } else if (!wantsClimbUp && summitFlatAhead) {
             finished = true;

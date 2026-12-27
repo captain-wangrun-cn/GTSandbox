@@ -143,8 +143,10 @@ public final class GiantessObbCollisionManager {
         Vec3 stepVec = resolvedMove.scale(1.0D / subSteps);
         double maxStepUp = Math.max(0.60D, entity.maxUpStep() + 0.12D);
         boolean isFlying = entity instanceof Player p && p.getAbilities().flying;
-        // 使用整 tick 垂直位移判断是否处于下坠（避免 subSteps 稀释导致斜向下落误判为非下落！）
-        boolean fallingFast = resolvedMove.y < -0.10D;
+        // 使用整 tick 垂直位移与离地状态判断是否处于下坠（避免离边第 1 tick 的 -0.0784 漏判导致反复踩停缓降！）
+        boolean fallingDown = !entity.onGround() && resolvedMove.y < -0.06D;
+        boolean fallingFast = resolvedMove.y < -0.10D || fallingDown;
+        double topQueryPadMul = fallingDown ? 0.0D : 1.0D;
         double horizMoveSq = resolvedMove.x * resolvedMove.x + resolvedMove.z * resolvedMove.z;
 
         AABB curBox = startBox;
@@ -183,7 +185,7 @@ public final class GiantessObbCollisionManager {
                         // 斜面/低台阶平滑走上去逻辑（仅在非飞行、非明显下坠时启用，避免路过/下落蹭到斜侧面触发“缓降”粘滞）
                         if (contact.standable()) {
                             touchedStandableSurface = true;
-                            double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
+                            double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR * topQueryPadMul);
                             if (!isFlying && !fallingFast && !Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
                                 modifiedY = true;
@@ -202,7 +204,7 @@ public final class GiantessObbCollisionManager {
                             }
                         } else {
                             // 仅在玩家有明确水平移动且未处于下落/飞行状态时，才温和自动踏上低矮棱边
-                            double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR);
+                            double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR * topQueryPadMul);
                             if (!isFlying && !fallingFast && horizMoveSq > 1.0E-5D
                                     && resolvedMove.y <= 0.08D
                                     && !Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp) {
@@ -298,7 +300,7 @@ public final class GiantessObbCollisionManager {
 
         Entity grabbed = giantess.getGrabbedEntity();
         float scale = giantess.getGiantessScale();
-        double detectMargin = Mth.clamp(0.45D + scale * 0.015D, 0.50D, 1.15D);
+        double detectMargin = Mth.clamp(0.18D + scale * 0.005D, 0.22D, 0.40D);
         double maxCarryStepSqr = Math.max(25.0D, Math.pow(scale * 0.85D, 2.0D));
 
         AABB scanBox = rig.getTotalBroadPhase().inflate(1.2D, detectMargin + 0.6D, 1.2D);
@@ -328,8 +330,8 @@ public final class GiantessObbCollisionManager {
             StandingState prevStand = standingMap.get(entity.getUUID());
             boolean wasStanding = prevStand != null
                     && prevStand.giantessEntityId() == giantessId
-                    && (nowMs - prevStand.lastStandMs()) <= 220L;
-            // 滞回探测半径：已经站在她身上的玩家享受完整防抖大容差；刚路过/空中经过的玩家必须脚底真正触面（<= 0.08 格）！
+                    && (nowMs - prevStand.lastStandMs()) <= 120L;
+            // 滞回探测半径：收紧离边容差，避免滑出边缘后在半空仍被磁吸拖住缓降
             double effectiveMargin = wasStanding ? detectMargin : 0.08D;
 
             AABB eBox = entity.getBoundingBox();
@@ -361,15 +363,17 @@ public final class GiantessObbCollisionManager {
             OrientedBox prevObb = prevBoxes.get(bestIdx);
             OrientedBox currObb = currBoxes.get(bestIdx);
 
-            // 若玩家正在主动向上起跳（vy > 0.14），立刻释放站立标记与携带让他干脆跳离！
+            // 若玩家正在主动向上起跳，或已经离面开始下坠，立刻释放站立标记交还纯原版重力！
             boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.04D;
-            if (activelyJumping) {
+            boolean leavingEdgeDown = (!entity.onGround() && bestGap > 0.14D)
+                    || entity.getDeltaMovement().y < -0.20D;
+            if (activelyJumping || leavingEdgeDown) {
                 clearStandingIfOwned(standingMap, entity.getUUID(), giantessId);
                 continue;
             }
 
-            // 初次接触时，如果正在高速下坠经过则不提前拦截；真正落定触面后自动登记为稳站状态
-            if (!wasStanding && entity.getDeltaMovement().y < -0.24D) {
+            // 初次接触时，如果正在明显下坠经过则不提前拦截；真正落定触面后自动登记为稳站状态
+            if (!wasStanding && entity.getDeltaMovement().y < -0.18D) {
                 continue;
             }
 
@@ -418,7 +422,7 @@ public final class GiantessObbCollisionManager {
             if (!Double.isNaN(newTopY)) {
                 double expectedY = oldPos.y + delta.y;
                 double snapDiff = newTopY - expectedY;
-                if (snapDiff >= -0.35D && snapDiff <= 0.45D) {
+                if (snapDiff >= -0.18D && snapDiff <= 0.25D) {
                     delta = new Vec3(delta.x, delta.y + snapDiff + 1.0E-3D, delta.z);
                 }
             }
@@ -462,7 +466,7 @@ public final class GiantessObbCollisionManager {
                 OrientedBox.SatContact contact = obb.intersectAABB(eBox);
                 if (contact != null && contact.depth() > 0.05D) {
                     double vy = entity.getDeltaMovement().y;
-                    if (contact.standable() && vy > -0.25D && vy <= 0.08D) {
+                    if (contact.standable() && vy > -0.12D && vy <= 0.08D) {
                         Vec3 push = new Vec3(0.0D, contact.depth() + 0.01D, 0.0D);
                         entity.move(MoverType.SHULKER, push);
                         entity.fallDistance = 0.0F;

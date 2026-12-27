@@ -41,6 +41,7 @@ public final class GiantessBodyClimbManager {
     private static final double LATCH_DETECT_DIST = 0.38D;
     private static final double KEEP_CLIMB_DIST = 0.96D;
     private static final double SURFACE_STANDOFF = 0.40D;
+    private static final long DOUBLE_SHIFT_WINDOW_MS = 420L;    // 双击 Shift 主动松手时间窗
 
     private static boolean climbing = false;
     private static int climbedGiantessId = -1;
@@ -51,6 +52,8 @@ public final class GiantessBodyClimbManager {
     private static float climbPhase = 0.0F;
     private static float lastSoundPhase = 0.0F;
     private static float climbSurfaceYaw = 0.0F;
+    private static boolean prevShiftDown = false;
+    private static long lastShiftTapMs = 0L;
 
     private GiantessBodyClimbManager() {
     }
@@ -65,6 +68,8 @@ public final class GiantessBodyClimbManager {
         climbedGiantessId = -1;
         climbedPartId = null;
         relatchCooldown = 0;
+        prevShiftDown = false;
+        lastShiftTapMs = 0L;
         BodyClimbStateRegistry.clearClient();
     }
 
@@ -164,7 +169,8 @@ public final class GiantessBodyClimbManager {
     }
 
     private static void tryStartClimbing(Minecraft mc, LocalPlayer player) {
-        if (relatchCooldown > 0 || player.isShiftKeyDown() || GiantessObbCollisionManager.isInAnyThrowGrace(player)) {
+        if (mc.screen != null || relatchCooldown > 0 || player.isShiftKeyDown()
+                || GiantessObbCollisionManager.isInAnyThrowGrace(player)) {
             return;
         }
         boolean forwardPressed = player.input.forwardImpulse > 0.20F;
@@ -213,7 +219,9 @@ public final class GiantessBodyClimbManager {
         player.playSound(GiantessDummyEntity.MODEL_ANIME.equals(hit.giantess().getModelPreset())
                 ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP, 0.55F, 1.05F);
         player.displayClientMessage(Component.literal(
-                "§b[攀爬巨娘中] §fW/S 上下 · A/D 绕身 · Shift 抓稳停驻 · Ctrl 加速 · S+空格 蹬离"), true);
+                "§b[攀爬巨娘中] §fW/S 上下 · A/D 绕身 · Shift 停驻 · 双击Shift 松手 · S+空格 蹬离 · Ctrl 加速"), true);
+        prevShiftDown = player.isShiftKeyDown();
+        lastShiftTapMs = 0L;
 
         syncClimbState(player, true);
     }
@@ -273,12 +281,26 @@ public final class GiantessBodyClimbManager {
         Vec3 intoWall = horizNormal.scale(-1.0D);
         climbSurfaceYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
 
-        // 3. 解析玩家攀爬输入
-        float fwd = player.input.forwardImpulse;
-        float left = player.input.leftImpulse;
-        boolean jump = player.input.jumping;
-        boolean sneak = player.isShiftKeyDown();
-        boolean boost = mc.options.keySprint.isDown();
+        // 3. 解析玩家攀爬输入（打开 GUI / 聊天框时保持抓稳停驻，不响应移动或跳离）
+        boolean screenOpen = mc.screen != null;
+        float fwd = screenOpen ? 0.0F : player.input.forwardImpulse;
+        float left = screenOpen ? 0.0F : player.input.leftImpulse;
+        boolean jump = !screenOpen && player.input.jumping;
+        boolean sneak = !screenOpen && player.isShiftKeyDown();
+        boolean boost = !screenOpen && mc.options.keySprint.isDown();
+
+        // 双击 Shift：主动松手自由脱落
+        if (!screenOpen && sneak && !prevShiftDown) {
+            long now = System.currentTimeMillis();
+            if (now - lastShiftTapMs <= DOUBLE_SHIFT_WINDOW_MS) {
+                stopClimbing(player, 14);
+                player.playSound(SoundEvents.WOOL_STEP, 0.4F, 0.85F);
+                player.displayClientMessage(Component.literal("§7[攀爬巨娘] 已松手脱离"), true);
+                return;
+            }
+            lastShiftTapMs = now;
+        }
+        prevShiftDown = sneak;
 
         // S + 空格：爽快蹬身跳离！
         if (jump && fwd < -0.15F) {
@@ -422,6 +444,8 @@ public final class GiantessBodyClimbManager {
         climbedGiantessId = -1;
         climbedPartId = null;
         relatchCooldown = cooldownTicks;
+        prevShiftDown = false;
+        lastShiftTapMs = 0L;
         BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F);
         syncClimbState(player, false);
     }

@@ -157,7 +157,7 @@ public final class OrientedBox {
             return currentBest;
         }
         double gap = signedDistAlongNormal - faceHalfExtent;
-        if (gap >= -0.35D && gap <= maxGap) {
+        if (gap >= -0.18D && gap <= maxGap) {
             if (Double.isNaN(currentBest) || Math.abs(gap) < Math.abs(currentBest)) {
                 return gap;
             }
@@ -167,6 +167,8 @@ public final class OrientedBox {
 
     /**
      * 查询某世界水平位置 (wx, wz) 在本 OBB 朝上表面上的最高世界 Y 坐标（用于斜坡平滑攀走与贴面吸附）。
+     * 先对中心点做零膨胀精确求交（彻底避免水平容差误膨到垂直方向引发站在身上/背上反复弹跳抖动），
+     * 仅在中心未命中（脚踩边缘）时回退采样脚印四向边缘点。
      * 若垂直射线未命中本 OBB，返回 Double.NaN。
      */
     public double queryTopSurfaceY(double wx, double wz, double entityMinY, double entityMaxY, double horizontalPad) {
@@ -174,7 +176,27 @@ public final class OrientedBox {
                 || wz < this.broadPhase.minZ - horizontalPad || wz > this.broadPhase.maxZ + horizontalPad) {
             return Double.NaN;
         }
-        // 在本 OBB 局部空间对竖直射线 P(t) = (wx, t, wz) 做 Slab 求交！
+        double centerY = this.raycastTopSurfaceY(wx, wz, entityMinY, entityMaxY);
+        if (!Double.isNaN(centerY) || horizontalPad <= 1.0E-5D) {
+            return centerY;
+        }
+
+        double bestY = Double.NaN;
+        double[][] offsets = {
+                {horizontalPad, 0.0D}, {-horizontalPad, 0.0D},
+                {0.0D, horizontalPad}, {0.0D, -horizontalPad}
+        };
+        for (double[] off : offsets) {
+            double y = this.raycastTopSurfaceY(wx + off[0], wz + off[1], entityMinY, entityMaxY);
+            if (!Double.isNaN(y) && (Double.isNaN(bestY) || y > bestY)) {
+                bestY = y;
+            }
+        }
+        return bestY;
+    }
+
+    private double raycastTopSurfaceY(double wx, double wz, double entityMinY, double entityMaxY) {
+        // 在本 OBB 局部空间对竖直射线 P(t) = (wx, t, wz) 做严格零膨胀 Slab 求交！
         double dx0 = wx - this.center.x;
         double dz0 = wz - this.center.z;
 
@@ -187,7 +209,7 @@ public final class OrientedBox {
 
         double[] o = {ox, oy, oz};
         double[] d = {this.axisX.y, this.axisY.y, this.axisZ.y};
-        double[] h = {this.hx + horizontalPad, this.hy + horizontalPad, this.hz + horizontalPad};
+        double[] h = {this.hx, this.hy, this.hz};
 
         for (int i = 0; i < 3; i++) {
             if (Math.abs(d[i]) < 1.0E-7D) {
@@ -210,7 +232,7 @@ public final class OrientedBox {
                 }
             }
         }
-        // tMax 是竖直方向穿透本 OBB 的最高顶面 Y！仅当在实体合理高度附近时返回
+        // tMax 是竖直方向穿透本 OBB 的真实最高顶面 Y！仅当在实体合理高度附近时返回
         if (tMax >= entityMinY - 1.2D && tMax <= entityMaxY + 0.85D) {
             return tMax;
         }
