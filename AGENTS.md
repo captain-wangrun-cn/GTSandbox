@@ -37,6 +37,42 @@
   - 贴图：`src/main/resources/assets/gtsandbox/textures/`（`.png`）
 - **核心骨骼命名约定**：`root`、`pelvis`、`torso`、`head`、`left/right_arm_upper`、`left/right_arm_lower`、`left/right_grab_anchor`、`left/right_leg_upper`、`left/right_leg_lower`。
 
+### UI 字体、键帽与图标绘制规范
+
+为保证控制面板、HUD 提示与未来新增界面视觉统一、在任意 GUI Scale 下像素锐利，自绘图标与字体接入须遵循以下约定：
+
+1. **字体隔离与文件位置**
+   - 统一使用独立命名空间 `gtsandbox:silver`（`src/main/resources/assets/gtsandbox/font/silver.json`），**严禁覆盖**原版 `default` 字体。
+   - 字体与图集目录：
+     - `assets/gtsandbox/font/silver.ttf`（Poppy Works Silver 字体，CC BY 4.0，须在 `META-INF/mods.toml` 的 `credits` 保留署名；`size: 21.0`、`oversample: 1.0`、`shift: [0.0, 0.0]` 按 1:100 原生像素度量校准）。
+     - `assets/gtsandbox/textures/font/keycaps.png`（自绘键盘键帽图集，对应 `SilverKeyIcons`）。
+     - `assets/gtsandbox/textures/font/ui_icons.png`（自绘 UI 功能图标图集，对应 `UiIcons`）。
+
+2. **码位分配（严禁冲突）**
+   - **鼠标按键与滚轮箭头**：复用 `silver.ttf` 原生码位（`U+2474` 中性鼠标、`U+2475` 左键、`U+2476` 右键、`U+2195` `↕`）。
+   - **键盘键帽（`keycaps.png`）**：占用私用区 `U+E100..U+E1FF`（已用 `U+E100..U+E10A` 特殊键/方向键、`U+E110..U+E11C` `A-M`、`U+E120..U+E12C` `N-Z`、`U+E130..U+E139` `0-9`）。
+   - **UI 功能图标（`ui_icons.png`）**：占用私用区 `U+E200..U+E2FF`（已用 `U+E200..U+E209` 行首分类、`U+E210..U+E21B` 列表与操作、`U+E220..U+E221` 扩展徽章）。
+   - 后续新增独立图集时从 `U+E300` 起按整段顺延，空位统一使用 `\u0000` 占位。
+
+3. **像素风格与绘制标准**
+   - **纯白透明底**：所有 `bitmap` 图标一律绘制为 **纯白（`#FFFFFF`）+ 透明背景（RGBA）**，禁止使用半透明抗锯齿边缘或在贴图内写死颜色；运行时统一通过 `ChatFormatting` / RGB 动态染色：
+     - 选中/开启/安全：`GREEN`（如跟随、放下、摔伤关闭、内置模型）
+     - 外置/移动/刷新：`AQUA`（如刷新、走到准星、攀爬、传到前方、外置模型）
+     - 警告/强化/热重载：`GOLD` / `YELLOW`（如奔袭、抛出、重载、`R` 键帽提示）
+     - 温柔/特殊互动：`LIGHT_PURPLE`（如放肩、传到身边）
+     - 危险/删除/伤害：`RED` / `DARK_RED`（如删除、二次确认、摔伤开启）
+     - 禁用/静音/次要：`GRAY`
+   - **基线对齐**：所有 `bitmap` 图集统一 `height: 8`、`ascent: 7`，与原版默认中文字体基线严格对齐。
+   - **自绘键盘键帽（`keycaps.png`）**：单元格 `24×8px`，有效内容必须**左对齐贴 `x=0`**（便于 MC 自动裁剪字宽）；统一采用 Silver 立体托盘造型——底部 **2px 实心底座**、左右 **1px 侧边托槽**（顶部 2 行敞口）；内部文字使用统一 **5px 高大写像素字**（常规宽 3px，`I` 在多字母词内缩为 1px，`N` 宽 4px，`M`/`W` 宽 5px），字符间隔 1px，左右各留 1px 内边距。
+   - **自绘 UI 功能图标（`ui_icons.png`）**：统一 **`8×8px` 网格**，采用清晰 1px 轮廓或高辨识剪影；新增图标应先输出放大预览图检查与已有图标是否撞形或糊成一团。
+   - **图集维护**：修改或新增图集后同步更新 `silver.json` 的 `chars` 与对应 Java 常量类（`SilverKeyIcons` / `UiIcons`），及时清理废弃的散装单图标 PNG。
+
+4. **代码接入规范**
+   - 仅限客户端（`work.wstudio.gtsandbox.client.gui`）调用 `SilverKeyIcons` 与 `UiIcons`。
+   - 混排文本使用 `Component.empty().append(...)` 拼接，并在图标后通过 `SilverKeyIcons.text(...)` 显式切回 `Minecraft.DEFAULT_FONT`，避免后续文字错误沿用图标字体。
+   - 涉及玩家操作按键的 HUD 提示优先使用 `SilverKeyIcons.keyCapForMapping(KeyMapping)` 动态读取真实键位绑定，未收录按键平滑回退为 `[按键名]`。
+   - 按钮内「图标 + 文字」优先使用 `UiIcons.buttonLabel(...)`（自带宽度阈值保护），保证窄窗口或高 GUI Scale 下自动隐藏前缀图标、保留可读文字，避免重叠与裁切。
+
 ## 4. 代码风格规范
 
 结合项目协作者的编写习惯与 Java 17 / Forge 工程要求，统一遵循以下规范：

@@ -1,5 +1,6 @@
 package work.wstudio.gtsandbox.client.gui;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
@@ -34,7 +35,7 @@ public class GiantessControlScreen extends Screen {
     private static final int MIN_PANEL_W = 360;
     private static final int MIN_PANEL_H = 228;
     private static final int LEFT_W = 132;
-    private static final int ROW_LABEL_W = 28;                      // 右侧每行内联标签宽度（如“体型”“模型”）
+    private static final int ROW_LABEL_W = 38;                      // 右侧每行内联图标+标签宽度（8px 图标 + “体型”）
     private static final int RIGHT_ROW_COUNT = 8;                   // 体型/模型/步伐/姿态/声音/移动/互动/管理
     private static final int MAX_ITEMS_PER_PAGE = 10;
     private static final int MIN_ITEMS_PER_PAGE = 4;
@@ -45,6 +46,10 @@ public class GiantessControlScreen extends Screen {
     private static final String[] SOUND_LABELS = {"静音", "0.5x", "默认", "2.0x", "3.5x"};
     private static final String[] SHORT_POSTURE_NAMES = {"站立", "坐下", "单膝", "趴下", "猫睡"};
     private static final String[] ROW_LABELS = {"体型", "模型", "步伐", "姿态", "声音", "移动", "互动", "管理"};
+    private static final String[] ROW_ICONS = {
+            UiIcons.SCALE, UiIcons.MODEL, UiIcons.PACE, UiIcons.POSTURE,
+            UiIcons.SOUND, UiIcons.MOVE, UiIcons.INTERACT, UiIcons.MANAGE
+    };
 
     private List<GiantessSummary> summaries = new ArrayList<>();
     @Nullable
@@ -71,6 +76,7 @@ public class GiantessControlScreen extends Screen {
 
     @Nullable
     private Button deleteButton;
+    private int deleteButtonW = 66;
     @Nullable
     private Button quickModeButton;
     @Nullable
@@ -183,13 +189,29 @@ public class GiantessControlScreen extends Screen {
         for (int i = startIdx; i < endIdx; i++) {
             GiantessSummary summary = this.summaries.get(i);
             boolean isSelected = summary.uuid().equals(this.selectedUuid);
-            String prefix = isSelected ? "§a▶ " : "§7";
+            Component prefixComp = isSelected
+                    ? Component.empty().append(UiIcons.icon(UiIcons.SELECT, ChatFormatting.GREEN)).append(SilverKeyIcons.text(" "))
+                    : Component.empty();
+            Component stateBadge = Component.empty();
+            if (summary.grabState() != GiantessDummyEntity.GRAB_IDLE) {
+                stateBadge = Component.empty().append(SilverKeyIcons.text(" "))
+                        .append(UiIcons.icon(UiIcons.INTERACT, ChatFormatting.YELLOW));
+            } else if (summary.following()) {
+                stateBadge = Component.empty().append(SilverKeyIcons.text(" "))
+                        .append(UiIcons.icon(UiIcons.FOLLOW, ChatFormatting.GREEN));
+            }
             String suffix = String.format(" §f[%.0fx] §7%.0fm", summary.scale(), summary.distance());
-            int maxLabelW = Math.max(26, listItemW - this.font.width(prefix + suffix) - 8);
+            int fixedW = this.font.width(prefixComp) + this.font.width(suffix) + this.font.width(stateBadge);
+            int maxLabelW = Math.max(20, listItemW - fixedW - 8);
             String clippedLabel = this.font.plainSubstrByWidth(summary.label(), maxLabelW);
+            Component rowLabel = Component.empty()
+                    .append(prefixComp)
+                    .append(SilverKeyIcons.text(clippedLabel, isSelected ? ChatFormatting.WHITE : ChatFormatting.GRAY))
+                    .append(stateBadge)
+                    .append(Component.literal(suffix));
             int rowY = listY + (i - startIdx) * this.listRowStep;
 
-            Button rowBtn = Button.builder(Component.literal(prefix + clippedLabel + suffix),
+            Button rowBtn = Button.builder(rowLabel,
                     btn -> this.selectGiantess(summary))
                     .bounds(listX, rowY, listItemW, this.listRowH)
                     .tooltip(Tooltip.create(Component.literal(String.format(
@@ -200,24 +222,41 @@ public class GiantessControlScreen extends Screen {
             this.addRenderableWidget(rowBtn);
         }
 
-        // 左侧底部：翻页与刷新
+        // 左侧底部：翻页与刷新（使用 Silver 按键图标）
         int totalPages = this.getMaxPage() + 1;
-        Button prevBtn = Button.builder(Component.literal("<"), btn -> this.changePage(-1))
+        Button prevBtn = Button.builder(SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT), btn -> this.changePage(-1))
                 .bounds(listX, this.bottomBarY, 20, this.bottomBarH)
-                .tooltip(Tooltip.create(Component.literal("上一页（PgUp / ← / 滚轮）")))
+                .tooltip(Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("上一页 "))
+                        .append(SilverKeyIcons.pair(
+                                SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT, ChatFormatting.WHITE),
+                                SilverKeyIcons.mouseScroll()))))
                 .build();
         prevBtn.active = this.page > 0;
         this.addRenderableWidget(prevBtn);
 
-        String refreshLabel = totalPages > 1 ? String.format("刷新 %d/%d", this.page + 1, totalPages) : "刷新";
-        this.addRenderableWidget(Button.builder(Component.literal(refreshLabel), btn -> this.requestRefresh())
+        Component refreshLabel = totalPages > 1
+                ? Component.empty()
+                        .append(UiIcons.icon(UiIcons.REFRESH, ChatFormatting.AQUA))
+                        .append(SilverKeyIcons.text(String.format(" %d/%d", this.page + 1, totalPages), ChatFormatting.WHITE))
+                : Component.empty()
+                        .append(UiIcons.icon(UiIcons.REFRESH, ChatFormatting.AQUA))
+                        .append(SilverKeyIcons.text(" 刷新 ", ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.letterKeyCap('R').withStyle(ChatFormatting.YELLOW));
+        this.addRenderableWidget(Button.builder(refreshLabel, btn -> this.requestRefresh())
                 .bounds(listX + 22, this.bottomBarY, listItemW - 44, this.bottomBarH)
-                .tooltip(Tooltip.create(Component.literal("重新拉取当前维度巨人列表（快捷键 R）")))
+                .tooltip(Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.letterKeyCap('R').withStyle(ChatFormatting.YELLOW))
+                        .append(SilverKeyIcons.text(" 重新拉取当前维度巨人列表"))))
                 .build());
 
-        Button nextBtn = Button.builder(Component.literal(">"), btn -> this.changePage(1))
+        Button nextBtn = Button.builder(SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT), btn -> this.changePage(1))
                 .bounds(listX + listItemW - 20, this.bottomBarY, 20, this.bottomBarH)
-                .tooltip(Tooltip.create(Component.literal("下一页（PgDn / → / 滚轮）")))
+                .tooltip(Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("下一页 "))
+                        .append(SilverKeyIcons.pair(
+                                SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT, ChatFormatting.WHITE),
+                                SilverKeyIcons.mouseScroll()))))
                 .build();
         nextBtn.active = (this.page + 1) < totalPages;
         this.addRenderableWidget(nextBtn);
@@ -253,14 +292,24 @@ public class GiantessControlScreen extends Screen {
         int adjustW = (adjustPairW - 2) / 2;
         Button minusBtn = Button.builder(Component.literal("-"), btn -> this.adjustScale(selected, -1.0F))
                 .bounds(adjustX, row0Y, adjustW, this.rightBtnH)
-                .tooltip(Tooltip.create(Component.literal("缩小体型：点击 -2 / Shift -10 / Ctrl -0.5")))
+                .tooltip(Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("缩小体型：点击 -2 / "))
+                        .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(" -10 / "))
+                        .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_CTRL, ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(" -0.5"))))
                 .build();
         minusBtn.active = hasSelection;
         this.addRenderableWidget(minusBtn);
 
         Button plusBtn = Button.builder(Component.literal("+"), btn -> this.adjustScale(selected, 1.0F))
                 .bounds(adjustX + adjustW + 2, row0Y, adjustW, this.rightBtnH)
-                .tooltip(Tooltip.create(Component.literal("放大体型：点击 +2 / Shift +10 / Ctrl +0.5")))
+                .tooltip(Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("放大体型：点击 +2 / "))
+                        .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(" +10 / "))
+                        .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_CTRL, ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(" +0.5"))))
                 .build();
         plusBtn.active = hasSelection;
         this.addRenderableWidget(plusBtn);
@@ -275,11 +324,11 @@ public class GiantessControlScreen extends Screen {
         GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
 
         int navBtnW = 18;
-        int reloadBtnW = 34;
+        int reloadBtnW = 38;
         int gap = 2;
         int centerBtnW = Math.max(60, btnAreaW - navBtnW * 2 - reloadBtnW - gap * 3);
 
-        Button prevModelBtn = Button.builder(Component.literal("<"),
+        Button prevModelBtn = Button.builder(SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
                 btn -> this.cycleSelectedModel(selected, -1))
                 .bounds(btnAreaX, row1Y, navBtnW, this.rightBtnH)
                 .tooltip(Tooltip.create(Component.literal("切换到上一个内置/外置模型")))
@@ -287,26 +336,33 @@ public class GiantessControlScreen extends Screen {
         prevModelBtn.active = hasSelection && allModels.size() > 1;
         this.addRenderableWidget(prevModelBtn);
 
+        boolean isExternalModel = currentDesc != null && currentDesc.external();
+        Component modelIcon = UiIcons.icon(
+                isExternalModel ? UiIcons.EXTERNAL : UiIcons.MODEL,
+                isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
         String idxBadge = currentModelIdx >= 0
                 ? String.format(" §7(%d/%d)", currentModelIdx + 1, allModels.size())
                 : " §c(未安装)";
         String displayName = GiantessModelCatalog.getDisplayName(currentModelId);
-        int maxModelLabelW = Math.max(24, centerBtnW - this.font.width(idxBadge) - 10);
+        int maxModelLabelW = Math.max(20, centerBtnW - this.font.width(modelIcon) - this.font.width(idxBadge) - 14);
         String clippedModelName = this.font.plainSubstrByWidth(displayName, maxModelLabelW);
-        String centerLabel = (currentDesc != null && currentDesc.external() ? "§b" : "§a")
-                + clippedModelName + idxBadge;
+        Component centerLabel = Component.empty()
+                .append(modelIcon)
+                .append(SilverKeyIcons.text(" "))
+                .append(SilverKeyIcons.text(clippedModelName, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN))
+                .append(Component.literal(idxBadge));
 
-        String modelTooltip = buildModelTooltip(currentModelId, currentDesc, allModels.size());
-        Button selectorBtn = Button.builder(Component.literal(centerLabel),
+        Component modelTooltip = buildModelTooltip(currentModelId, currentDesc, allModels.size());
+        Button selectorBtn = Button.builder(centerLabel,
                 btn -> this.cycleSelectedModel(selected, 1))
                 .bounds(btnAreaX + navBtnW + gap, row1Y, centerBtnW, this.rightBtnH)
-                .tooltip(Tooltip.create(Component.literal(modelTooltip)))
+                .tooltip(Tooltip.create(modelTooltip))
                 .build();
         selectorBtn.active = hasSelection && !allModels.isEmpty();
         this.modelSelectorButton = selectorBtn;
         this.addRenderableWidget(selectorBtn);
 
-        Button nextModelBtn = Button.builder(Component.literal(">"),
+        Button nextModelBtn = Button.builder(SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
                 btn -> this.cycleSelectedModel(selected, 1))
                 .bounds(btnAreaX + navBtnW + gap + centerBtnW + gap, row1Y, navBtnW, this.rightBtnH)
                 .tooltip(Tooltip.create(Component.literal("切换到下一个内置/外置模型")))
@@ -314,7 +370,9 @@ public class GiantessControlScreen extends Screen {
         nextModelBtn.active = hasSelection && allModels.size() > 1;
         this.addRenderableWidget(nextModelBtn);
 
-        Button reloadModelsBtn = Button.builder(Component.literal("§e重载"),
+        Component reloadLabel = UiIcons.buttonLabel(this.font, reloadBtnW,
+                UiIcons.REFRESH, ChatFormatting.YELLOW, "重载", ChatFormatting.YELLOW);
+        Button reloadModelsBtn = Button.builder(reloadLabel,
                 btn -> this.reloadExternalModelPacks())
                 .bounds(btnAreaX + navBtnW * 2 + centerBtnW + gap * 3, row1Y, reloadBtnW, this.rightBtnH)
                 .tooltip(Tooltip.create(Component.literal(
@@ -374,45 +432,62 @@ public class GiantessControlScreen extends Screen {
             this.addRenderableWidget(soundBtn);
         }
 
-        // 第 5 行：移动指令
+        // 第 5 行：移动指令（自绘图标 + 窄窗口防裁切保护）
         int row5Y = this.getRowY(5);
         int w4 = (btnAreaW - 6) / 4;
-        this.addActionButton(btnAreaX, row5Y, w4, this.rightBtnH, "走到准星",
+        this.addActionButton(btnAreaX, row5Y, w4, this.rightBtnH,
+                UiIcons.MOVE, ChatFormatting.AQUA, "走到准星", ChatFormatting.WHITE,
                 "让目标大步走到当前准星位置（关闭面板）", selected, ModNetwork.ACTION_GOTO_LOOK, true, true);
-        this.addActionButton(btnAreaX + w4 + 2, row5Y, w4, this.rightBtnH, "§6奔袭(A)",
+        this.addActionButton(btnAreaX + w4 + 2, row5Y, w4, this.rightBtnH,
+                UiIcons.RUSH, ChatFormatting.GOLD, "奔袭(A)", ChatFormatting.GOLD,
                 "使用压迫感 A 类大步全力奔向准星位置，抵达后自动恢复", selected, ModNetwork.ACTION_RUSH_LOOK, true, true);
+        boolean isFollowing = selected != null && selected.following();
         this.addActionButton(btnAreaX + (w4 + 2) * 2, row5Y, w4, this.rightBtnH,
-                selected != null && selected.following() ? "§a关跟随" : "开跟随",
+                UiIcons.FOLLOW, isFollowing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
+                isFollowing ? "关跟随" : "开跟随", isFollowing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
                 "切换宏观跟随模式", selected, ModNetwork.ACTION_TOGGLE_FOLLOW, false, true);
-        this.addActionButton(btnAreaX + (w4 + 2) * 3, row5Y, w4, this.rightBtnH, "停止",
+        this.addActionButton(btnAreaX + (w4 + 2) * 3, row5Y, w4, this.rightBtnH,
+                UiIcons.STOP, ChatFormatting.RED, "停止", ChatFormatting.WHITE,
                 "立即取消当前行走/跟随/奔袭指令", selected, ModNetwork.ACTION_STOP, false, true);
 
-        // 第 6 行：互动指令
+        // 第 6 行：互动指令（自绘图标 + 窄窗口防裁切保护）
         int row6Y = this.getRowY(6);
         int w5 = (btnAreaW - 8) / 5;
-        this.addActionButton(btnAreaX, row6Y, w5, this.rightBtnH, "抓取",
+        this.addActionButton(btnAreaX, row6Y, w5, this.rightBtnH,
+                UiIcons.INTERACT, ChatFormatting.WHITE, "抓取", ChatFormatting.WHITE,
                 "触发右臂 IK 伸手抓取你", selected, ModNetwork.ACTION_GRAB, true, true);
-        this.addActionButton(btnAreaX + w5 + 2, row6Y, w5, this.rightBtnH, "§d放肩",
+        this.addActionButton(btnAreaX + w5 + 2, row6Y, w5, this.rightBtnH,
+                UiIcons.SHOULDER, ChatFormatting.LIGHT_PURPLE, "放肩", ChatFormatting.LIGHT_PURPLE,
                 "温柔放到肩膀上（放上后仍可自由行走）", selected, ModNetwork.ACTION_PLACE_SHOULDER, true, true);
-        this.addActionButton(btnAreaX + (w5 + 2) * 2, row6Y, w5, this.rightBtnH, isGrabbing ? "§a放下" : "放下",
+        this.addActionButton(btnAreaX + (w5 + 2) * 2, row6Y, w5, this.rightBtnH,
+                UiIcons.RELEASE, isGrabbing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
+                "放下", isGrabbing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
                 isGrabbing ? "温柔把当前抓握目标放回地面" : "当前未处于抓取/捧持状态",
                 selected, ModNetwork.ACTION_RELEASE, true, isGrabbing);
-        this.addActionButton(btnAreaX + (w5 + 2) * 3, row6Y, w5, this.rightBtnH, isGrabbing ? "§e抛出" : "抛出",
+        this.addActionButton(btnAreaX + (w5 + 2) * 3, row6Y, w5, this.rightBtnH,
+                UiIcons.THROW, isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.GRAY,
+                "抛出", isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.WHITE,
                 isGrabbing ? "立即将当前抓握目标抛出去" : "当前未处于抓取/捧持状态",
                 selected, ModNetwork.ACTION_THROW, true, isGrabbing);
-        this.addActionButton(btnAreaX + (w5 + 2) * 4, row6Y, w5, this.rightBtnH, "攀爬",
+        this.addActionButton(btnAreaX + (w5 + 2) * 4, row6Y, w5, this.rightBtnH,
+                UiIcons.CLIMB, ChatFormatting.AQUA, "攀爬", ChatFormatting.WHITE,
                 "尝试向面前高处台沿执行双手撑地攀爬", selected, ModNetwork.ACTION_CLIMB, true, true);
 
         // 第 7 行：实体管理（传送、投掷摔落伤害开关与二次确认删除）
         int row7Y = this.getRowY(7);
         int w4Mgmt = (btnAreaW - 6) / 4;
-        this.addActionButton(btnAreaX, row7Y, w4Mgmt, this.rightBtnH, "传到前方",
+        this.deleteButtonW = w4Mgmt;
+        this.addActionButton(btnAreaX, row7Y, w4Mgmt, this.rightBtnH,
+                UiIcons.TP_HERE, ChatFormatting.AQUA, "传到前方", ChatFormatting.WHITE,
                 "安全传送目标到你视线前方", selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
-        this.addActionButton(btnAreaX + w4Mgmt + 2, row7Y, w4Mgmt, this.rightBtnH, "传到身边",
+        this.addActionButton(btnAreaX + w4Mgmt + 2, row7Y, w4Mgmt, this.rightBtnH,
+                UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE, "传到身边", ChatFormatting.WHITE,
                 "将你传送至目标前方观察位", selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
 
-        String fallLabel = this.throwFallDamage ? "§c摔伤:开" : "§a摔伤:关";
-        Button fallToggleBtn = Button.builder(Component.literal(fallLabel), btn -> this.toggleThrowFallDamage())
+        ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
+        Component fallLabel = UiIcons.buttonLabel(this.font, w4Mgmt,
+                UiIcons.FALL_DMG, fallColor, this.throwFallDamage ? "摔伤:开" : "摔伤:关", fallColor);
+        Button fallToggleBtn = Button.builder(fallLabel, btn -> this.toggleThrowFallDamage())
                 .bounds(btnAreaX + (w4Mgmt + 2) * 2, row7Y, w4Mgmt, this.rightBtnH)
                 .tooltip(Tooltip.create(Component.literal(this.throwFallDamage
                         ? "投掷摔落伤害：已开启\n靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
@@ -420,7 +495,7 @@ public class GiantessControlScreen extends Screen {
                 .build();
         this.addRenderableWidget(fallToggleBtn);
 
-        Button delBtn = Button.builder(Component.literal(this.getDeleteButtonLabel()), btn -> {
+        Button delBtn = Button.builder(this.getDeleteButtonLabel(w4Mgmt), btn -> {
             if (selected == null) {
                 return;
             }
@@ -440,23 +515,40 @@ public class GiantessControlScreen extends Screen {
         this.addRenderableWidget(delBtn);
 
         // 右侧底部：配置手持控制终端 Shift+右键 快捷动作（左键下一个 / 右键上一个）
-        String modeLabel = "§eShift+右键快捷：§f" + GiantessControllerItem.getQuickModeName(this.quickMode)
-                + " §7(左/右键)";
-        Button modeBtn = Button.builder(Component.literal(modeLabel), btn -> this.cycleQuickMode(1))
+        Component shiftRightCombo = SilverKeyIcons.combo(
+                SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.YELLOW),
+                SilverKeyIcons.mouseRight());
+        Component modeLabel = Component.empty()
+                .append(shiftRightCombo)
+                .append(SilverKeyIcons.text(" 快捷：", ChatFormatting.YELLOW))
+                .append(SilverKeyIcons.text(GiantessControllerItem.getQuickModeName(this.quickMode), ChatFormatting.WHITE))
+                .append(SilverKeyIcons.text(" "))
+                .append(SilverKeyIcons.pair(SilverKeyIcons.mouseLeft(), SilverKeyIcons.mouseRight()));
+        Component modeTooltip = Component.empty()
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(" 打开本面板；"))
+                .append(shiftRightCombo)
+                .append(SilverKeyIcons.text(" 执行该快捷动作\n"))
+                .append(SilverKeyIcons.mouseLeft())
+                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(" 上一个", ChatFormatting.GRAY));
+        Button modeBtn = Button.builder(modeLabel, btn -> this.cycleQuickMode(1))
                 .bounds(rightPanelX, this.bottomBarY, rightPanelW, this.bottomBarH)
-                .tooltip(Tooltip.create(Component.literal(
-                        "普通右键打开本面板；按住 Shift+右键 执行该快捷动作\n左键切到下一个，右键切回上一个")))
+                .tooltip(Tooltip.create(modeTooltip))
                 .build();
         this.quickModeButton = modeBtn;
         this.addRenderableWidget(modeBtn);
     }
 
-    private String getDeleteButtonLabel() {
+    private Component getDeleteButtonLabel(int buttonWidth) {
         if (!this.confirmDelete) {
-            return "§c删除实体";
+            return UiIcons.buttonLabel(this.font, buttonWidth,
+                    UiIcons.DELETE, ChatFormatting.RED, "删除实体", ChatFormatting.RED);
         }
         long remainSec = Math.max(1L, (this.confirmDeleteExpireMs - System.currentTimeMillis() + 999L) / 1000L);
-        return "§4确认(" + remainSec + "s)";
+        return UiIcons.buttonLabel(this.font, buttonWidth,
+                UiIcons.CONFIRM, ChatFormatting.DARK_RED, "确认(" + remainSec + "s)", ChatFormatting.DARK_RED);
     }
 
     private void adjustScale(@Nullable GiantessSummary selected, float direction) {
@@ -533,27 +625,30 @@ public class GiantessControlScreen extends Screen {
         return -1;
     }
 
-    private static String buildModelTooltip(
+    private static Component buildModelTooltip(
             String modelId,
             @Nullable GiantessModelDescriptor desc,
             int totalModels
     ) {
+        Component clickHint = Component.empty()
+                .append(SilverKeyIcons.mouseLeft())
+                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(String.format(" 上一个（共 %d 个可用）", totalModels), ChatFormatting.GRAY));
         if (desc == null) {
-            return String.format(
-                    "模型 ID：%s\n§c当前客户端未安装该外置模型包（渲染已自动回退内置精模）\n左键切换下一个 / 右键切换上一个（共 %d 个可用模型）",
-                    modelId, totalModels
-            );
+            return Component.literal(String.format(
+                    "模型 ID：%s\n§c当前客户端未安装该外置模型包（渲染已自动回退内置精模）\n", modelId))
+                    .append(clickHint);
         }
-        return String.format(
-                "%s  [%s]\n作者：%s\nID：%s\n骨架对齐：%s\n%s\n§7左键切换下一个 · 右键切换上一个（共 %d 个可用）",
+        return Component.literal(String.format(
+                "%s  [%s]\n作者：%s\nID：%s\n骨架对齐：%s\n%s\n",
                 desc.displayName(),
                 desc.external() ? "外置模型包" : "内置模型",
                 desc.author(),
                 desc.modelId(),
                 desc.rigSummary(),
-                desc.description(),
-                totalModels
-        );
+                desc.description()
+        )).append(clickHint);
     }
 
     private void cycleSelectedModel(@Nullable GiantessSummary selected, int delta) {
@@ -591,10 +686,13 @@ public class GiantessControlScreen extends Screen {
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SRequestGiantessListPacket(false));
     }
 
-    private void addActionButton(int x, int y, int w, int h, String label, String tooltipText,
+    private void addActionButton(int x, int y, int w, int h,
+                                 String iconGlyph, ChatFormatting iconColor,
+                                 String label, ChatFormatting textColor, String tooltipText,
                                  @Nullable GiantessSummary selected, int actionId,
                                  boolean closeAfter, boolean enabled) {
-        Button button = Button.builder(Component.literal(label),
+        Component buttonText = UiIcons.buttonLabel(this.font, w, iconGlyph, iconColor, label, textColor);
+        Button button = Button.builder(buttonText,
                 btn -> this.sendAction(selected, actionId, 0.0F, !closeAfter, closeAfter))
                 .bounds(x, y, w, h)
                 .tooltip(Tooltip.create(Component.literal(tooltipText)))
@@ -636,7 +734,7 @@ public class GiantessControlScreen extends Screen {
                 this.clearDeleteConfirm();
             }
             if (this.deleteButton != null) {
-                this.deleteButton.setMessage(Component.literal(this.getDeleteButtonLabel()));
+                this.deleteButton.setMessage(this.getDeleteButtonLabel(this.deleteButtonW));
             }
         }
     }
@@ -673,7 +771,7 @@ public class GiantessControlScreen extends Screen {
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.confirmDelete) {
             this.clearDeleteConfirm();
             if (this.deleteButton != null) {
-                this.deleteButton.setMessage(Component.literal(this.getDeleteButtonLabel()));
+                this.deleteButton.setMessage(this.getDeleteButtonLabel(this.deleteButtonW));
             }
             return true;
         }
@@ -741,15 +839,19 @@ public class GiantessControlScreen extends Screen {
                     rightPanelX, top + 10, 0xAAAAAA);
         }
 
-        // 右侧 8 行内联标签（垂直居中对齐各行按钮）
+        // 右侧 8 行内联图标+标签（垂直居中对齐各行按钮；声音行静音时切换静音图标）
         int textOffsetY = (this.rightBtnH - 8) / 2;
+        boolean muted = selected != null && selected.soundScale() < 0.05F;
         for (int i = 0; i < ROW_LABELS.length; i++) {
             int rowY = this.getRowY(i);
             if (i == 5 || i == 7) {
                 // 在「移动」与「管理」上方画极淡分隔线增强视觉分组
                 graphics.fill(rightPanelX, rowY - 2, rightPanelX + rightPanelW, rowY - 1, 0x40687BA0);
             }
-            graphics.drawString(this.font, "§e" + ROW_LABELS[i], rightPanelX, rowY + textOffsetY, 0xFFFFFF);
+            String iconGlyph = (i == 4 && muted) ? UiIcons.SOUND_MUTE : ROW_ICONS[i];
+            ChatFormatting iconColor = (i == 4 && muted) ? ChatFormatting.GRAY : ChatFormatting.YELLOW;
+            Component rowHeader = UiIcons.label(iconGlyph, iconColor, ROW_LABELS[i], ChatFormatting.YELLOW);
+            graphics.drawString(this.font, rowHeader, rightPanelX, rowY + textOffsetY, 0xFFFFFF);
         }
 
         super.render(graphics, mouseX, mouseY, partialTick);

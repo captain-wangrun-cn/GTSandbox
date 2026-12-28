@@ -2,6 +2,7 @@ package work.wstudio.gtsandbox.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -31,6 +32,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.gui.SilverKeyIcons;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessMacroLocomotion;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
@@ -60,7 +62,6 @@ public final class GiantessHoldAimController {
     private static boolean requireLeftRelease = false; // 防止进入选点时左键已按下导致误确认
     private static long lastRightClickMs = 0L;
     private static int confirmHoldTicks = 0;
-    private static int hudRefreshCooldown = 0;
     @Nullable
     private static Vec3 currentAimTarget = null;
 
@@ -101,7 +102,6 @@ public final class GiantessHoldAimController {
         requireLeftRelease = false;
         confirmHoldTicks = 0;
         currentAimTarget = null;
-        hudRefreshCooldown = 0;
     }
 
     @SubscribeEvent
@@ -133,11 +133,8 @@ public final class GiantessHoldAimController {
                     confirmHoldTicks = 0;
                     lastRightClickMs = 0L;
                     mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.75F, 1.25F);
-                    showModeBanner(mc.player, holder);
                 } else {
                     lastRightClickMs = now;
-                    mc.player.displayClientMessage(
-                            Component.literal("§e[掌心交互] 再按一次右键进入【放到 / 丢向】选点模式（按 Shift 挣脱）"), true);
                 }
             }
             return;
@@ -163,7 +160,6 @@ public final class GiantessHoldAimController {
         resetState();
         if (mc.player != null) {
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.6F, 0.75F);
-            mc.player.displayClientMessage(Component.literal("§7[掌心交互] 已退出选点模式"), true);
         }
     }
 
@@ -186,7 +182,6 @@ public final class GiantessHoldAimController {
             throwMode = !throwMode;
             confirmHoldTicks = 0;
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.7F, throwMode ? 1.35F : 0.95F);
-            showModeBanner(mc.player, holder);
         }
     }
 
@@ -220,8 +215,6 @@ public final class GiantessHoldAimController {
 
         if (attackDown && !requireLeftRelease && currentAimTarget != null) {
             confirmHoldTicks++;
-            float progress = Mth.clamp((float) confirmHoldTicks / CONFIRM_HOLD_TICKS, 0.0F, 1.0F);
-            showChargeBar(mc.player, progress);
 
             if (confirmHoldTicks >= CONFIRM_HOLD_TICKS) {
                 ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGrabAimConfirmPacket(
@@ -234,20 +227,8 @@ public final class GiantessHoldAimController {
                 mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.75F, throwMode ? 1.15F : 0.95F);
                 resetState();
             }
-        } else {
-            if (confirmHoldTicks > 0) {
-                confirmHoldTicks = Math.max(0, confirmHoldTicks - 2);
-                if (confirmHoldTicks == 0) {
-                    showModeBanner(mc.player, holder);
-                }
-            } else {
-                if (hudRefreshCooldown <= 0) {
-                    showModeBanner(mc.player, holder);
-                    hudRefreshCooldown = 10;
-                } else {
-                    hudRefreshCooldown--;
-                }
-            }
+        } else if (confirmHoldTicks > 0) {
+            confirmHoldTicks = Math.max(0, confirmHoldTicks - 2);
         }
     }
 
@@ -280,20 +261,6 @@ public final class GiantessHoldAimController {
         return airPt;
     }
 
-    private static void showModeBanner(Player player, GiantessDummyEntity holder) {
-        String distText = "";
-        if (currentAimTarget != null) {
-            double d = currentAimTarget.distanceTo(holder.position());
-            distText = String.format(" §7(约 %.0f 格)", d);
-        }
-        String modeLabel = throwMode
-                ? "§6▶ 蓄力丢向这里 §8/ 温柔放到"
-                : "§a▶ 温柔放到这里 §8/ 蓄力丢向";
-        String confirmHint = requireLeftRelease ? "松开左键后长按确认" : "长按左键确认";
-        player.displayClientMessage(Component.literal(
-                modeLabel + distText + " §f| 滚轮切换 · " + confirmHint + " · Esc 取消"), true);
-    }
-
     /**
      * 进入落点选择模式时隐藏屏幕正中央的原版十字准星，避免遮挡 3D 落点光环与抛物线预览。
      */
@@ -306,6 +273,9 @@ public final class GiantessHoldAimController {
         if (mc.player != null && mc.screen == null && findHoldingGiantess(mc) != null) {
             event.setCanceled(true);
         }
+    }
+
+    private record KeyHintRow(Component key, Component desc) {
     }
 
     /**
@@ -327,11 +297,15 @@ public final class GiantessHoldAimController {
 
         int grabState = grabber.getGrabState();
         Font font = mc.font;
-        List<String[]> rows = new ArrayList<>();
+        List<KeyHintRow> rows = new ArrayList<>();
         String title;
         int accentColor;
         boolean showProgress = false;
         float progress = 0.0F;
+
+        Component attackKey = SilverKeyIcons.keyCapForMapping(mc.options.keyAttack);
+        Component useKey = SilverKeyIcons.keyCapForMapping(mc.options.keyUse);
+        Component shiftKey = SilverKeyIcons.keyCapForMapping(mc.options.keyShift);
 
         if (grabState == GiantessDummyEntity.GRAB_HOLDING) {
             boolean holdingController = mc.player.getMainHandItem().getItem() instanceof GiantessControllerItem
@@ -341,22 +315,41 @@ public final class GiantessHoldAimController {
                 accentColor = throwMode ? 0xFFFFAA33 : 0xFF45E6A8;
                 if (currentAimTarget != null) {
                     double dist = currentAimTarget.distanceTo(grabber.position());
-                    rows.add(new String[]{"距离", String.format("§f约 %.0f 格", dist)});
+                    rows.add(new KeyHintRow(
+                            SilverKeyIcons.text("距离", ChatFormatting.AQUA),
+                            SilverKeyIcons.text(String.format("约 %.0f 格", dist), ChatFormatting.WHITE)));
                 }
-                rows.add(new String[]{"滚轮", "切换 放到 / 丢向"});
-                rows.add(new String[]{"长按左键", requireLeftRelease ? "先松开再长按确认" : "确认执行"});
-                rows.add(new String[]{"Esc", "取消选点"});
-                rows.add(new String[]{"Shift", "挣脱手掌"});
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.mouseScroll(),
+                        SilverKeyIcons.text("切换 放到 / 丢向", ChatFormatting.WHITE)));
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.holdKey(attackKey),
+                        SilverKeyIcons.text(requireLeftRelease ? "先松开再长按确认" : "确认执行", ChatFormatting.WHITE)));
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE),
+                        SilverKeyIcons.text("取消选点", ChatFormatting.WHITE)));
+                rows.add(new KeyHintRow(
+                        shiftKey,
+                        SilverKeyIcons.text("挣脱手掌", ChatFormatting.WHITE)));
                 showProgress = confirmHoldTicks > 0;
                 progress = Mth.clamp((float) confirmHoldTicks / CONFIRM_HOLD_TICKS, 0.0F, 1.0F);
             } else {
                 title = "§e● 掌心互动";
                 accentColor = 0xFFFFD866;
-                rows.add(new String[]{"双击右键", "进入 放到/丢向 选点"});
-                rows.add(new String[]{"Shift", "挣脱手掌"});
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.doubleTap(useKey),
+                        SilverKeyIcons.text("进入 放到/丢向 选点", ChatFormatting.WHITE)));
+                rows.add(new KeyHintRow(
+                        shiftKey,
+                        SilverKeyIcons.text("挣脱手掌", ChatFormatting.WHITE)));
                 if (holdingController) {
-                    rows.add(new String[]{"终端右键", "打开控制面板"});
-                    rows.add(new String[]{"终端Shift+右", "执行快捷动作"});
+                    rows.add(new KeyHintRow(
+                            Component.empty().append(SilverKeyIcons.text("终端 ", ChatFormatting.AQUA)).append(useKey),
+                            SilverKeyIcons.text("打开控制面板", ChatFormatting.WHITE)));
+                    rows.add(new KeyHintRow(
+                            Component.empty().append(SilverKeyIcons.text("终端 ", ChatFormatting.AQUA))
+                                    .append(SilverKeyIcons.combo(shiftKey, useKey)),
+                            SilverKeyIcons.text("执行快捷动作", ChatFormatting.WHITE)));
                 }
             }
         } else {
@@ -372,27 +365,33 @@ public final class GiantessHoldAimController {
             if (grabState == GiantessDummyEntity.GRAB_WALK_AND_PLACE
                     || grabState == GiantessDummyEntity.GRAB_PLACING
                     || grabState == GiantessDummyEntity.GRAB_PLACING_SHOULDER) {
-                rows.add(new String[]{"提示", "请稍候动作完成"});
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.text("提示", ChatFormatting.AQUA),
+                        SilverKeyIcons.text("请稍候动作完成", ChatFormatting.WHITE)));
             } else if (grabState == GiantessDummyEntity.GRAB_WINDUP_THROW) {
-                rows.add(new String[]{"提示", "即将抛射起飞！"});
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.text("提示", ChatFormatting.AQUA),
+                        SilverKeyIcons.text("即将抛射起飞！", ChatFormatting.WHITE)));
             } else {
-                rows.add(new String[]{"提示", "抓稳后可双击右键互动"});
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.doubleTap(useKey),
+                        SilverKeyIcons.text("抓稳后可进入选点", ChatFormatting.WHITE)));
             }
         }
 
         // 计算面板自适应宽高（右对齐、位于快捷栏上方偏下，避免遮挡中央视野）
         int keyColW = 0;
         int descColW = 0;
-        for (String[] row : rows) {
-            keyColW = Math.max(keyColW, font.width(row[0]));
-            descColW = Math.max(descColW, font.width(row[1]));
+        for (KeyHintRow row : rows) {
+            keyColW = Math.max(keyColW, font.width(row.key()));
+            descColW = Math.max(descColW, font.width(row.desc()));
         }
         int contentW = Math.max(font.width(title), keyColW + 10 + descColW);
         int padX = 7;
         int padY = 6;
-        int lineH = 11;
+        int lineH = 14; // Silver 鼠标图标高 14px，留足行高防止上下贴边或重叠
         int boxW = contentW + padX * 2;
-        int boxH = padY * 2 + 12 + rows.size() * lineH + (showProgress ? 8 : 0);
+        int boxH = padY * 2 + 13 + rows.size() * lineH + (showProgress ? 8 : 0);
 
         int screenW = event.getWindow().getGuiScaledWidth();
         int screenH = event.getWindow().getGuiScaledHeight();
@@ -408,11 +407,11 @@ public final class GiantessHoldAimController {
         int textX = boxX + padX;
         int textY = boxY + padY;
         graphics.drawString(font, title, textX, textY, 0xFFFFFF);
-        textY += 12;
+        textY += 13;
 
-        for (String[] row : rows) {
-            graphics.drawString(font, "§b" + row[0], textX, textY, 0xFFFFFF);
-            graphics.drawString(font, "§f" + row[1], textX + keyColW + 10, textY, 0xE6E6E6);
+        for (KeyHintRow row : rows) {
+            graphics.drawString(font, row.key(), textX, textY, 0xFFFFFF);
+            graphics.drawString(font, row.desc(), textX + keyColW + 10, textY, 0xE6E6E6);
             textY += lineH;
         }
 
@@ -427,17 +426,6 @@ public final class GiantessHoldAimController {
                 graphics.fill(barX, barY, barX + filledW, barY + barH, accentColor);
             }
         }
-    }
-
-    private static void showChargeBar(Player player, float progress) {
-        int filled = Math.round(progress * 10.0F);
-        StringBuilder bar = new StringBuilder();
-        for (int i = 0; i < 10; i++) {
-            bar.append(i < filled ? "█" : "░");
-        }
-        String prefix = throwMode ? "§6[确认蓄力丢向] " : "§a[确认走去放到] ";
-        player.displayClientMessage(Component.literal(
-                prefix + bar + String.format(" %d%%", Math.round(progress * 100.0F))), true);
     }
 
     @SubscribeEvent
