@@ -9,7 +9,10 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 
 import work.wstudio.gtsandbox.client.fx.GiantessCameraShakeHandler;
+import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
+import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 
@@ -76,6 +79,29 @@ public class Config {
             .comment("Global multiplier for giantess foot stomp damage (0.0 = off, 1.0 = default, max 5.0)")
             .defineInRange("stompDamageMultiplier", 1.0D, 0.0D, 5.0D);
 
+    private static final ForgeConfigSpec.IntValue DESTRUCTION_LEVEL = BUILDER
+            .comment("Staged terrain destruction level: 0=OFF, 1=SOFT(default), 2=FOOTPRINT, 3=COLLAPSE, 4=CATACLYSM")
+            .defineInRange("destructionLevel", GiantessDestructionEngine.DestructionLevel.SOFT.getLevel(), 0, 4);
+
+    private static final ForgeConfigSpec.IntValue DESTRUCTION_MAX_BLOCKS_PER_TICK = BUILDER
+            .comment("Maximum number of blocks modified per tick per dimension by the destruction queue (40-1200)")
+            .defineInRange("destructionMaxBlocksPerTick",
+                    GiantessDestructionEngine.DEFAULT_BLOCKS_PER_TICK,
+                    GiantessDestructionEngine.MIN_BLOCKS_PER_TICK,
+                    GiantessDestructionEngine.MAX_BLOCKS_PER_TICK);
+
+    private static final ForgeConfigSpec.BooleanValue ENABLE_DEBRIS_ENTITIES = BUILDER
+            .comment("Enable capped falling-block debris splash during collapse/cataclysm stomps")
+            .define("enableDebrisEntities", true);
+
+    private static final ForgeConfigSpec.BooleanValue ENABLE_VISION_SYSTEM = BUILDER
+            .comment("Enable true head-bone frustum vision & LOS awareness (replaces global radar LookAt)")
+            .define("enableVisionSystem", true);
+
+    private static final ForgeConfigSpec.IntValue FOOTSTEP_AVOIDANCE_MODE = BUILDER
+            .comment("Footstep entity avoidance mode: 0=CAUTIOUS(default), 1=ALLY_ONLY, 2=UNCONSCIOUS")
+            .defineInRange("footstepAvoidanceMode", FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId(), 0, 2);
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -86,6 +112,21 @@ public class Config {
         GiantessStompFeedback.enableHeavyDestruction = ENABLE_HEAVY_DESTRUCTION.get();
         GiantessStompFeedback.protectBuildings = PROTECT_BUILDINGS.get();
         GiantessDummyEntity.enableThrowFallDamage = ENABLE_THROW_FALL_DAMAGE.get();
+
+        // 同步分级分帧破坏引擎（兼容旧 enableHeavyDestruction 标志）
+        GiantessDestructionEngine.DestructionLevel configuredLevel =
+                GiantessDestructionEngine.DestructionLevel.byLevel(DESTRUCTION_LEVEL.get());
+        if (GiantessStompFeedback.enableHeavyDestruction
+                && !configuredLevel.isAtLeast(GiantessDestructionEngine.DestructionLevel.FOOTPRINT)) {
+            configuredLevel = GiantessDestructionEngine.DestructionLevel.FOOTPRINT;
+        }
+        GiantessDestructionEngine.setDestructionLevel(configuredLevel);
+        GiantessDestructionEngine.setMaxBlocksPerTick(DESTRUCTION_MAX_BLOCKS_PER_TICK.get());
+        GiantessDestructionEngine.enableDebrisEntities = ENABLE_DEBRIS_ENTITIES.get();
+
+        // 同步真实视觉与落脚点避让默认模式
+        GiantessVisionSystem.enabled = ENABLE_VISION_SYSTEM.get();
+        FootstepSafetyAvoidance.globalMode = FootstepSafetyAvoidance.AvoidanceMode.byId(FOOTSTEP_AVOIDANCE_MODE.get());
 
         StompDamageRules.enableStompDamage = ENABLE_STOMP_DAMAGE.get();
         StompDamageRules.damageOwner = STOMP_DAMAGE_OWNER.get();
@@ -121,19 +162,79 @@ public class Config {
     }
 
     /**
-     * 更新并持久化草花/雪层自然压痕开关。
+     * 更新并持久化草花/雪层自然压痕开关（同步分级破坏引擎）。
      */
     public static void setFoliageTrampleEnabled(boolean enabled) {
         GiantessStompFeedback.enableFoliageTrample = enabled;
         saveBoolean(ENABLE_FOLIAGE_TRAMPLE, enabled);
+        if (!enabled && GiantessDestructionEngine.destructionLevel == GiantessDestructionEngine.DestructionLevel.SOFT) {
+            setDestructionLevel(GiantessDestructionEngine.DestructionLevel.OFF);
+        } else if (enabled && GiantessDestructionEngine.destructionLevel == GiantessDestructionEngine.DestructionLevel.OFF) {
+            setDestructionLevel(GiantessDestructionEngine.DestructionLevel.SOFT);
+        }
     }
 
     /**
-     * 更新并持久化重踏地形压陷破坏开关。
+     * 更新并持久化重踏地形压陷破坏开关（同步分级破坏引擎）。
      */
     public static void setHeavyDestructionEnabled(boolean enabled) {
         GiantessStompFeedback.enableHeavyDestruction = enabled;
         saveBoolean(ENABLE_HEAVY_DESTRUCTION, enabled);
+        if (enabled && !GiantessDestructionEngine.destructionLevel.isAtLeast(
+                GiantessDestructionEngine.DestructionLevel.FOOTPRINT)) {
+            setDestructionLevel(GiantessDestructionEngine.DestructionLevel.FOOTPRINT);
+        } else if (!enabled && GiantessDestructionEngine.destructionLevel.isAtLeast(
+                GiantessDestructionEngine.DestructionLevel.FOOTPRINT)) {
+            setDestructionLevel(GiantessStompFeedback.enableFoliageTrample
+                    ? GiantessDestructionEngine.DestructionLevel.SOFT
+                    : GiantessDestructionEngine.DestructionLevel.OFF);
+        }
+    }
+
+    /**
+     * 更新并持久化分级分帧地形破坏等级（0=OFF, 1=SOFT, 2=FOOTPRINT, 3=COLLAPSE, 4=CATACLYSM）。
+     */
+    public static void setDestructionLevel(GiantessDestructionEngine.DestructionLevel level) {
+        GiantessDestructionEngine.DestructionLevel resolved =
+                level != null ? level : GiantessDestructionEngine.DestructionLevel.SOFT;
+        GiantessDestructionEngine.setDestructionLevel(resolved);
+        saveInt(DESTRUCTION_LEVEL, resolved.getLevel());
+        saveBoolean(ENABLE_FOLIAGE_TRAMPLE, GiantessStompFeedback.enableFoliageTrample);
+        saveBoolean(ENABLE_HEAVY_DESTRUCTION, GiantessStompFeedback.enableHeavyDestruction);
+    }
+
+    /**
+     * 更新并持久化分帧破坏队列每 tick 最大方块修改预算。
+     */
+    public static void setDestructionMaxBlocksPerTick(int budget) {
+        GiantessDestructionEngine.setMaxBlocksPerTick(budget);
+        saveInt(DESTRUCTION_MAX_BLOCKS_PER_TICK, GiantessDestructionEngine.maxBlocksPerTick);
+    }
+
+    /**
+     * 更新并持久化崩塌飞溅碎块实体开关。
+     */
+    public static void setDebrisEntitiesEnabled(boolean enabled) {
+        GiantessDestructionEngine.enableDebrisEntities = enabled;
+        saveBoolean(ENABLE_DEBRIS_ENTITIES, enabled);
+    }
+
+    /**
+     * 更新并持久化真实头骨视锥视觉系统开关。
+     */
+    public static void setVisionSystemEnabled(boolean enabled) {
+        GiantessVisionSystem.enabled = enabled;
+        saveBoolean(ENABLE_VISION_SYSTEM, enabled);
+    }
+
+    /**
+     * 更新并持久化落脚点实体避让全局模式。
+     */
+    public static void setFootstepAvoidanceMode(FootstepSafetyAvoidance.AvoidanceMode mode) {
+        FootstepSafetyAvoidance.AvoidanceMode resolved =
+                mode != null ? mode : FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS;
+        FootstepSafetyAvoidance.globalMode = resolved;
+        saveInt(FOOTSTEP_AVOIDANCE_MODE, resolved.getId());
     }
 
     /**
@@ -207,6 +308,13 @@ public class Config {
     }
 
     private static void saveBoolean(ForgeConfigSpec.BooleanValue entry, boolean value) {
+        if (SPEC.isLoaded()) {
+            entry.set(value);
+            SPEC.save();
+        }
+    }
+
+    private static void saveInt(ForgeConfigSpec.IntValue entry, int value) {
         if (SPEC.isLoaded()) {
             entry.set(value);
             SPEC.save();

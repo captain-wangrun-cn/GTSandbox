@@ -25,6 +25,7 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
@@ -53,10 +54,7 @@ public final class GiantessHorizonRenderer {
     public static volatile boolean enabled = true;
 
     private static final double MIN_RENDER_DIST = 64.0D;
-    private static final double MAX_RENDER_DIST = 2400.0D;
     private static final double MIN_RENDER_DIST_SQ = MIN_RENDER_DIST * MIN_RENDER_DIST;
-    private static final double MAX_RENDER_DIST_SQ = MAX_RENDER_DIST * MAX_RENDER_DIST;
-    private static final double EXTREME_FADE_START = 1800.0D;
     private static final double HAZE_DECAY_DISTANCE = 520.0D;
 
     // 3D 方向面微明暗系数（保留立体体积感，同时随距离空气透视自然淡化为剪影）
@@ -133,7 +131,9 @@ public final class GiantessHorizonRenderer {
             Vec3 targetPos = tracked.getInterpolatedPos(nowNs);
             Vec3 dir = targetPos.subtract(camPos);
             double distSq = dir.lengthSqr();
-            if (distSq < MIN_RENDER_DIST_SQ || distSq > MAX_RENDER_DIST_SQ) {
+            float scale = Math.max(0.5F, tracked.getInterpolatedScale(nowNs));
+            double maxRenderDist = ColossalTerrainSampler.getHorizonMaxRenderDist(scale);
+            if (distSq < MIN_RENDER_DIST_SQ || distSq > maxRenderDist * maxRenderDist) {
                 continue;
             }
 
@@ -153,8 +153,6 @@ public final class GiantessHorizonRenderer {
                     continue;
                 }
             }
-
-            float scale = Math.max(0.5F, tracked.getInterpolatedScale(nowNs));
 
             // 2. 保守视锥背面剔除（留足 2.5 * scale 余量，确保高 FOV 边缘巨像永不被误裁）
             double centerX = dir.x;
@@ -245,12 +243,15 @@ public final class GiantessHorizonRenderer {
 
                 float drawScale = (float) (scale * projFactor);
 
-                // 4. 指数级大气空气透视雾化与超远距柔和消融
-                float haze = Mth.clamp((float) (1.0D - Math.exp(-dist / HAZE_DECAY_DISTANCE)), 0.18F, 0.84F);
+                // 4. 指数级大气空气透视雾化与超远距柔和消融（随 100x~500x 最大地平线视距动态延展）
+                double maxRenderDist = ColossalTerrainSampler.getHorizonMaxRenderDist(scale);
+                double fadeStart = maxRenderDist * 0.75D;
+                double hazeDecay = scale > 100.0F ? HAZE_DECAY_DISTANCE * (1.0D + (scale - 100.0F) / 400.0D) : HAZE_DECAY_DISTANCE;
+                float haze = Mth.clamp((float) (1.0D - Math.exp(-dist / hazeDecay)), 0.18F, 0.84F);
                 float alpha = 1.0F;
-                if (dist > EXTREME_FADE_START) {
+                if (dist > fadeStart) {
                     float fadeT = (float) Mth.clamp(
-                            (dist - EXTREME_FADE_START) / (MAX_RENDER_DIST - EXTREME_FADE_START),
+                            (dist - fadeStart) / Math.max(1.0D, maxRenderDist - fadeStart),
                             0.0D, 1.0D);
                     alpha = Mth.lerp(fadeT, 1.0F, 0.28F);
                 }

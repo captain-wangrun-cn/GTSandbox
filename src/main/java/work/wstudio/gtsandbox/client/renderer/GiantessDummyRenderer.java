@@ -47,4 +47,11 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
         super.preRender(poseStack, animatable, model, bufferSource, buffer, isReRender,
                 partialTick, packedLight, packedOverlay, red, green, blue, alpha);
     }
+
+    @Override
+    public void render(GiantessDummyEntity entity, float entityYaw, float partialTick,
+                       PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        int safeLight = ColossalRenderHelper.computeColossalPackedLight(entity, packedLight);
+        super.render(entity, entityYaw, partialTick, poseStack, bufferSource, safeLight);
+    }
 }

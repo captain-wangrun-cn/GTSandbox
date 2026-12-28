@@ -21,12 +21,15 @@ import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.client.fx.GiantessCameraShakeHandler;
 import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
 import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
+import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 import work.wstudio.gtsandbox.network.GiantessSummary;
 import work.wstudio.gtsandbox.network.ModNetwork;
+import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.ArrayList;
@@ -63,11 +66,13 @@ public class GiantessControlScreen extends Screen {
     private static final int MIN_ITEMS_PER_PAGE = 4;
     private static final long DELETE_CONFIRM_TIMEOUT_MS = 5000L;    // 删除二次确认自动复位时间
 
-    private static final float[] SCALE_PRESETS = {1.5F, 5.0F, 10.0F, 25.0F, 50.0F, 100.0F};
+    private static final float[] SCALE_PRESETS = {1.5F, 10.0F, 50.0F, 100.0F, 250.0F, 500.0F};
     private static final float[] SOUND_PRESETS = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F, 5.0F};
     private static final float[] SHAKE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 2.5F, 3.0F};
     private static final float[] DAMAGE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 3.0F, 5.0F};
     private static final String[] SHORT_POSTURE_NAMES = {"站立", "坐下", "单膝", "趴下", "猫睡"};
+    private static final String[] SHORT_AVOID_NAMES = {"谨慎", "友方", "放开"};
+    private static final String[] SHORT_DESTROY_NAMES = {"关闭", "植被", "脚印", "崩塌", "天裂"};
 
     private List<GiantessSummary> summaries = new ArrayList<>();
     @Nullable
@@ -75,6 +80,10 @@ public class GiantessControlScreen extends Screen {
     private int quickMode;
     private boolean throwFallDamage;
     private StompDamageRules.Snapshot stompRules;
+    private boolean visionEnabled = true;
+    private int avoidanceModeId = FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId();
+    private int destructionLevelId = GiantessDestructionEngine.DestructionLevel.SOFT.getLevel();
+    private boolean protectBuildings = true;
     private int activePage = PAGE_MAIN;
     private int listPage = 0;
     private boolean confirmDelete = false;
@@ -161,24 +170,36 @@ public class GiantessControlScreen extends Screen {
 
     public GiantessControlScreen(List<GiantessSummary> summaries, @Nullable UUID selectedUuid,
                                  int quickMode, boolean throwFallDamage,
-                                 StompDamageRules.Snapshot stompRules) {
+                                 StompDamageRules.Snapshot stompRules,
+                                 boolean visionEnabled, int avoidanceModeId,
+                                 int destructionLevelId, boolean protectBuildings) {
         super(Component.literal("巨大娘控制终端"));
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
         this.quickMode = Math.floorMod(quickMode, GiantessControllerItem.MODE_COUNT);
         this.throwFallDamage = throwFallDamage;
         this.stompRules = stompRules;
+        this.visionEnabled = visionEnabled;
+        this.avoidanceModeId = avoidanceModeId;
+        this.destructionLevelId = destructionLevelId;
+        this.protectBuildings = protectBuildings;
         this.ensureValidSelection();
     }
 
     public void updateSnapshot(List<GiantessSummary> summaries, @Nullable UUID selectedUuid,
                                int quickMode, boolean throwFallDamage,
-                               StompDamageRules.Snapshot stompRules) {
+                               StompDamageRules.Snapshot stompRules,
+                               boolean visionEnabled, int avoidanceModeId,
+                               int destructionLevelId, boolean protectBuildings) {
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
         this.quickMode = Math.floorMod(quickMode, GiantessControllerItem.MODE_COUNT);
         this.throwFallDamage = throwFallDamage;
         this.stompRules = stompRules;
+        this.visionEnabled = visionEnabled;
+        this.avoidanceModeId = avoidanceModeId;
+        this.destructionLevelId = destructionLevelId;
+        this.protectBuildings = protectBuildings;
         this.clearDeleteConfirm();
         this.ensureValidSelection();
 
@@ -620,7 +641,7 @@ public class GiantessControlScreen extends Screen {
                 Tooltip.create(Component.empty()
                         .append(SilverKeyIcons.text("缩小体型：点击 -2 / "))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.WHITE))
-                        .append(SilverKeyIcons.text(" -10 / "))
+                        .append(SilverKeyIcons.text(" -10（≥100x 时 -50） / "))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_CTRL, ChatFormatting.WHITE))
                         .append(SilverKeyIcons.text(" -0.5")))
         );
@@ -633,9 +654,9 @@ public class GiantessControlScreen extends Screen {
                 btn -> this.adjustScale(selected, 1.0F),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("放大体型：点击 +2 / "))
+                        .append(SilverKeyIcons.text("放大体型（上限 500x）：点击 +2 / "))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.WHITE))
-                        .append(SilverKeyIcons.text(" +10 / "))
+                        .append(SilverKeyIcons.text(" +10（≥100x 时 +50） / "))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_CTRL, ChatFormatting.WHITE))
                         .append(SilverKeyIcons.text(" +0.5")))
         );
@@ -678,18 +699,30 @@ public class GiantessControlScreen extends Screen {
         this.quickModeButton = modeBtn;
         this.addRenderableWidget(modeBtn);
 
+        int ruleHalfW = (lInnerW - gap) / 2;
         ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
-        Component fallLabel = UiIcons.buttonLabel(this.font, lInnerW,
+        Component fallLabel = UiIcons.buttonLabel(this.font, ruleHalfW,
                 UiIcons.FALL_DMG, fallColor,
-                this.throwFallDamage ? "投掷摔落伤害：开" : "投掷摔落伤害：关", fallColor);
+                this.throwFallDamage ? "摔伤:开" : "摔伤:关", fallColor);
         this.addRenderableWidget(TerminalButton.of(
-                lInnerX, fallY, lInnerW, trRowH,
+                lInnerX, fallY, ruleHalfW, trRowH,
                 fallLabel,
                 btn -> this.toggleThrowFallDamage(),
                 this.throwFallDamage ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE,
                 Tooltip.create(Component.literal(this.throwFallDamage
-                        ? "靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
-                        : "被巨大娘抛飞落地不受摔落伤害"))
+                        ? "投掷摔落伤害：开\n靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
+                        : "投掷摔落伤害：关\n被巨大娘抛飞落地不受摔落伤害"))
+        ));
+
+        ChatFormatting visColor = this.visionEnabled ? ChatFormatting.AQUA : ChatFormatting.GRAY;
+        this.addRenderableWidget(TerminalButton.of(
+                lInnerX + ruleHalfW + gap, fallY, lInnerW - ruleHalfW - gap, trRowH,
+                SilverKeyIcons.text(this.visionEnabled ? "真视觉:开" : "真视觉:关", visColor),
+                btn -> this.toggleVisionSystem(),
+                this.visionEnabled ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION,
+                Tooltip.create(Component.literal(this.visionEnabled
+                        ? "真实头骨视锥视觉：开启\n必须转头看见目标，支持地形遮挡与短期记忆（F3+B 可见视锥线框）"
+                        : "真实头骨视锥视觉：关闭\n回退原版全图雷达注视模式"))
         ));
 
         // --- 左列卡片 2：姿态与步伐（步伐 1 行 + 姿态 2 行） ---
@@ -820,13 +853,14 @@ public class GiantessControlScreen extends Screen {
                                 + GiantessModelCatalog.getExternalModelCount() + " 个"))
         ));
 
-        // --- 右列卡片 1：数值设置（脚步声 / 镜头晃动 / 踩踏伤害 集中管理） ---
+        // --- 右列卡片 1：数值设置（脚步声 / 镜头晃动 / 踩踏伤害 / 避让与破坏规则） ---
         int r1Header = this.setR1H < 72 ? 12 : 16;
-        int r1Gap = this.setR1H >= 100 ? 6 : 4;
-        int r1RowH = Math.max(15, Math.min(22, (this.setR1H - r1Header - r1Gap * 2 - 6) / 3));
+        int r1Gap = this.setR1H >= 106 ? 4 : 3;
+        int r1RowH = Math.max(14, Math.min(20, (this.setR1H - r1Header - r1Gap * 3 - 5) / 4));
         int soundRowY = this.setR1Y + r1Header;
         int shakeRowY = soundRowY + r1RowH + r1Gap;
         int damageRowY = shakeRowY + r1RowH + r1Gap;
+        int sandboxRowY = damageRowY + r1RowH + r1Gap;
 
         // 1. 脚步声音倍率（随选定实体）
         float soundMult = hasSelection ? selected.soundScale() : 0.0F;
@@ -889,6 +923,65 @@ public class GiantessControlScreen extends Screen {
                 () -> this.adjustStompDamage(1.0F)
         );
 
+        // 4. P1 沙盒规则三联一键开关：落脚避让模式 / 5 级分帧地形破坏 / 建筑保护
+        int sbGap = 2;
+        int sbW = (rInnerW - sbGap * 2) / 3;
+        FootstepSafetyAvoidance.AvoidanceMode avoidMode =
+                FootstepSafetyAvoidance.AvoidanceMode.byId(this.avoidanceModeId);
+        ChatFormatting avoidColor = switch (avoidMode) {
+            case CAUTIOUS -> ChatFormatting.GREEN;
+            case ALLY_ONLY -> ChatFormatting.AQUA;
+            case UNCONSCIOUS -> ChatFormatting.GOLD;
+        };
+        this.addRenderableWidget(TerminalButton.of(
+                rInnerX, sandboxRowY, sbW, r1RowH,
+                SilverKeyIcons.text("避:" + SHORT_AVOID_NAMES[avoidMode.getId()], avoidColor),
+                btn -> this.cycleAvoidanceMode(),
+                avoidMode == FootstepSafetyAvoidance.AvoidanceMode.UNCONSCIOUS
+                        ? TerminalButton.Variant.ACCENT_GOLD
+                        : TerminalButton.Variant.OPTION_ACTIVE,
+                Tooltip.create(Component.literal(
+                        "落脚点实体避让：" + avoidMode.getDisplayName()
+                                + "\n" + avoidMode.getDescription()
+                                + "\n点击循环切换（谨慎 / 仅避友方 / 无意识放开）"))
+        ));
+
+        GiantessDestructionEngine.DestructionLevel destrLevel =
+                GiantessDestructionEngine.DestructionLevel.byLevel(this.destructionLevelId);
+        ChatFormatting destrColor = switch (destrLevel) {
+            case OFF -> ChatFormatting.GRAY;
+            case SOFT -> ChatFormatting.GREEN;
+            case FOOTPRINT -> ChatFormatting.YELLOW;
+            case COLLAPSE -> ChatFormatting.GOLD;
+            case CATACLYSM -> ChatFormatting.RED;
+        };
+        TerminalButton.Variant destrVariant = destrLevel.isAtLeast(GiantessDestructionEngine.DestructionLevel.COLLAPSE)
+                ? TerminalButton.Variant.DANGER
+                : (destrLevel == GiantessDestructionEngine.DestructionLevel.OFF
+                        ? TerminalButton.Variant.OPTION
+                        : TerminalButton.Variant.ACCENT_GOLD);
+        this.addRenderableWidget(TerminalButton.of(
+                rInnerX + sbW + sbGap, sandboxRowY, sbW, r1RowH,
+                SilverKeyIcons.text("破:" + SHORT_DESTROY_NAMES[destrLevel.getLevel()], destrColor),
+                btn -> this.cycleDestructionLevel(),
+                destrVariant,
+                Tooltip.create(Component.literal(
+                        "分帧地形破坏：" + destrLevel.getDisplayName()
+                                + "\n" + destrLevel.getDescription()
+                                + "\n点击循环切换 5 档（关闭/植被/真实脚印/崩塌/天崩地裂）"))
+        ));
+
+        ChatFormatting protColor = this.protectBuildings ? ChatFormatting.GREEN : ChatFormatting.RED;
+        this.addRenderableWidget(TerminalButton.of(
+                rInnerX + (sbW + sbGap) * 2, sandboxRowY, rInnerW - (sbW + sbGap) * 2, r1RowH,
+                SilverKeyIcons.text(this.protectBuildings ? "护建:开" : "护建:关", protColor),
+                btn -> this.toggleProtectBuildings(),
+                this.protectBuildings ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.DANGER,
+                Tooltip.create(Component.literal(this.protectBuildings
+                        ? "人工建筑保护：开启\n即使开启崩塌或天崩地裂，也绝不误拆村庄与玩家建筑"
+                        : "人工建筑保护：关闭\n崩塌/天崩地裂模式下将允许拆毁沿途建筑！"))
+        ));
+
         // --- 右列卡片 2：危险操作（独立红框隔离，防止误触） ---
         int r2Header = this.setR2H < 44 ? 12 : 16;
         int delH = Math.max(16, Math.min(22, this.setR2H - r2Header - 8));
@@ -932,7 +1025,8 @@ public class GiantessControlScreen extends Screen {
         if (selected == null) {
             return;
         }
-        float step = hasShiftDown() ? 10.0F : (hasControlDown() ? 0.5F : 2.0F);
+        float shiftStep = selected.scale() >= 100.0F ? 50.0F : 10.0F;
+        float step = hasShiftDown() ? shiftStep : (hasControlDown() ? 0.5F : 2.0F);
         float nextScale = Mth.clamp(
                 selected.scale() + direction * step,
                 GiantessDummyEntity.MIN_SCALE,
@@ -1064,6 +1158,41 @@ public class GiantessControlScreen extends Screen {
         this.clearDeleteConfirm();
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
                 this.selectedUuid, ModNetwork.ACTION_TOGGLE_THROW_FALL_DAMAGE, 0.0F, true));
+        this.rebuildWidgets();
+    }
+
+    private void toggleVisionSystem() {
+        this.visionEnabled = !this.visionEnabled;
+        GiantessVisionSystem.enabled = this.visionEnabled;
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_TOGGLE_VISION, 0.0F, true));
+        this.rebuildWidgets();
+    }
+
+    private void cycleAvoidanceMode() {
+        int nextId = (this.avoidanceModeId + 1) % FootstepSafetyAvoidance.AvoidanceMode.VALUES.length;
+        this.avoidanceModeId = nextId;
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_SET_AVOIDANCE_MODE, nextId, true));
+        this.rebuildWidgets();
+    }
+
+    private void cycleDestructionLevel() {
+        int nextId = (this.destructionLevelId + 1) % GiantessDestructionEngine.DestructionLevel.VALUES.length;
+        this.destructionLevelId = nextId;
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_SET_DESTRUCTION_LEVEL, nextId, true));
+        this.rebuildWidgets();
+    }
+
+    private void toggleProtectBuildings() {
+        this.protectBuildings = !this.protectBuildings;
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_TOGGLE_PROTECT_BUILDINGS, 0.0F, true));
         this.rebuildWidgets();
     }
 

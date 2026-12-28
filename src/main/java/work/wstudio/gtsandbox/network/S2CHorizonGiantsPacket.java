@@ -28,7 +28,7 @@ public record S2CHorizonGiantsPacket(List<HorizonGiantSnapshot> giants) {
 
     private static final float YAW_TO_SHORT = 32767.0F / 180.0F;
     private static final float SHORT_TO_YAW = 180.0F / 32767.0F;
-    private static final float SCALE_QUANT = 100.0F;
+    private static final float SCALE_QUANT = 50.0F; // 精度 0.02，无符号 short 可覆盖至 1310.7x（完整支持 500x 破云泰坦）
     private static final float SWING_RAD_QUANT = 4096.0F;
     private static final float PITCH_DEG_QUANT = 100.0F;
 
@@ -65,7 +65,7 @@ public record S2CHorizonGiantsPacket(List<HorizonGiantSnapshot> giants) {
             float wrappedYaw = Mth.wrapDegrees(this.bodyYawDeg);
             buf.writeShort(Mth.clamp(Math.round(wrappedYaw * YAW_TO_SHORT), Short.MIN_VALUE, Short.MAX_VALUE));
 
-            buf.writeShort(Mth.clamp(Math.round(this.scale * SCALE_QUANT), 0, Short.MAX_VALUE));
+            buf.writeShort(Mth.clamp(Math.round(this.scale * SCALE_QUANT), 0, 65535));
 
             if (GiantessDummyEntity.MODEL_DUMMY.equals(this.modelPreset)) {
                 buf.writeByte(PRESET_ID_DUMMY);
@@ -89,7 +89,7 @@ public record S2CHorizonGiantsPacket(List<HorizonGiantSnapshot> giants) {
             double z = buf.readDouble();
 
             float bodyYawDeg = buf.readShort() * SHORT_TO_YAW;
-            float scale = Math.max(0.1F, buf.readShort() / SCALE_QUANT);
+            float scale = Math.max(0.1F, buf.readUnsignedShort() / SCALE_QUANT);
 
             int presetId = buf.readUnsignedByte();
             String modelPreset = switch (presetId) {

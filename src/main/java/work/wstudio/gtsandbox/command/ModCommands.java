@@ -2,6 +2,7 @@ package work.wstudio.gtsandbox.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
@@ -18,8 +19,11 @@ import net.minecraftforge.fml.common.Mod;
 
 import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.Comparator;
@@ -29,11 +33,14 @@ import java.util.function.BiFunction;
 
 /**
  * 调试与躯体测试指令：
- * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（1.5 ~ 100，即 3 格 ～ 200 格高）
+ * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（1.5 ~ 500，即 3 格 ～ 1000 格破云泰坦高）
  * - /gtsandbox sound [倍率] 查询或调整脚步声传播与音量倍率（默认 1.0，范围 0.0 ~ 5.0，0 为静音）
  * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（宏观粗网格寻路 + 涉水跨坡）
- * - /gtsandbox goto         让巨大娘大步走到你准星瞄准的位置（最长 240 格，便于上帝视角观察翻山跨海）
- * - /gtsandbox rush         下达压迫感大步奔袭指令（最长 320 格）
+ * - /gtsandbox goto         让巨大娘大步走到你准星瞄准的位置（最长 600 格，便于上帝视角观察翻山跨海）
+ * - /gtsandbox rush         下达压迫感大步奔袭指令（最长 800 格）
+ * - /gtsandbox vision       开关真实头骨视锥视觉或查询当前视野/记忆实况
+ * - /gtsandbox avoid        切换落脚点实体避让模式（cautious / ally / unconscious）
+ * - /gtsandbox destroy      配置 5 级分帧地形破坏与真实脚印引擎（off/soft/footprint/collapse/cataclysm/budget/debris）
  * - /gtsandbox climb        尝试让巨大娘向附近高处台沿/坑沿执行双手撑地攀爬脱困
  * - /gtsandbox grab         让附近最近的巨大娘伸手抓起你
  * - /gtsandbox release      让巨大娘温柔把你放回地面
@@ -42,8 +49,8 @@ import java.util.function.BiFunction;
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public class ModCommands {
 
-    private static final double SEARCH_RADIUS = 320.0D;             // 查找最近巨大娘的半径（格）
-    private static final String MSG_NO_GIANTESS = "附近 320 格内没有巨大娘实体";
+    private static final double SEARCH_RADIUS = 1500.0D;             // 查找最近巨大娘的半径（兼容 500x 远眺观景）
+    private static final String MSG_NO_GIANTESS = "附近 1500 格内没有巨大娘实体";
 
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
@@ -103,7 +110,7 @@ public class ModCommands {
                         })))
                 .then(Commands.literal("goto").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
-                            HitResult hit = player.pick(240.0D, 0.0F, false);
+                            HitResult hit = player.pick(600.0D, 0.0F, false);
                             Vec3 dest = hit.getLocation();
                             giantess.setCommandGotoTarget(dest);
                             ctx.getSource().sendSuccess(() -> Component.literal(
@@ -113,7 +120,7 @@ public class ModCommands {
                         })))
                 .then(Commands.literal("rush").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
-                            HitResult hit = player.pick(320.0D, 0.0F, false);
+                            HitResult hit = player.pick(800.0D, 0.0F, false);
                             Vec3 dest = hit.getLocation();
                             giantess.setCommandRushTarget(dest);
                             ctx.getSource().sendSuccess(() -> Component.literal(String.format(
@@ -174,6 +181,83 @@ public class ModCommands {
                                         .executes(ctx -> toggleFx(ctx.getSource(), "protect", true)))
                                 .then(Commands.literal("off")
                                         .executes(ctx -> toggleFx(ctx.getSource(), "protect", false)))))
+                .then(Commands.literal("vision")
+                        .executes(ctx -> executeOnNearest(ctx.getSource(), (player, giantess) -> {
+                            GiantessVisionSystem vs = giantess.getVisionSystem();
+                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
+                                    "§b[GTSandbox][视觉] 状态：%s | 当前可见实体：%d | 记忆实体：%d | 主人可见：%s",
+                                    GiantessVisionSystem.enabled ? "§a开启（真实头骨视锥）" : "§7关闭",
+                                    vs.getVisibleEntities().size(),
+                                    vs.getRememberedEntities().size(),
+                                    vs.isOwnerVisible() ? "§a是" : (vs.isOwnerRecentlyLost() ? "§e刚丢失在找你" : "§7否"))), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("on").executes(ctx -> {
+                            Config.setVisionSystemEnabled(true);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§a[GTSandbox][视觉] 真实头骨视锥视觉已开启（F3+B 可查看梯台视锥线框）"), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("off").executes(ctx -> {
+                            Config.setVisionSystemEnabled(false);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§7[GTSandbox][视觉] 真实视觉已关闭（回退旧全图雷达注视）"), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("avoid")
+                        .executes(ctx -> {
+                            FootstepSafetyAvoidance.AvoidanceMode cur = FootstepSafetyAvoidance.globalMode;
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§b[GTSandbox][避让] 当前模式：" + cur.getDisplayName()
+                                            + " §7（" + cur.getDescription() + "）"), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("cautious").executes(ctx -> setAvoidCmd(
+                                ctx.getSource(), FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS)))
+                        .then(Commands.literal("ally").executes(ctx -> setAvoidCmd(
+                                ctx.getSource(), FootstepSafetyAvoidance.AvoidanceMode.ALLY_ONLY)))
+                        .then(Commands.literal("unconscious").executes(ctx -> setAvoidCmd(
+                                ctx.getSource(), FootstepSafetyAvoidance.AvoidanceMode.UNCONSCIOUS))))
+                .then(Commands.literal("destroy")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§6[GTSandbox][破坏] " + GiantessDestructionEngine.formatSummary()), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("off").executes(ctx -> setDestroyLevelCmd(
+                                ctx.getSource(), GiantessDestructionEngine.DestructionLevel.OFF)))
+                        .then(Commands.literal("soft").executes(ctx -> setDestroyLevelCmd(
+                                ctx.getSource(), GiantessDestructionEngine.DestructionLevel.SOFT)))
+                        .then(Commands.literal("footprint").executes(ctx -> setDestroyLevelCmd(
+                                ctx.getSource(), GiantessDestructionEngine.DestructionLevel.FOOTPRINT)))
+                        .then(Commands.literal("collapse").executes(ctx -> setDestroyLevelCmd(
+                                ctx.getSource(), GiantessDestructionEngine.DestructionLevel.COLLAPSE)))
+                        .then(Commands.literal("cataclysm").executes(ctx -> setDestroyLevelCmd(
+                                ctx.getSource(), GiantessDestructionEngine.DestructionLevel.CATACLYSM)))
+                        .then(Commands.literal("budget")
+                                .then(Commands.argument("blocksPerTick", IntegerArgumentType.integer(
+                                        GiantessDestructionEngine.MIN_BLOCKS_PER_TICK,
+                                        GiantessDestructionEngine.MAX_BLOCKS_PER_TICK))
+                                        .executes(ctx -> {
+                                            int budget = IntegerArgumentType.getInteger(ctx, "blocksPerTick");
+                                            Config.setDestructionMaxBlocksPerTick(budget);
+                                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
+                                                    "§6[GTSandbox][破坏] 每 tick 分帧破坏预算已设为 %d 格", budget)), false);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("debris")
+                                .then(Commands.literal("on").executes(ctx -> {
+                                    Config.setDebrisEntitiesEnabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§6[GTSandbox][破坏] 崩塌飞溅碎块已开启"), false);
+                                    return 1;
+                                }))
+                                .then(Commands.literal("off").executes(ctx -> {
+                                    Config.setDebrisEntitiesEnabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§7[GTSandbox][破坏] 崩塌飞溅碎块已关闭"), false);
+                                    return 1;
+                                }))))
                 .then(Commands.literal("stomp")
                         .executes(ctx -> {
                             ctx.getSource().sendSuccess(() -> Component.literal(
@@ -385,6 +469,25 @@ public class ModCommands {
         Config.setStompDamageEnabled(on);
         source.sendSuccess(() -> Component.literal(
                 "§b[GTSandbox] 踩踏伤害总开关已" + (on ? "§c开启" : "§a关闭（全部免伤）")), false);
+        return 1;
+    }
+
+    private static int setAvoidCmd(CommandSourceStack source, FootstepSafetyAvoidance.AvoidanceMode mode) {
+        Config.setFootstepAvoidanceMode(mode);
+        source.sendSuccess(() -> Component.literal(
+                "§b[GTSandbox][避让] 落脚点实体避让已设为：" + mode.getDisplayName()
+                        + " §7（" + mode.getDescription() + "）"), false);
+        return 1;
+    }
+
+    private static int setDestroyLevelCmd(
+            CommandSourceStack source,
+            GiantessDestructionEngine.DestructionLevel level
+    ) {
+        Config.setDestructionLevel(level);
+        source.sendSuccess(() -> Component.literal(
+                "§6[GTSandbox][破坏] 地形破坏等级已设为：" + level.getDisplayName()
+                        + " §7（" + level.getDescription() + "）"), false);
         return 1;
     }
 

@@ -21,10 +21,14 @@ import org.jetbrains.annotations.Nullable;
 import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.ClientPacketHandler;
+import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
+import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
+import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.ArrayList;
@@ -77,6 +81,10 @@ public final class ModNetwork {
     public static final int ACTION_TOGGLE_STOMP_OTHER_PLAYERS = 25;
     public static final int ACTION_CLAIM_OWNER = 26;
     public static final int ACTION_SET_STOMP_DAMAGE_MULTIPLIER = 27;
+    public static final int ACTION_TOGGLE_VISION = 28;
+    public static final int ACTION_SET_AVOIDANCE_MODE = 29;
+    public static final int ACTION_SET_DESTRUCTION_LEVEL = 30;
+    public static final int ACTION_TOGGLE_PROTECT_BUILDINGS = 31;
 
     private static int nextPacketId = 0;
 
@@ -234,7 +242,11 @@ public final class ModNetwork {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new S2CGiantessListPacket(summaries, selected, quickMode, openGui,
                         GiantessDummyEntity.enableThrowFallDamage,
-                        StompDamageRules.snapshot()));
+                        StompDamageRules.snapshot(),
+                        GiantessVisionSystem.enabled,
+                        FootstepSafetyAvoidance.globalMode.getId(),
+                        GiantessDestructionEngine.destructionLevel.getLevel(),
+                        GiantessStompFeedback.protectBuildings));
     }
 
     public static ItemStack findHeldController(ServerPlayer player) {
@@ -292,7 +304,11 @@ public final class ModNetwork {
             int quickMode,
             boolean openGui,
             boolean throwFallDamage,
-            StompDamageRules.Snapshot stompRules
+            StompDamageRules.Snapshot stompRules,
+            boolean visionEnabled,
+            int avoidanceModeId,
+            int destructionLevelId,
+            boolean protectBuildings
     ) {
         public static void encode(S2CGiantessListPacket msg, FriendlyByteBuf buf) {
             buf.writeVarInt(msg.summaries.size());
@@ -307,6 +323,10 @@ public final class ModNetwork {
             buf.writeBoolean(msg.openGui);
             buf.writeBoolean(msg.throwFallDamage);
             msg.stompRules.write(buf);
+            buf.writeBoolean(msg.visionEnabled);
+            buf.writeVarInt(msg.avoidanceModeId);
+            buf.writeVarInt(msg.destructionLevelId);
+            buf.writeBoolean(msg.protectBuildings);
         }
 
         public static S2CGiantessListPacket decode(FriendlyByteBuf buf) {
@@ -320,7 +340,12 @@ public final class ModNetwork {
             boolean open = buf.readBoolean();
             boolean fallDamage = buf.readBoolean();
             StompDamageRules.Snapshot stomp = StompDamageRules.Snapshot.read(buf);
-            return new S2CGiantessListPacket(list, sel, mode, open, fallDamage, stomp);
+            boolean vision = buf.readBoolean();
+            int avoidId = buf.readVarInt();
+            int destrId = buf.readVarInt();
+            boolean protect = buf.readBoolean();
+            return new S2CGiantessListPacket(list, sel, mode, open, fallDamage, stomp,
+                    vision, avoidId, destrId, protect);
         }
 
         public static void handle(S2CGiantessListPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -396,6 +421,10 @@ public final class ModNetwork {
                     return;
                 }
 
+                if (handleSandboxRuleAction(player, msg.actionId, msg.floatValue, msg.refreshGui)) {
+                    return;
+                }
+
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
                     player.displayClientMessage(Component.literal("§c[控制终端] 指定的巨人实体不存在或已被卸载"), true);
@@ -445,7 +474,7 @@ public final class ModNetwork {
                                 target.getFootstepSoundScale(), target.getFootstepHearingRadiusBlocks())), true);
                     }
                     case ACTION_GOTO_LOOK -> {
-                        HitResult hit = player.pick(240.0D, 0.0F, false);
+                        HitResult hit = player.pick(600.0D, 0.0F, false);
                         Vec3 dest = hit.getLocation();
                         target.setCommandGotoTarget(dest);
                         player.displayClientMessage(Component.literal(String.format(
@@ -519,7 +548,7 @@ public final class ModNetwork {
                                         + GiantessDummyEntity.getPaceModeDisplayName(target.getPaceMode())), true);
                     }
                     case ACTION_RUSH_LOOK -> {
-                        HitResult hit = player.pick(320.0D, 0.0F, false);
+                        HitResult hit = player.pick(800.0D, 0.0F, false);
                         Vec3 dest = hit.getLocation();
                         target.setCommandRushTarget(dest);
                         player.displayClientMessage(Component.literal(String.format(
@@ -568,6 +597,43 @@ public final class ModNetwork {
                     return false;
                 }
                 Config.setStompDamageCategory(category, !StompDamageRules.isCategoryEnabled(category));
+            }
+            if (refreshGui) {
+                sendGiantessListTo(player, false);
+            }
+            return true;
+        }
+
+        private static boolean handleSandboxRuleAction(ServerPlayer player, int actionId,
+                                                       float floatValue, boolean refreshGui) {
+            if (actionId == ACTION_TOGGLE_VISION) {
+                boolean next = !GiantessVisionSystem.enabled;
+                Config.setVisionSystemEnabled(next);
+                player.displayClientMessage(Component.literal(next
+                        ? "§a[控制终端] 真实头骨视锥视觉已开启（需转头看到目标，支持 LOS 遮挡与短期记忆）"
+                        : "§7[控制终端] 真实视觉已关闭（回退原版全图雷达注视）"), true);
+            } else if (actionId == ACTION_SET_AVOIDANCE_MODE) {
+                FootstepSafetyAvoidance.AvoidanceMode next =
+                        FootstepSafetyAvoidance.AvoidanceMode.byId(Math.round(floatValue));
+                Config.setFootstepAvoidanceMode(next);
+                player.displayClientMessage(Component.literal(
+                        "§b[控制终端] 落脚避让模式已切换为：" + next.getDisplayName()
+                                + " §7（" + next.getDescription() + "）"), true);
+            } else if (actionId == ACTION_SET_DESTRUCTION_LEVEL) {
+                GiantessDestructionEngine.DestructionLevel next =
+                        GiantessDestructionEngine.DestructionLevel.byLevel(Math.round(floatValue));
+                Config.setDestructionLevel(next);
+                player.displayClientMessage(Component.literal(
+                        "§6[控制终端] 地形破坏等级已切换为：" + next.getDisplayName()
+                                + " §7（" + next.getDescription() + "）"), true);
+            } else if (actionId == ACTION_TOGGLE_PROTECT_BUILDINGS) {
+                boolean next = !GiantessStompFeedback.protectBuildings;
+                Config.setProtectBuildings(next);
+                player.displayClientMessage(Component.literal(next
+                        ? "§a[控制终端] 人工建筑严格保护已开启（村庄与人造建筑不受破坏）"
+                        : "§c[控制终端] 人工建筑保护已关闭（崩塌/天崩地裂将拆毁沿途建筑！）"), true);
+            } else {
+                return false;
             }
             if (refreshGui) {
                 sendGiantessListTo(player, false);

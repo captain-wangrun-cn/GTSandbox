@@ -261,11 +261,17 @@ public class GiantessMacroLocomotion {
         float desiredYaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
         this.lastDesiredYaw = desiredYaw;
 
-        double lookAheadDist = Mth.clamp(scale * 0.36D, 2.5D, 20.0D);
-        // 巨人单步可稳健跨下的落差（50x 可自然迈下 28~35 格阶梯，远低于 75 格安全免摔高度）
+        double lookAheadDist = ColossalTerrainSampler.isColossal(scale)
+                ? Mth.clamp(scale * 0.36D, 20.0D, 160.0D)
+                : Mth.clamp(scale * 0.36D, 2.5D, 20.0D);
+        // 巨人单步可稳健跨下的落差（50x 可自然迈下 28~35 格阶梯，500x 可平稳跨越整片丘陵起伏）
         double easyDrop = maxClimb * 0.90D;
-        double maxStepDown = Mth.clamp(scale * 0.72D, 4.0D, 36.0D);
-        double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
+        double maxStepDown = ColossalTerrainSampler.isColossal(scale)
+                ? Mth.clamp(scale * 0.72D, 36.0D, 240.0D)
+                : Mth.clamp(scale * 0.72D, 4.0D, 36.0D);
+        double maxWadeDepth = ColossalTerrainSampler.isColossal(scale)
+                ? Mth.clamp(scale * 0.85D, 45.0D, 260.0D)
+                : Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
 
         FootprintEval curEval = evaluateFootprint(level, pos.x, pos.z, pos.y, scale, maxClimb, 0.0D, 0.0D);
         double curGroundY = curEval.groundY();
@@ -446,9 +452,9 @@ public class GiantessMacroLocomotion {
             this.effectiveRunStyle = GiantessDummyEntity.PACE_WALK;
         }
 
-        // 体型越大保持合理厚重节拍：B 类约 1.65x 轻快直立跑，A 类约 2.25x 压迫感大步奔袭
-        double walkBaseSpeed = 0.095D * Math.pow(scale, 0.60D) * speedMultiplier;
-        walkBaseSpeed = Mth.clamp(walkBaseSpeed, 0.11D, 1.25D);
+        // 体型越大保持合理厚重节拍：B 类约 1.65x 轻快直立跑，A 类约 2.25x 压迫感大步奔袭（兼容 500x 次线性巨步）
+        double walkBaseSpeed = ColossalTerrainSampler.getMaxSpeedForScale(scale) * speedMultiplier;
+        walkBaseSpeed = Mth.clamp(walkBaseSpeed, 0.11D, 3.20D);
         double styleSpeedMul = this.effectiveRunStyle == GiantessDummyEntity.PACE_STRIDE_RUN
                 ? 2.25D
                 : (this.effectiveRunStyle == GiantessDummyEntity.PACE_JOG ? 1.65D : 1.0D);
@@ -456,7 +462,7 @@ public class GiantessMacroLocomotion {
         // 较陡上坡时适度压稳水平步速，既展现巨体型沉重上坡感，也保证高度平滑追踪始终紧贴坡面不陷地
         double uphillPaceMul = Mth.clamp(1.0D - Math.max(0.0F, this.smoothedForwardSlope - 0.25F) * 0.45D, 0.68D, 1.0D);
         targetSpeed *= uphillPaceMul;
-        targetSpeed = Mth.clamp(targetSpeed, 0.11D, 2.75D);
+        targetSpeed = Mth.clamp(targetSpeed, 0.11D, 7.20D);
 
         // 仅在“领路脚正在空中转髋、尚未踩实”的极短瞬间暂缓前冲；
         // 一旦领路脚踩实，立刻放行前进速度，让身体顺势带转并让另一条腿在空中自然跨出第一步！
@@ -510,10 +516,14 @@ public class GiantessMacroLocomotion {
         this.macroWaypoints.clear();
         this.waypointIndex = 0;
 
-        double cellSize = Mth.clamp(Math.round(scale * 0.26F), 2.0D, 12.0D);
-        double maxStepDown = Mth.clamp(scale * 0.72D, 4.0D, 36.0D);
+        double cellSize = ColossalTerrainSampler.computeAdaptiveCellSize(scale);
+        double maxStepDown = ColossalTerrainSampler.isColossal(scale)
+                ? Mth.clamp(scale * 0.72D, 36.0D, 240.0D)
+                : Mth.clamp(scale * 0.72D, 4.0D, 36.0D);
         double easyDrop = maxClimb * 0.85D;
-        double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
+        double maxWadeDepth = ColossalTerrainSampler.isColossal(scale)
+                ? Mth.clamp(scale * 0.85D, 45.0D, 260.0D)
+                : Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
 
         // 1. 快速直线捷径校验：若从当前位置直上/直走到终点全程可安全步行（无陡崖/深渊/深水/房屋阻挡），直接走捷径！
         if (isDirectWalkableSegment(level, startPos, goalPos, scale, maxClimb, maxStepDown, maxWadeDepth, true)) {
@@ -1111,6 +1121,12 @@ public class GiantessMacroLocomotion {
     public static FootprintEval evaluateFootprint(Level level, double cx, double cz,
                                                   double refY, float scale, double maxClimb,
                                                   double moveDirX, double moveDirZ) {
+        if (ColossalTerrainSampler.shouldUseFastTerrainSampler(scale)) {
+            ColossalTerrainSampler.MacroFootprint fp = ColossalTerrainSampler.sampleMacroFootprint(
+                    level, cx, cz, refY, scale, moveDirX, moveDirZ);
+            double centerY = ColossalTerrainSampler.sampleFastGroundY(level, cx, cz, fp.groundY());
+            return new FootprintEval(fp.blocked(), fp.groundY(), centerY, fp.hasRealGround(), 0.0D, 0.0D);
+        }
         double stanceHalfW = Mth.clamp(scale * 0.18D, 0.45D, 8.5D);
         double centerRawY = sampleSolidGroundYOrNaN(level, cx, cz, refY, scale);
         double centerY = Double.isNaN(centerRawY) ? level.getMinBuildHeight() : centerRawY;
@@ -1223,6 +1239,17 @@ public class GiantessMacroLocomotion {
     }
 
     public static double sampleFootSurfaceY(Level level, double x, double z, double refY, float scale) {
+        if (ColossalTerrainSampler.shouldUseFastTerrainSampler(scale)) {
+            double padR = Mth.clamp(scale * 0.095D, 4.0D, 36.0D);
+            double y0 = ColossalTerrainSampler.sampleFastGroundY(level, x, z, refY);
+            double y1 = ColossalTerrainSampler.sampleFastGroundY(level, x + padR, z, refY);
+            double y2 = ColossalTerrainSampler.sampleFastGroundY(level, x - padR, z, refY);
+            double y3 = ColossalTerrainSampler.sampleFastGroundY(level, x, z + padR, refY);
+            double y4 = ColossalTerrainSampler.sampleFastGroundY(level, x, z - padR, refY);
+            double[] arr = {y0, y1, y2, y3, y4};
+            Arrays.sort(arr);
+            return arr[3];
+        }
         double padR = Mth.clamp(scale * 0.095D, 0.0D, 4.5D);
         if (padR < 0.45D) {
             return sampleSolidGroundY(level, x, z, refY, scale);
@@ -1331,13 +1358,16 @@ public class GiantessMacroLocomotion {
     }
 
     public static double getMaxClimb(float scale) {
-        return Mth.clamp(scale * 0.46D, 2.0D, 24.0D);
+        return ColossalTerrainSampler.getMaxClimbForScale(scale);
     }
 
     /**
      * 攀岩/高山 A* 专用的高程采样：能穿透高于普通跨步极限的山体坡面，准确读出高处山腰/山顶表面高度。
      */
     public static double sampleHighSlopeSurfaceY(Level level, double x, double z, double refY, float scale) {
+        if (ColossalTerrainSampler.shouldUseFastTerrainSampler(scale)) {
+            return ColossalTerrainSampler.sampleFastGroundY(level, x, z, refY);
+        }
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
         int minY = level.getMinBuildHeight();
@@ -1381,6 +1411,12 @@ public class GiantessMacroLocomotion {
     }
 
     private static double sampleSolidGroundYOrNaN(Level level, double x, double z, double refY, float scale) {
+        if (ColossalTerrainSampler.shouldUseFastTerrainSampler(scale)) {
+            if (!ColossalTerrainSampler.isChunkLoadedAt(level, x, z)) {
+                return Double.NaN;
+            }
+            return ColossalTerrainSampler.sampleFastGroundY(level, x, z, refY);
+        }
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
 

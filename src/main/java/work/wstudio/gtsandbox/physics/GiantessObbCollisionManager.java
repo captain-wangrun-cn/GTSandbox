@@ -1,6 +1,7 @@
 package work.wstudio.gtsandbox.physics;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
@@ -12,6 +13,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
 import java.util.ArrayList;
@@ -43,6 +45,14 @@ public final class GiantessObbCollisionManager {
     private record StandingState(int giantessEntityId, long lastStandMs) {
     }
 
+    private record ActiveScaleRecord(float maxScale, long expireMs) {
+    }
+
+    /** 记录各维度当前活跃巨大娘最大体型（供 500x 破云泰坦动态扩展 OBB 粗筛半径，无超巨实体时保持低开销） */
+    private static final Map<ResourceKey<Level>, ActiveScaleRecord> CLIENT_MAX_SCALE = new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<Level>, ActiveScaleRecord> SERVER_MAX_SCALE = new ConcurrentHashMap<>();
+    private static final long ACTIVE_SCALE_TTL_MS = 2000L;
+
     /** 记录各实体上次稳稳站立在某巨大娘身上的时刻与实体ID（滞回判定：已站在身上享宽容防抖，路过/下坠绝不吃半空缓降！） */
     private static final Map<UUID, StandingState> CLIENT_STANDING = new ConcurrentHashMap<>();
     private static final Map<UUID, StandingState> SERVER_STANDING = new ConcurrentHashMap<>();
@@ -51,6 +61,42 @@ public final class GiantessObbCollisionManager {
     private static final Map<UUID, ThrowGrace> SERVER_THROW_GRACE = new ConcurrentHashMap<>();
 
     private GiantessObbCollisionManager() {
+    }
+
+    /**
+     * 每 tick 由活跃巨大娘上报当前体型，用于动态调整该维度的 OBB 宽相粗筛半径（支持 1.5x ~ 500x）。
+     */
+    public static void recordActiveGiantessScale(@Nullable Level level, float scale) {
+        if (level == null || scale <= 0.0F) {
+            return;
+        }
+        Map<ResourceKey<Level>, ActiveScaleRecord> map = level.isClientSide ? CLIENT_MAX_SCALE : SERVER_MAX_SCALE;
+        long now = System.currentTimeMillis();
+        map.compute(level.dimension(), (dim, prev) -> {
+            if (prev == null || now > prev.expireMs() || scale >= prev.maxScale()) {
+                return new ActiveScaleRecord(scale, now + ACTIVE_SCALE_TTL_MS);
+            }
+            return prev;
+        });
+    }
+
+    /**
+     * 计算该维度当前 OBB 粗筛扩张半径：无巨娘或常规体型保持 {@code minInflate}，存在 100x~500x 时自动放大覆盖全身。
+     */
+    public static double getBroadPhaseInflate(@Nullable Level level, double minInflate) {
+        if (level == null) {
+            return minInflate;
+        }
+        Map<ResourceKey<Level>, ActiveScaleRecord> map = level.isClientSide ? CLIENT_MAX_SCALE : SERVER_MAX_SCALE;
+        ActiveScaleRecord rec = map.get(level.dimension());
+        if (rec == null) {
+            return minInflate;
+        }
+        if (System.currentTimeMillis() > rec.expireMs()) {
+            map.remove(level.dimension(), rec);
+            return minInflate;
+        }
+        return Math.max(minInflate, ColossalTerrainSampler.getObbSearchRadius(rec.maxScale()));
     }
 
     public static void grantThrowGrace(Entity entity, int giantessEntityId, long durationMs) {
@@ -129,12 +175,13 @@ public final class GiantessObbCollisionManager {
             return resolvedMove;
         }
 
-        // 先快速扫描附近是否存在巨大娘（绝大多数 tick 附近无巨娘时开销近似 0）
+        // 先快速扫描附近是否存在巨大娘（绝大多数 tick 附近无巨娘时开销近似 0；500x 存在时动态扩宽粗筛半径）
         AABB movedBox = startBox.move(resolvedMove);
         AABB queryArea = startBox.minmax(movedBox).inflate(0.5D);
+        double searchInflate = getBroadPhaseInflate(level, 80.0D);
         List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
                 GiantessDummyEntity.class,
-                queryArea.inflate(80.0D),
+                queryArea.inflate(searchInflate),
                 g -> g.isAlive() && g.getObbRig().isInitialized()
                         && g.getObbRig().getTotalBroadPhase().inflate(1.2D).intersects(queryArea)
         );
@@ -730,8 +777,9 @@ public final class GiantessObbCollisionManager {
             return null;
         }
 
-        // 外扩粗筛盒以覆盖 100x 躺卧/伸臂时远离原点坐标的肢体 OBB
-        AABB broadSearch = searchBox.minmax(new AABB(start, end)).inflate(112.0D);
+        // 动态外扩粗筛盒以覆盖 100x~500x 躺卧/伸臂时远离原点坐标的肢体 OBB
+        double rayInflate = getBroadPhaseInflate(level, 112.0D);
+        AABB broadSearch = searchBox.minmax(new AABB(start, end)).inflate(rayInflate);
         List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
                 GiantessDummyEntity.class,
                 broadSearch,

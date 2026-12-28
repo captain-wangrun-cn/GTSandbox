@@ -117,6 +117,13 @@ public class BipedalGaitController {
     private float pivotStepTargetYaw = 0.0F;
     private float pivotStartBodyYaw = 0.0F;
 
+    // 落脚点实体避让反馈状态（犹豫缓步、惊吓高抬腿与低头慌张注视脚下）
+    private int avoidHesitateTicks = 0;
+    private int avoidStartledTicks = 0;
+    private int avoidWatchTicks = 0;
+    @Nullable
+    private Vec3 avoidThreatPos = null;
+
     /**
      * 仅在“领路脚正在空中转髋、尚未踩实”的极短窗口内暂缓前冲；
      * 一旦领路脚踩实，立刻放行身体带转与前进跨步（绝不要求另一只脚先在原地磨蹭摆正！）。
@@ -162,6 +169,18 @@ public class BipedalGaitController {
         }
         if (this.pivotTurnCooldown > 0) {
             this.pivotTurnCooldown--;
+        }
+        if (this.avoidHesitateTicks > 0) {
+            this.avoidHesitateTicks--;
+        }
+        if (this.avoidStartledTicks > 0) {
+            this.avoidStartledTicks--;
+        }
+        if (this.avoidWatchTicks > 0) {
+            this.avoidWatchTicks--;
+            if (this.avoidWatchTicks == 0) {
+                this.avoidThreatPos = null;
+            }
         }
 
         // 统计连续真实悬空下落帧数，杜绝走 2 格小下坡时瞬间误判进入滞空姿态！
@@ -250,6 +269,7 @@ public class BipedalGaitController {
                     if (!leadFoot.isStepping() && !trailFoot.isStepping() && leadFoot.cooldownTicks == 0) {
                         Vec3 pivotTargetPos = findPivotFoothold(
                                 entity, this.pivotLeadIsLeft, this.pivotStepTargetYaw, scale, wantsToMoveForward);
+                        pivotTargetPos = this.applyFootholdAvoidance(entity, this.pivotLeadIsLeft, pivotTargetPos, scale);
                         this.startStep(leadFoot, pivotTargetPos, this.pivotStepTargetYaw);
                         this.lastMovedWasLeft = this.pivotLeadIsLeft;
                     }
@@ -407,6 +427,7 @@ public class BipedalGaitController {
                                 entity.level(), squareAnchor.x, squareAnchor.z, entity.getY(), scale);
                         carryTargetPos = new Vec3(squareAnchor.x, gy, squareAnchor.z);
                     }
+                    carryTargetPos = this.applyFootholdAvoidance(entity, trailIsLeft, carryTargetPos, scale);
                     this.startStep(trailFoot, carryTargetPos, carryTargetYaw);
                     this.lastMovedWasLeft = trailIsLeft;
                 } else if (!this.isHoldingForPivotStep()) {
@@ -452,17 +473,21 @@ public class BipedalGaitController {
                             : entity.yBodyRot;
                     if (leftNeeds && rightNeeds) {
                         if (leftTwist > rightTwist + 8.0F || leftErr > rightErr * 1.15D || !this.lastMovedWasLeft) {
-                            this.startStep(this.leftFoot, bestLeft, stepAimYaw);
+                            Vec3 safeLeft = this.applyFootholdAvoidance(entity, true, bestLeft, scale);
+                            this.startStep(this.leftFoot, safeLeft, stepAimYaw);
                             this.lastMovedWasLeft = true;
                         } else {
-                            this.startStep(this.rightFoot, bestRight, stepAimYaw);
+                            Vec3 safeRight = this.applyFootholdAvoidance(entity, false, bestRight, scale);
+                            this.startStep(this.rightFoot, safeRight, stepAimYaw);
                             this.lastMovedWasLeft = false;
                         }
                     } else if (leftNeeds) {
-                        this.startStep(this.leftFoot, bestLeft, stepAimYaw);
+                        Vec3 safeLeft = this.applyFootholdAvoidance(entity, true, bestLeft, scale);
+                        this.startStep(this.leftFoot, safeLeft, stepAimYaw);
                         this.lastMovedWasLeft = true;
                     } else if (rightNeeds) {
-                        this.startStep(this.rightFoot, bestRight, stepAimYaw);
+                        Vec3 safeRight = this.applyFootholdAvoidance(entity, false, bestRight, scale);
+                        this.startStep(this.rightFoot, safeRight, stepAimYaw);
                         this.lastMovedWasLeft = false;
                     }
                 }
@@ -476,16 +501,22 @@ public class BipedalGaitController {
                     ? Mth.clamp(8.5F + scale * 0.18F, 9.5F, 18.0F)
                     : walkDuration;
             float stepDelta = 1.0F / stepDurationTicks;
+            if (this.avoidHesitateTicks > 0) {
+                stepDelta *= 0.55F;
+            }
 
             double flatWalkArc = Math.max(0.40D, scale * 0.095D);
             double roughWalkArc = Math.max(0.90D, scale * 0.23D);
             double walkArcHeight = inLeadPivot
                     ? Math.max(0.55D, scale * 0.14D)
                     : Mth.lerp(flatness, roughWalkArc, flatWalkArc);
+            if (this.avoidStartledTicks > 0) {
+                walkArcHeight += scale * 0.11D;
+            }
 
             int walkCooldown = Math.round(Mth.lerp(flatness, (float) STEP_COOLDOWN_TICKS, 1.0F));
             int idleCool = isMoving ? walkCooldown : 16;
-            if (this.advanceFoot(entity, this.leftFoot, bestLeft, stepDelta, walkArcHeight, scale,
+            if (this.advanceFoot(entity, true, this.leftFoot, bestLeft, stepDelta, walkArcHeight, scale,
                     isMoving && !inLeadPivot && !triggerPivotTrailCarry)) {
                 landedPos = this.leftFoot.currentWorldPos;
                 this.leftFoot.cooldownTicks = idleCool;
@@ -493,7 +524,7 @@ public class BipedalGaitController {
                     this.pivotLeadPlanted = true;
                 }
             }
-            if (this.advanceFoot(entity, this.rightFoot, bestRight, stepDelta, walkArcHeight, scale,
+            if (this.advanceFoot(entity, false, this.rightFoot, bestRight, stepDelta, walkArcHeight, scale,
                     isMoving && !inLeadPivot && !triggerPivotTrailCarry)) {
                 landedPos = this.rightFoot.currentWorldPos;
                 this.rightFoot.cooldownTicks = idleCool;
@@ -645,6 +676,21 @@ public class BipedalGaitController {
                 double horizD = Math.max(1.0D, Math.hypot(toFoot.x, toFoot.z));
                 targetWatchPitch = (float) Mth.clamp(Math.toDegrees(Math.atan2(-toFoot.y, horizD)) * 0.72D, 16.0D, 52.0D);
                 targetWatchYaw = (float) Mth.clamp(Math.toDegrees(Math.atan2(toFoot.x, Math.max(1.5D, -toFoot.z))) * 0.55D, -28.0D, 28.0D);
+            }
+        }
+        if (this.avoidWatchTicks > 0 && this.avoidThreatPos != null) {
+            // 发现脚下有实体需要避让或急刹时，立刻触发低头小心注视脚下！
+            Vec3 eyePx = new Vec3(this.smoothedPelvisShiftXPx, 28.0D + this.smoothedPelvisOffsetPx, 0.0D);
+            Vec3 threatPx = GiantessKinematics.worldToModelPx(entity, this.avoidThreatPos);
+            Vec3 toThreat = threatPx.subtract(eyePx);
+            double horizD = Math.max(1.0D, Math.hypot(toThreat.x, toThreat.z));
+            float avoidPitch = (float) Mth.clamp(Math.toDegrees(Math.atan2(-toThreat.y, horizD)) * 0.85D, 20.0D, 60.0D);
+            float avoidYaw = (float) Mth.clamp(Math.toDegrees(Math.atan2(toThreat.x, Math.max(1.5D, -toThreat.z))) * 0.65D, -36.0D, 36.0D);
+            float avoidWeight = this.avoidHesitateTicks > 0 ? 0.94F : 0.78F;
+            if (avoidWeight > targetWatchWeight) {
+                targetWatchWeight = avoidWeight;
+                targetWatchPitch = avoidPitch;
+                targetWatchYaw = avoidYaw;
             }
         }
         this.smoothedHeadWatchWeight = Mth.lerp(0.12F, this.smoothedHeadWatchWeight, targetWatchWeight);
@@ -957,15 +1003,83 @@ public class BipedalGaitController {
     }
 
     /**
-     * 推进步行摆动脚并实时检测脚掌 5 点包围盒中途地形高度：遇到凸起石块/台阶棱边自动抬高膝盖越过，消除腿部穿模！
+     * 起脚前接入视觉感知与落脚点实体安全避让：优先绕开视野内察觉到的主人/村民/生物，
+     * 实在无处落脚时触发急刹缓步并低头注视脚下。
      */
-    private boolean advanceFoot(GiantessDummyEntity entity, FootState foot, Vec3 latestBest,
+    private Vec3 applyFootholdAvoidance(GiantessDummyEntity entity, boolean isLeft, Vec3 candidatePos, float scale) {
+        if (entity.level().isClientSide) {
+            return candidatePos;
+        }
+        Vec3 stancePos = isLeft ? this.rightFoot.currentWorldPos : this.leftFoot.currentWorldPos;
+        FootstepSafetyAvoidance.GroundHeightSampler sampler =
+                (x, z, refY) -> GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), x, z, refY, scale);
+        FootstepSafetyAvoidance.AvoidanceResult avoid = FootstepSafetyAvoidance.evaluateAndAdjustFoothold(
+                entity,
+                isLeft,
+                candidatePos,
+                stancePos,
+                entity.yBodyRot,
+                scale,
+                target -> !GiantessVisionSystem.enabled || entity.getVisionSystem().isAwareOf(target),
+                sampler
+        );
+        if (avoid.shouldHesitate()) {
+            this.avoidHesitateTicks = Math.max(this.avoidHesitateTicks, 14);
+        }
+        if (avoid.startledPullback()) {
+            this.avoidStartledTicks = Math.max(this.avoidStartledTicks, 12);
+        }
+        if (avoid.threatCenterPos() != null) {
+            this.avoidThreatPos = avoid.threatCenterPos();
+            this.avoidWatchTicks = Math.max(this.avoidWatchTicks, avoid.shouldHesitate() ? 24 : 14);
+        }
+        return avoid.adjustedFootPos();
+    }
+
+    /**
+     * 推进步行摆动脚并实时检测脚掌 5 点包围盒中途地形高度与落脚中途急刹避让：
+     * 遇到凸起石块/台阶棱边自动抬高膝盖越过；迈步途中若新发现脚底冲入友方/主人则触发紧急微调与高抬腿。
+     */
+    private boolean advanceFoot(GiantessDummyEntity entity, boolean isLeft, FootState foot, Vec3 latestBest,
                                 float stepDelta, double baseArcHeight, float scale, boolean trackMovingBest) {
         if (!foot.isStepping()) {
             return false;
         }
         if (trackMovingBest && foot.stepProgress < 0.55F) {
             foot.stepTargetPos = foot.stepTargetPos.lerp(latestBest, 0.22D);
+        }
+
+        // 迈步中途紧急实体复检（[0.25, 0.78] 窗口内检查是否有主人/生物突然冲到脚下）
+        if (!entity.level().isClientSide && foot.stepProgress >= 0.25F && foot.stepProgress <= 0.78F) {
+            Vec3 otherFootPos = isLeft ? this.rightFoot.currentWorldPos : this.leftFoot.currentWorldPos;
+            FootstepSafetyAvoidance.GroundHeightSampler sampler =
+                    (x, z, refY) -> GiantessMacroLocomotion.sampleFootSurfaceY(entity.level(), x, z, refY, scale);
+            FootstepSafetyAvoidance.AvoidanceResult emergency = FootstepSafetyAvoidance.checkMidStepEmergency(
+                    entity,
+                    isLeft,
+                    foot.stepProgress,
+                    foot.stepTargetPos,
+                    otherFootPos,
+                    entity.yBodyRot,
+                    scale,
+                    target -> !GiantessVisionSystem.enabled || entity.getVisionSystem().isAwareOf(target),
+                    sampler
+            );
+            if (emergency.wasAdjusted()) {
+                foot.stepTargetPos = foot.stepTargetPos.lerp(emergency.adjustedFootPos(), 0.55D);
+            }
+            if (emergency.startledPullback()) {
+                this.avoidStartledTicks = Math.max(this.avoidStartledTicks, 10);
+                baseArcHeight += scale * 0.12D;
+            }
+            if (emergency.shouldHesitate()) {
+                this.avoidHesitateTicks = Math.max(this.avoidHesitateTicks, 10);
+                stepDelta *= 0.45F;
+            }
+            if (emergency.threatCenterPos() != null) {
+                this.avoidThreatPos = emergency.threatCenterPos();
+                this.avoidWatchTicks = Math.max(this.avoidWatchTicks, 18);
+            }
         }
 
         foot.stepProgress = Math.min(1.0F, foot.stepProgress + stepDelta);

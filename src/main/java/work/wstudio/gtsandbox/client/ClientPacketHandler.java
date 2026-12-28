@@ -20,11 +20,15 @@ public final class ClientPacketHandler {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof GiantessControlScreen existing) {
             existing.updateSnapshot(msg.summaries(), msg.selectedUuid(), msg.quickMode(),
-                    msg.throwFallDamage(), msg.stompRules());
+                    msg.throwFallDamage(), msg.stompRules(),
+                    msg.visionEnabled(), msg.avoidanceModeId(),
+                    msg.destructionLevelId(), msg.protectBuildings());
         } else if (msg.openGui()) {
             mc.setScreen(new GiantessControlScreen(
                     msg.summaries(), msg.selectedUuid(), msg.quickMode(),
-                    msg.throwFallDamage(), msg.stompRules()));
+                    msg.throwFallDamage(), msg.stompRules(),
+                    msg.visionEnabled(), msg.avoidanceModeId(),
+                    msg.destructionLevelId(), msg.protectBuildings()));
         }
     }
 

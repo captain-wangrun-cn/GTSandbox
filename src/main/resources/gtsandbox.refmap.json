@@ -22,6 +22,9 @@
     },
     "work/wstudio/gtsandbox/mixin/HumanoidModelClimbMixin": {
       "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V": "m_6973_(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V"
+    },
+    "work/wstudio/gtsandbox/mixin/GameRendererColossalMixin": {
+      "getDepthFar": "m_172790_()F"
     }
   },
   "data": {
@@ -48,6 +51,9 @@
       },
       "work/wstudio/gtsandbox/mixin/HumanoidModelClimbMixin": {
         "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V": "m_6973_(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V"
+      },
+      "work/wstudio/gtsandbox/mixin/GameRendererColossalMixin": {
+        "getDepthFar": "m_172790_()F"
       }
     }
   }

@@ -103,13 +103,10 @@ public final class GiantessStompFeedback {
             broadcastCameraShake(level, footPos, clampedScale, isJog, isStrideRun);
         }
 
-        if (enableFoliageTrample) {
-            trampleSoftFoliage(level, footPos, footR, isStrideRun);
-        }
-
-        if (enableHeavyDestruction && !isWater && clampedScale >= 12.0F && (isStrideRun || clampedScale >= 25.0F)) {
-            applyHeavyTerrainImprint(level, footPos, clampedScale, footR, isStrideRun);
-        }
+        // 统一委托给分帧预算破坏与真实脚掌 OBB 轮廓脚印引擎（兼顾 5x~500x 零 TPS 爆炸，严格遵循建筑保护与分级开关）
+        GiantessDestructionEngine.enqueueFootprintDestruction(
+                level, giantess, footPos, clampedScale, isJog, isStrideRun, isWater
+        );
 
         // 按踩踏伤害总开关与 5 类目标开关结算脚底伤害
         StompDamageRules.applyFootStompDamage(level, giantess, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
@@ -130,8 +127,8 @@ public final class GiantessStompFeedback {
         float sizeFactor = Mth.clamp((scale - 1.5F) / 98.5F, 0.0F, 1.0F);
         float paceBoost = isStrideRun ? 1.6F : (isJog ? 1.18F : 1.0F);
 
-        // 远景可视距离随巨人尺度放大（最高 464 格），确保远眺 50x~100x 巨人时冲击环依然可见
-        double viewRadius = Mth.clamp(64.0D + scale * 4.0D, 80.0D, 464.0D);
+        // 远景可视距离随巨人尺度放大（最高 1200 格），确保远眺 100x~500x 破云泰坦时冲击环依然可见
+        double viewRadius = Mth.clamp(64.0D + scale * 4.0D, 80.0D, 1200.0D);
         double maxViewDistSqr = viewRadius * viewRadius;
 
         if (isWater) {
@@ -320,7 +317,7 @@ public final class GiantessStompFeedback {
             boolean isJog,
             boolean isStrideRun
     ) {
-        float radius = Mth.clamp(22.0F + scale * 3.8F, 24.0F, 420.0F)
+        float radius = Mth.clamp(22.0F + scale * 3.8F, 24.0F, 1200.0F)
                 * (isStrideRun ? 1.45F : isJog ? 1.12F : 1.0F);
         float intensity = Mth.clamp(0.18F + scale * 0.032F, 0.22F, 3.2F)
                 * (isStrideRun ? 1.55F : isJog ? 1.15F : 0.85F);

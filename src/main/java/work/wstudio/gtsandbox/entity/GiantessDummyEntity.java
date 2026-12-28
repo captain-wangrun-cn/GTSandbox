@@ -64,8 +64,9 @@ import java.util.UUID;
 
 /**
  * 巨大娘核心躯体实体（超巨体型运动引擎版）：
- * - 动态超大体型适配：scale ∈ [1.5, 100.0]（3 格 ～ 200 格高），永不远距刷没，等比免摔伤
- * - 宏观粗网格寻路与涉水跨坡引擎（GiantessMacroLocomotion）：浅海视若平地，自动跨高坡/绕绝壁
+ * - 动态超大体型适配：scale ∈ [1.5, 500.0]（3 格 ～ 1000 格破云泰坦高），永不远距刷没，等比免摔伤
+ * - 宏观粗网格寻路与区块级高速采样引擎（GiantessMacroLocomotion + ColossalTerrainSampler）：浅海视若平地，自动跨高坡/绕绝壁
+ * - 真实头骨视锥视觉与落脚点实体避让（GiantessVisionSystem + FootstepSafetyAvoidance）
  * - 全身 12 块真·3D 旋转 OBB 刚体统一引擎（碰撞、站立防抖携带、箭矢/准星受击与 F3+B 唯一真相源）
  * - 双脚分立高抬腿深屈膝步态（BipedalGaitController + 2-Bone Leg IK + 骨盆跟随）
  * - 右臂 2-Bone Arm IK 避障、抓取与温柔放肩状态机
@@ -74,7 +75,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public static final float DEFAULT_SCALE = 10.0F;
     public static final float MIN_SCALE = 1.5F;
-    public static final float MAX_SCALE = 100.0F;
+    public static final float MAX_SCALE = ColossalTerrainSampler.MAX_COLOSSAL_SCALE;
 
     public static final float DEFAULT_FOOTSTEP_SOUND_SCALE = 1.0F;
     public static final float MIN_FOOTSTEP_SOUND_SCALE = 0.0F;
@@ -263,6 +264,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     // 攀岩式四肢交替攀登冷却
     private int climbCooldownTicks = 0;
+
+    // 真实头骨视锥视觉系统（梯台扇面视野 + LOS 遮挡 + 短期记忆 + 好奇主动 LookAt）
+    private final GiantessVisionSystem visionSystem = new GiantessVisionSystem();
+
+    public GiantessVisionSystem getVisionSystem() {
+        return this.visionSystem;
+    }
 
     // 统一二阶弹簧阻尼关节惯性执行器（消除任何滞空/落地/攀爬/避障/转身时的瞬移飞舞！）
     private static final class JointInertia {
@@ -617,14 +625,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 返回当前体型与音量倍率下的脚步声有效传播半径（单位：格）。
-     * 例：默认倍率 1.0 下，scale=10 约 84 格，scale=50 约 324 格，远景机位清晰可闻。
+     * 返回当前体型与音量倍率下的脚步声有效传播半径（单位：格，兼容 500x 破云泰坦级次线性远距衰减）。
      */
     public float getFootstepHearingRadiusBlocks() {
         if (this.footstepSoundScale <= 0.001F) {
             return 0.0F;
         }
-        return (24.0F + this.getGiantessScale() * 6.0F) * this.footstepSoundScale;
+        return ColossalTerrainSampler.getFootstepAudibleRange(this.getGiantessScale()) * this.footstepSoundScale;
     }
 
     public void setGiantessScale(float scale) {
@@ -811,7 +818,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (!this.level().isClientSide) {
             AttributeInstance followAttr = this.getAttribute(Attributes.FOLLOW_RANGE);
             if (followAttr != null) {
-                followAttr.setBaseValue(Math.max(128.0D, scale * 8.0D));
+                followAttr.setBaseValue(Math.min(4096.0D, Math.max(128.0D, scale * 8.0D)));
             }
         }
     }
@@ -1435,7 +1442,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 160.0F, 1.0F) {
             @Override
             public boolean canUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                return !GiantessVisionSystem.enabled
+                        && GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
                         && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
                         && !GiantessDummyEntity.this.isHeadLookSuppressed()
@@ -1444,7 +1452,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
             @Override
             public boolean canContinueToUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                return !GiantessVisionSystem.enabled
+                        && GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
                         && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
                         && !GiantessDummyEntity.this.isHeadLookSuppressed()
@@ -1456,7 +1465,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.goalSelector.addGoal(5, new RandomLookAroundGoal(this) {
             @Override
             public boolean canUse() {
-                return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
+                return !GiantessVisionSystem.enabled
+                        && GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
                         && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
                         && GiantessDummyEntity.this.commandIdleHoldTicks <= 0
@@ -1527,13 +1537,46 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
             this.tickClimbAndGaitServer();
             this.tickGrabSystemServer();
+            this.applyVisionLookControlServer();
             this.applyHeavyTurningInertiaServer();
             this.applyUnifiedJointInertiaServer();
         } else {
             this.getClientPoseSmoother().sampleClientTick(this);
         }
         this.updateAllSolidParts();
+        if (!this.level().isClientSide) {
+            this.visionSystem.tick(this);
+        }
         this.syncGrabbedEntityPosition();
+    }
+
+    /**
+     * 真实视觉系统接管主动转头注视（替代旧全图雷达锁人）：
+     * - 看见脚下风险目标、主人、余光移动实体、丢失主人张望或视野内兴趣方块时自然平滑转头；
+     * - 抓取、攀岩、睡眠或头顶有人时自动礼让，绝不乱甩头掀人。
+     */
+    private void applyVisionLookControlServer() {
+        if (!GiantessVisionSystem.enabled) {
+            return;
+        }
+        if (this.getGrabState() != GRAB_IDLE
+                || this.getClimbState() != CLIMB_NONE
+                || this.getPosture() == POSTURE_CURL_SLEEP
+                || this.isHeadLookSuppressed()) {
+            return;
+        }
+        GiantessVisionSystem.VisionLookTarget look = this.visionSystem.getSuggestedLookTarget();
+        if (look == null) {
+            return;
+        }
+        boolean idleScan = look.reason() == GiantessVisionSystem.LookTargetReason.HORIZON_SCAN
+                || look.reason() == GiantessVisionSystem.LookTargetReason.POI;
+        if (idleScan && this.commandIdleHoldTicks > 0) {
+            return;
+        }
+        float speed = Math.max(1.5F, this.getHeadRotSpeed() * look.turnSpeedMul());
+        this.getLookControl().setLookAt(
+                look.worldPos().x, look.worldPos().y, look.worldPos().z, speed, speed);
     }
 
     /**
@@ -2382,7 +2425,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             double dx = dest.x - this.getX();
             double dz = dest.z - this.getZ();
             double horizDist = Math.hypot(dx, dz);
-            double placeReachDist = Mth.clamp(scale * 0.56D, 3.2D, 22.0D);
+            double placeReachDist = Mth.clamp(scale * 0.56D, 3.2D, 120.0D);
 
             if (this.grabSubPhase == 0) {
                 // 阶段 A：捧着玩家大步走到目标位置旁（由 GiantessGrabMoveGoal 完整驱动宏观 A* + 步态）
@@ -2717,8 +2760,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArm.endPosPx());
 
         // 重建全身 12 块真·3D 旋转 OBB 刚体（碰撞/受击/交互/F3+B 唯一真相源），并执行局部空间刚体防抖携带与触觉占用检测！
+        GiantessObbCollisionManager.recordActiveGiantessScale(this.level(), this.getGiantessScale());
         this.obbRig.rebuild(this);
         this.lastOccupancy = GiantessObbCollisionManager.carryStandingEntities(this);
+    }
+
+    @Override
+    public void remove(RemovalReason reason) {
+        FootstepSafetyAvoidance.clearEntityModeOverride(this.getUUID());
+        super.remove(reason);
     }
 
     private static GiantessKinematics.LimbChainPx transformLimbFromTorso(GiantessKinematics.LimbChainPx chain,
@@ -2736,11 +2786,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Override
     public AABB getBoundingBoxForCulling() {
         float scale = this.getGiantessScale();
-        double halfWidth = scale * 1.6D;
-        double height = scale * 2.6D;
+        double halfWidth = ColossalTerrainSampler.getCullingRadiusXZ(scale);
+        double height = ColossalTerrainSampler.getCullingHeightY(scale);
         return new AABB(
                 this.getX() - halfWidth,
-                this.getY() - scale * 0.5D,
+                this.getY() - Math.max(4.0D, scale * 0.5D),
                 this.getZ() - halfWidth,
                 this.getX() + halfWidth,
                 this.getY() + height,
@@ -2750,7 +2800,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Override
     public boolean shouldRenderAtSqrDistance(double distanceSqr) {
-        double viewDist = Math.max(512.0D, this.getGiantessScale() * 28.0D);
+        float scale = this.getGiantessScale();
+        double viewDist = Math.min(
+                ColossalTerrainSampler.getHorizonMaxRenderDist(scale),
+                Math.max(512.0D, scale * 28.0D)
+        );
         return distanceSqr < viewDist * viewDist;
     }
 
@@ -2853,7 +2907,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             int st = this.giantess.getGrabState();
             float scale = this.giantess.getGiantessScale();
             if (st == GRAB_WALK_AND_PLACE && this.giantess.grabSubPhase == 0 && this.giantess.grabDestinationWorld != null) {
-                double placeReachDist = Mth.clamp(scale * 0.56D, 3.2D, 22.0D);
+                double placeReachDist = Mth.clamp(scale * 0.56D, 3.2D, 120.0D);
                 this.giantess.getMacroLocomotion().stepToward(
                         this.giantess, this.giantess.grabDestinationWorld, placeReachDist * 0.82D, 1.0D, false);
             } else if (st == GRAB_REACHING) {
