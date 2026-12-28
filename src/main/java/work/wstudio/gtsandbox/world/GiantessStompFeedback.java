@@ -110,6 +110,9 @@ public final class GiantessStompFeedback {
         if (enableHeavyDestruction && !isWater && clampedScale >= 12.0F && (isStrideRun || clampedScale >= 25.0F)) {
             applyHeavyTerrainImprint(level, footPos, clampedScale, footR, isStrideRun);
         }
+
+        // 按踩踏伤害总开关与 5 类目标开关结算脚底伤害
+        StompDamageRules.applyFootStompDamage(level, giantess, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
     }
 
     // ==================== 1. 冲击波粒子 ====================

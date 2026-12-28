@@ -11,6 +11,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.world.GiantessStompFeedback;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -67,7 +69,10 @@ public class GiantessMacroLocomotion {
     private int effectiveRunStyle = GiantessDummyEntity.PACE_WALK;
 
     // 宏观 A* 路径缓存
-    private final List<Vec3> macroWaypoints = new ArrayList<>();
+    private record MacroWaypoint(Vec3 pos, boolean requiresClimb) {
+    }
+
+    private final List<MacroWaypoint> macroWaypoints = new ArrayList<>();
     private int waypointIndex = 0;
     @Nullable
     private Vec3 plannedGoalPos = null;
@@ -208,27 +213,47 @@ public class GiantessMacroLocomotion {
         boolean goalChanged = this.plannedGoalPos == null
                 || this.plannedGoalPos.distanceToSqr(targetPos) > Math.max(16.0D, scale * scale * 0.16D);
         boolean pathExhausted = this.waypointIndex >= this.macroWaypoints.size();
+        boolean stuckNeedsReplan = this.stuckTicks == 14;
         if (horizDist > Math.max(8.0D, scale * 0.45D)
-                && (goalChanged || pathExhausted || this.replanCooldownTicks == 0)) {
+                && (goalChanged || pathExhausted || stuckNeedsReplan || this.replanCooldownTicks == 0)) {
             this.planMacroAStarPath(level, pos, targetPos, scale, maxClimb);
             this.plannedGoalPos = targetPos;
-            this.replanCooldownTicks = 28;
+            // 顺利行进时保持较长重规划冷却，避免粗网格原点频繁漂移导致中坡左右摇摆
+            this.replanCooldownTicks = 68;
         }
 
-        // 推进已到达的宏观路点
+        // 推进已到达或已顺势越过的宏观路点（避免略微偏离路点时回头绕圈）
         double wpReachDist = Math.max(3.5D, scale * 0.24D);
         while (this.waypointIndex < this.macroWaypoints.size()) {
-            Vec3 wp = this.macroWaypoints.get(this.waypointIndex);
-            if (Math.hypot(wp.x - pos.x, wp.z - pos.z) <= wpReachDist) {
+            MacroWaypoint wp = this.macroWaypoints.get(this.waypointIndex);
+            double distToWp = Math.hypot(wp.pos().x - pos.x, wp.pos().z - pos.z);
+            if (distToWp <= wpReachDist) {
                 this.waypointIndex++;
-            } else {
-                break;
+                continue;
             }
+            if (this.waypointIndex + 1 < this.macroWaypoints.size() && !wp.requiresClimb()) {
+                Vec3 nextPos = this.macroWaypoints.get(this.waypointIndex + 1).pos();
+                double segX = nextPos.x - wp.pos().x;
+                double segZ = nextPos.z - wp.pos().z;
+                double segLenSq = segX * segX + segZ * segZ;
+                if (segLenSq > 1.0E-4D) {
+                    double passedDot = (pos.x - wp.pos().x) * segX + (pos.z - wp.pos().z) * segZ;
+                    double distToNextSq = (nextPos.x - pos.x) * (nextPos.x - pos.x)
+                            + (nextPos.z - pos.z) * (nextPos.z - pos.z);
+                    if (passedDot > 0.0D && distToNextSq < segLenSq) {
+                        this.waypointIndex++;
+                        continue;
+                    }
+                }
+            }
+            break;
         }
 
-        Vec3 steerTarget = (this.waypointIndex < this.macroWaypoints.size())
+        MacroWaypoint activeWaypoint = (this.waypointIndex < this.macroWaypoints.size())
                 ? this.macroWaypoints.get(this.waypointIndex)
-                : targetPos;
+                : null;
+        Vec3 steerTarget = activeWaypoint != null ? activeWaypoint.pos() : targetPos;
+        boolean currentWpRequiresClimb = activeWaypoint != null && activeWaypoint.requiresClimb();
 
         // ==================== 2. 局部微调扇形避障（贴合 A* 路点平滑过弯） ====================
         double dx = steerTarget.x - pos.x;
@@ -247,12 +272,14 @@ public class GiantessMacroLocomotion {
 
         float bestYaw = desiredYaw;
         double bestScore = -1.0E9D;
+        boolean directWalkBlocked = false;
+        boolean hasForwardWalkablePath = false;
 
         for (float offsetDeg : FAN_ANGLES_DEG) {
             float candYaw = desiredYaw + offsetDeg;
             Vec3 dir = Vec3.directionFromRotation(0.0F, candYaw);
 
-            // 增加紧贴脚前方的近距探测点（0.16 * lookAhead），防止 20x+ 巨人的远距探测跨过 6 格宽的小村民房而直撞房墙！
+            // 逐段步进探测（近 -> 中近 -> 中远）：按每一步相对上一步的高差校验，彻底消除连续缓坡累计误判！
             double closeX = pos.x + dir.x * (lookAheadDist * 0.16D);
             double closeZ = pos.z + dir.z * (lookAheadDist * 0.16D);
             double nearX = pos.x + dir.x * (lookAheadDist * 0.42D);
@@ -261,18 +288,44 @@ public class GiantessMacroLocomotion {
             double midZ = pos.z + dir.z * (lookAheadDist * 0.78D);
 
             FootprintEval closeEval = evaluateFootprint(level, closeX, closeZ, curGroundY, scale, maxClimb, dir.x, dir.z);
-            FootprintEval nearEval = evaluateFootprint(level, nearX, nearZ, curGroundY, scale, maxClimb, dir.x, dir.z);
-            double midY = sampleFootSurfaceY(level, midX, midZ, nearEval.groundY(), scale);
+            double nearRefY = (closeEval.hasRealGround() && !closeEval.blocked()) ? closeEval.groundY() : curGroundY;
+            FootprintEval nearEval = evaluateFootprint(level, nearX, nearZ, nearRefY, scale, maxClimb, dir.x, dir.z);
+            double midRefY = (nearEval.hasRealGround() && !nearEval.blocked()) ? nearEval.groundY() : nearRefY;
+            double midY = sampleFootSurfaceY(level, midX, midZ, midRefY, scale);
 
-            double maxNeededClimb = Math.max(Math.max(closeEval.groundY() - curGroundY, nearEval.groundY() - curGroundY), midY - curGroundY);
-            double maxDropSeen = Math.max(Math.max(curGroundY - closeEval.groundY(), curGroundY - nearEval.groundY()), curGroundY - midY);
+            double step1Climb = closeEval.groundY() - curGroundY;
+            double step2Climb = nearEval.groundY() - nearRefY;
+            double step3Climb = midY - midRefY;
+            double maxStepClimb = Math.max(step1Climb, Math.max(step2Climb, step3Climb));
+
+            double step1Drop = curGroundY - closeEval.groundY();
+            double step2Drop = nearRefY - nearEval.groundY();
+            double step3Drop = midRefY - midY;
+            double maxStepDrop = Math.max(step1Drop, Math.max(step2Drop, step3Drop));
+            double totalDrop = curGroundY - midY;
             double waterDepth = sampleWaterDepth(level, midX, midZ, midY);
 
-            // 检测眼前是否存在低矮立体障碍物（如村民房屋/围墙/石堆），有空地绕开时优先优雅绕行，不傻撞房脚！
+            // 仅检测人造建筑低矮障碍（房屋/围墙等），自然山坡永不误报！
             boolean lowObstacleClose = hasLowStructureObstacle(level, closeX, closeZ, curGroundY, scale);
-            boolean lowObstacleNear = hasLowStructureObstacle(level, nearX, nearZ, curGroundY, scale);
+            boolean lowObstacleNear = hasLowStructureObstacle(level, nearX, nearZ, nearRefY, scale);
 
-            double score = 100.0D - Math.abs(offsetDeg) * 1.10D;
+            boolean candBlocked = closeEval.blocked() || !closeEval.hasRealGround()
+                    || nearEval.blocked() || !nearEval.hasRealGround()
+                    || maxStepClimb > maxClimb
+                    || maxStepDrop > maxStepDown
+                    || totalDrop > maxStepDown * 1.45D
+                    || waterDepth > maxWadeDepth;
+
+            if (offsetDeg == 0.0F) {
+                directWalkBlocked = closeEval.blocked() || !closeEval.hasRealGround()
+                        || nearEval.blocked() || !nearEval.hasRealGround()
+                        || maxStepClimb > maxClimb;
+            }
+            if (!candBlocked && Math.abs(offsetDeg) <= 24.0F) {
+                hasForwardWalkablePath = true;
+            }
+
+            double score = 100.0D - Math.abs(offsetDeg) * 1.25D;
             if (closeEval.blocked() || !closeEval.hasRealGround()) {
                 score -= 840.0D;
             }
@@ -280,24 +333,32 @@ public class GiantessMacroLocomotion {
                 score -= 720.0D;
             }
             if (lowObstacleClose) {
-                score -= 220.0D;
+                score -= 110.0D;
             }
             if (lowObstacleNear) {
-                score -= 140.0D;
+                score -= 70.0D;
             }
-            if (maxNeededClimb > maxClimb) {
-                score -= 580.0D + (maxNeededClimb - maxClimb) * 20.0D;
-            } else if (maxNeededClimb > 0.0D) {
-                score -= maxNeededClimb * 1.65D;
+            if (maxStepClimb > maxClimb) {
+                score -= 580.0D + (maxStepClimb - maxClimb) * 20.0D;
+            } else if (maxStepClimb > 0.0D) {
+                // 按体型跨步上限归一化上坡代价，确保可走缓坡永远优先直上，不因绝对格数变大而左右蛇行！
+                score -= (maxStepClimb / Math.max(1.0D, maxClimb)) * 10.0D;
             }
-            if (maxDropSeen > maxStepDown) {
-                score -= 540.0D + (maxDropSeen - maxStepDown) * 18.0D;
-            } else if (maxDropSeen > easyDrop) {
+            if (maxStepDrop > maxStepDown) {
+                score -= 540.0D + (maxStepDrop - maxStepDown) * 18.0D;
+            } else if (totalDrop > maxStepDown * 1.45D) {
+                score -= 480.0D + (totalDrop - maxStepDown * 1.45D) * 12.0D;
+            } else if (maxStepDrop > easyDrop) {
                 // 略深但完全可安全跨下的台阶：只做轻中度扣分（有缓坡则自动选缓坡，没缓坡就果断迈下不卡死！）
-                score -= (maxDropSeen - easyDrop) * 2.8D;
+                score -= ((maxStepDrop - easyDrop) / Math.max(1.0D, maxStepDown - easyDrop)) * 22.0D;
             }
             if (waterDepth > maxWadeDepth) {
                 score -= 420.0D + (waterDepth - maxWadeDepth) * 12.0D;
+            }
+            // 航向连续性迟滞奖励：直行通畅时 0° 稳赢，绕障时稳定坚持当前绕行侧，消除左右反复摆头！
+            if (this.yawInitialized) {
+                double yawDiffFromPrev = Math.abs(Mth.wrapDegrees(candYaw - this.targetMoveYaw));
+                score += 16.0D * Mth.clamp(1.0D - yawDiffFromPrev / 90.0D, 0.0D, 1.0D);
             }
             if (this.stuckTicks >= 6 && offsetDeg * this.avoidSign > 0.0F) {
                 score += 42.0D;
@@ -313,15 +374,14 @@ public class GiantessMacroLocomotion {
             bestYaw = Mth.wrapDegrees(desiredYaw + this.avoidSign * 78.0F);
         }
 
-        // ==================== 2.5 检测前方是否为“必须攀岩的高陡山壁/斜坡” ====================
-        Vec3 directDir = Vec3.directionFromRotation(0.0F, desiredYaw);
-        double probeDistNear = Mth.clamp(scale * 0.28D, 1.8D, 13.0D);
-        double probeDistFar = Mth.clamp(scale * 0.50D, 3.0D, 23.0D);
-        double directNearY = sampleHighSlopeSurfaceY(level, pos.x + directDir.x * probeDistNear, pos.z + directDir.z * probeDistNear, pos.y, scale);
-        double directFarY = sampleHighSlopeSurfaceY(level, pos.x + directDir.x * probeDistFar, pos.z + directDir.z * probeDistFar, pos.y, scale);
-        double directPeakLift = Math.max(directNearY - pos.y, directFarY - pos.y);
-        boolean goalIsHigher = targetPos.y > pos.y + Math.max(3.0D, maxClimb * 0.72D);
-        boolean steepCliffAhead = directPeakLift >= Math.max(maxClimb * 0.90D, scale * 0.38D);
+        // ==================== 2.5 检测前方是否为“必须手脚攀岩的真正陡崖”（可走缓坡绝不触发攀爬！） ====================
+        boolean goalIsHigher = targetPos.y > pos.y + Math.max(4.0D, maxClimb * 1.15D);
+        boolean directIsTrueCliff = goalIsHigher
+                && (directWalkBlocked || currentWpRequiresClimb)
+                && isTrueClimbableCliffAhead(level, pos, desiredYaw, scale);
+        boolean steepCliffAhead = directIsTrueCliff
+                && !hasForwardWalkablePath
+                && (currentWpRequiresClimb || directWalkBlocked || this.stuckTicks >= 8);
         if (goalIsHigher && steepCliffAhead) {
             this.steepApproachTicks++;
         } else {
@@ -333,7 +393,7 @@ public class GiantessMacroLocomotion {
             this.targetMoveYaw = entity.yBodyRot;
             this.yawInitialized = true;
         }
-        // 当明确面向陡崖且终点在高处准备起攀时，优先正对山崖方便双手抓稳攀岩
+        // 当明确面向不可步行跨越的陡崖且终点在高处准备起攀时，优先正对山崖方便双手抓稳攀岩
         this.targetMoveYaw = (goalIsHigher && steepCliffAhead && this.steepApproachTicks >= 6) ? desiredYaw : bestYaw;
         entity.setDesiredMoveBodyYaw(this.targetMoveYaw);
 
@@ -393,6 +453,9 @@ public class GiantessMacroLocomotion {
                 ? 2.25D
                 : (this.effectiveRunStyle == GiantessDummyEntity.PACE_JOG ? 1.65D : 1.0D);
         double targetSpeed = walkBaseSpeed * Mth.lerp((double) this.effectiveRunBlend, 1.0D, styleSpeedMul);
+        // 较陡上坡时适度压稳水平步速，既展现巨体型沉重上坡感，也保证高度平滑追踪始终紧贴坡面不陷地
+        double uphillPaceMul = Mth.clamp(1.0D - Math.max(0.0F, this.smoothedForwardSlope - 0.25F) * 0.45D, 0.68D, 1.0D);
+        targetSpeed *= uphillPaceMul;
         targetSpeed = Mth.clamp(targetSpeed, 0.11D, 2.75D);
 
         // 仅在“领路脚正在空中转髋、尚未踩实”的极短瞬间暂缓前冲；
@@ -441,7 +504,7 @@ public class GiantessMacroLocomotion {
     }
 
     /**
-     * 宏观粗网格 A* 寻路器：在 2D 粗网格上规划跨山绕崖、优先平缓山脊阶梯的全局路径。
+     * 宏观粗网格 A* 寻路器：优先走直线可步行捷径，遇真实障碍/陡崖时在 2D 粗网格上规划全局路径并做拉直平滑。
      */
     private void planMacroAStarPath(Level level, Vec3 startPos, Vec3 goalPos, float scale, double maxClimb) {
         this.macroWaypoints.clear();
@@ -452,8 +515,23 @@ public class GiantessMacroLocomotion {
         double easyDrop = maxClimb * 0.85D;
         double maxWadeDepth = Mth.clamp(scale * 0.85D, 1.5D, 45.0D);
 
-        int goalGx = Mth.clamp((int) Math.round((goalPos.x - startPos.x) / cellSize), -26, 26);
-        int goalGz = Mth.clamp((int) Math.round((goalPos.z - startPos.z) / cellSize), -26, 26);
+        // 1. 快速直线捷径校验：若从当前位置直上/直走到终点全程可安全步行（无陡崖/深渊/深水/房屋阻挡），直接走捷径！
+        if (isDirectWalkableSegment(level, startPos, goalPos, scale, maxClimb, maxStepDown, maxWadeDepth, true)) {
+            this.macroWaypoints.add(new MacroWaypoint(goalPos, false));
+            return;
+        }
+
+        double rawGx = (goalPos.x - startPos.x) / cellSize;
+        double rawGz = (goalPos.z - startPos.z) / cellSize;
+        double maxGridCoord = Math.max(Math.abs(rawGx), Math.abs(rawGz));
+        if (maxGridCoord > 26.0D) {
+            // 按比例缩放远距目标网格坐标，保持真实方位角不偏斜
+            double shrink = 26.0D / maxGridCoord;
+            rawGx *= shrink;
+            rawGz *= shrink;
+        }
+        int goalGx = (int) Math.round(rawGx);
+        int goalGz = (int) Math.round(rawGz);
         if (goalGx == 0 && goalGz == 0) {
             return;
         }
@@ -463,29 +541,31 @@ public class GiantessMacroLocomotion {
             final double groundY;
             final double gCost;
             final double fCost;
+            final boolean requiresClimb;
             @Nullable
             final Node parent;
 
-            Node(int gx, int gz, double groundY, double gCost, double fCost, @Nullable Node parent) {
+            Node(int gx, int gz, double groundY, double gCost, double fCost, boolean requiresClimb, @Nullable Node parent) {
                 this.gx = gx;
                 this.gz = gz;
                 this.groundY = groundY;
                 this.gCost = gCost;
                 this.fCost = fCost;
+                this.requiresClimb = requiresClimb;
                 this.parent = parent;
             }
         }
 
         final class CellInfo {
+            final double refY;
             final double groundY;
             final double waterDepth;
-            final boolean blocked;
             final boolean hasLowStructure;
 
-            CellInfo(double groundY, double waterDepth, boolean blocked, boolean hasLowStructure) {
+            CellInfo(double refY, double groundY, double waterDepth, boolean hasLowStructure) {
+                this.refY = refY;
                 this.groundY = groundY;
                 this.waterDepth = waterDepth;
-                this.blocked = blocked;
                 this.hasLowStructure = hasLowStructure;
             }
         }
@@ -496,14 +576,14 @@ public class GiantessMacroLocomotion {
 
         long startKey = packCell(0, 0);
         double startH = Math.hypot(goalGx, goalGz);
-        Node startNode = new Node(0, 0, startPos.y, 0.0D, startH, null);
+        Node startNode = new Node(0, 0, startPos.y, 0.0D, startH, false, null);
         open.add(startNode);
         bestG.put(startKey, 0.0D);
 
         Node bestClosestNode = startNode;
         double bestClosestDist = startH;
         int expanded = 0;
-        final int maxExpanded = 180;
+        final int maxExpanded = 260;
 
         while (!open.isEmpty() && expanded < maxExpanded) {
             Node cur = open.poll();
@@ -531,22 +611,18 @@ public class GiantessMacroLocomotion {
                     continue;
                 }
                 long nKey = packCell(ngx, ngz);
+                double wx = startPos.x + ngx * cellSize;
+                double wz = startPos.z + ngz * cellSize;
+
                 CellInfo info = cellCache.get(nKey);
-                if (info == null) {
-                    double wx = startPos.x + ngx * cellSize;
-                    double wz = startPos.z + ngz * cellSize;
+                if (info == null || Math.abs(info.refY - cur.groundY) > maxClimb) {
                     double gy = sampleHighSlopeSurfaceY(level, wx, wz, cur.groundY, scale);
                     double wd = sampleWaterDepth(level, wx, wz, gy);
-                    // 仅对“平走高度段”判定山体躯干阻挡；并检测低矮立体建筑（如村民房屋）给 A* 施加绕行偏好！
-                    boolean isClimbSlope = (gy - cur.groundY) > maxClimb * 0.85D;
-                    boolean wallHit = !isClimbSlope
-                            && hasTorsoMountainCollision(level, wx, wz, gy, scale, d[0], d[1]).blocked;
-                    boolean lowStruct = !isClimbSlope
-                            && hasLowStructureObstacle(level, wx, wz, cur.groundY, scale);
-                    info = new CellInfo(gy, wd, wallHit, lowStruct);
+                    boolean lowStruct = hasLowStructureObstacle(level, wx, wz, cur.groundY, scale);
+                    info = new CellInfo(cur.groundY, gy, wd, lowStruct);
                     cellCache.put(nKey, info);
                 }
-                if (info.blocked || info.waterDepth > maxWadeDepth) {
+                if (info.waterDepth > maxWadeDepth) {
                     continue;
                 }
 
@@ -558,23 +634,34 @@ public class GiantessMacroLocomotion {
                     continue;
                 }
 
+                // 按归一化前进方向实时校验躯干防穿山体，避免单一方向缓存误杀有效山脊路
+                boolean isClimbSlope = climb > maxClimb;
                 double stepDist = (d[0] != 0 && d[1] != 0) ? 1.414D : 1.0D;
+                if (!isClimbSlope) {
+                    double nx = d[0] / stepDist;
+                    double nz = d[1] / stepDist;
+                    if (hasTorsoMountainCollision(level, wx, wz, info.groundY, scale, nx, nz).blocked) {
+                        continue;
+                    }
+                }
+
                 double terrainPenalty = 0.0D;
                 if (info.hasLowStructure) {
-                    // 村民房屋/低矮建筑绕行代价：平原上有空地时 A* 提前优雅绕开，彻底避免走近房前卡脚！
-                    terrainPenalty += 6.5D;
+                    // 人造房屋/低矮建筑适度绕行代价：平原上有空地时提前绕开，但绝不误伤自然山坡！
+                    terrainPenalty += 2.6D;
                 }
-                if (climb > maxClimb) {
-                    // 陡坡攀岩代价高于普通平路：有好走的山脊缓坡优先绕走，真要上山顶则直接引路至岩壁起攀！
-                    terrainPenalty += 4.2D + ((climb - maxClimb) / Math.max(1.0D, scale * 0.4D)) * 3.2D;
+                if (isClimbSlope) {
+                    // 陡坡手脚攀岩代价显著高于普通缓坡：附近有可步行山脊捷径时优先走上去，确无缓坡再引路起攀
+                    terrainPenalty += 5.5D + ((climb - maxClimb) / Math.max(1.0D, scale * 0.35D)) * 4.0D;
                 } else if (climb > 0.0D) {
-                    terrainPenalty += (climb / Math.max(1.0D, maxClimb)) * 1.1D;
+                    // 可轻松迈上的自然上坡只给轻微坡度代价，鼓励直接走最短上坡捷径而非大幅绕路！
+                    terrainPenalty += (climb / Math.max(1.0D, maxClimb)) * 0.35D;
                 }
                 if (drop > easyDrop) {
-                    // 高于舒适步深的跨下台阶增加偏好代价：若有平缓绕路（如山脊阶梯）会自动选绕路，否则果断跨下！
-                    terrainPenalty += ((drop - easyDrop) / Math.max(1.0D, maxStepDown - easyDrop)) * 2.2D;
+                    // 高于舒适步深的跨下台阶增加偏好代价：若有平缓绕路会自动选绕路，否则果断跨下！
+                    terrainPenalty += ((drop - easyDrop) / Math.max(1.0D, maxStepDown - easyDrop)) * 1.8D;
                 } else if (drop > 0.0D) {
-                    terrainPenalty += (drop / Math.max(1.0D, maxClimb)) * 0.35D;
+                    terrainPenalty += (drop / Math.max(1.0D, maxClimb)) * 0.25D;
                 }
                 if (info.waterDepth > 2.0D) {
                     terrainPenalty += 0.35D;
@@ -585,27 +672,172 @@ public class GiantessMacroLocomotion {
                 if (prevG == null || nextG < prevG - 1.0E-4D) {
                     bestG.put(nKey, nextG);
                     double h = Math.hypot(goalGx - ngx, goalGz - ngz) * 1.05D;
-                    open.add(new Node(ngx, ngz, info.groundY, nextG, nextG + h, cur));
+                    open.add(new Node(ngx, ngz, info.groundY, nextG, nextG + h, isClimbSlope, cur));
                 }
             }
         }
 
-        // 回溯生成平滑粗路径点（跳过起点本身，末尾补上真实目标点）
-        List<Vec3> raw = new ArrayList<>();
+        // 回溯生成粗路径点（跳过起点本身，末尾补上真实目标点）
+        List<MacroWaypoint> raw = new ArrayList<>();
         Node n = bestClosestNode;
         while (n != null && n.parent != null) {
-            raw.add(new Vec3(startPos.x + n.gx * cellSize, n.groundY, startPos.z + n.gz * cellSize));
+            raw.add(new MacroWaypoint(
+                    new Vec3(startPos.x + n.gx * cellSize, n.groundY, startPos.z + n.gz * cellSize),
+                    n.requiresClimb));
             n = n.parent;
         }
         Collections.reverse(raw);
+        raw.add(new MacroWaypoint(goalPos, false));
 
-        // 简化共线路点，使行走路线干净流畅
-        for (int i = 0; i < raw.size(); i++) {
-            if (i == 0 || i == raw.size() - 1 || i % 2 == 1) {
-                this.macroWaypoints.add(raw.get(i));
-            }
+        // 贪心拉直平滑（String-Pulling）：消除 8 方向粗网格锯齿拐角，直接连接最短可步行斜线捷径！
+        this.smoothMacroWaypoints(level, startPos, raw, scale, maxClimb, maxStepDown, maxWadeDepth);
+    }
+
+    /**
+     * 对宏观路点执行贪心视线拉直（String-Pulling）：跳过所有多余的粗网格折角，同时保留必须攀岩的崖底切入点。
+     */
+    private void smoothMacroWaypoints(Level level, Vec3 startPos, List<MacroWaypoint> raw,
+                                      float scale, double maxClimb, double maxStepDown, double maxWadeDepth) {
+        if (raw.isEmpty()) {
+            return;
         }
-        this.macroWaypoints.add(goalPos);
+        Vec3 anchorPos = startPos;
+        int idx = 0;
+        int total = raw.size();
+
+        while (idx < total) {
+            // 若当前节点本身要求攀岩，必须原样保留以便精准走到崖底起攀
+            if (raw.get(idx).requiresClimb()) {
+                MacroWaypoint climbWp = raw.get(idx);
+                this.macroWaypoints.add(climbWp);
+                anchorPos = climbWp.pos();
+                idx++;
+                continue;
+            }
+
+            // 最多向前跨越到下一个攀岩点之前（或最多 10 个节点）寻找最远可直达捷径
+            int maxLookIdx = Math.min(total - 1, idx + 10);
+            for (int k = idx; k <= maxLookIdx; k++) {
+                if (raw.get(k).requiresClimb()) {
+                    maxLookIdx = Math.max(idx, k - 1);
+                    break;
+                }
+            }
+
+            int chosen = idx;
+            for (int j = maxLookIdx; j > idx; j--) {
+                boolean isFinalGoal = (j == total - 1);
+                if (isDirectWalkableSegment(level, anchorPos, raw.get(j).pos(),
+                        scale, maxClimb, maxStepDown, maxWadeDepth, isFinalGoal)) {
+                    chosen = j;
+                    break;
+                }
+            }
+
+            MacroWaypoint picked = raw.get(chosen);
+            this.macroWaypoints.add(picked);
+            anchorPos = picked.pos();
+            idx = chosen + 1;
+        }
+    }
+
+    /**
+     * 检验两点之间是否可沿直线直接步行通过（无陡崖/深渊/深水/人造房屋阻挡，且终点高程确实可由步行到达）。
+     */
+    private static boolean isDirectWalkableSegment(Level level, Vec3 from, Vec3 to, float scale,
+                                                   double maxClimb, double maxStepDown, double maxWadeDepth,
+                                                   boolean verifyEndElevation) {
+        double dx = to.x - from.x;
+        double dz = to.z - from.z;
+        double dist = Math.hypot(dx, dz);
+        if (dist < 1.0E-3D) {
+            return !verifyEndElevation || (to.y - from.y) <= maxClimb * 0.95D;
+        }
+
+        double stepLen = Mth.clamp(scale * 0.25D, 1.5D, 6.0D);
+        int steps = Mth.ceil(dist / stepLen);
+        if (steps > 36) {
+            return false;
+        }
+
+        double ndx = dx / dist;
+        double ndz = dz / dist;
+        double prevY = from.y;
+
+        for (int i = 1; i <= steps; i++) {
+            double t = (double) i / steps;
+            double sx = Mth.lerp(t, from.x, to.x);
+            double sz = Mth.lerp(t, from.z, to.z);
+            FootprintEval eval = evaluateFootprint(level, sx, sz, prevY, scale, maxClimb, ndx, ndz);
+            if (eval.blocked() || !eval.hasRealGround()) {
+                return false;
+            }
+            double nextY = eval.groundY();
+            double climb = nextY - prevY;
+            double drop = prevY - nextY;
+            if (climb > maxClimb * 0.92D || drop > maxStepDown * 0.85D) {
+                return false;
+            }
+            if (sampleWaterDepth(level, sx, sz, nextY) > maxWadeDepth) {
+                return false;
+            }
+            // 仅避开非终点旁的人造房屋，避免拉直穿房而过
+            if (i < steps && hasLowStructureObstacle(level, sx, sz, prevY, scale)) {
+                return false;
+            }
+            prevY = nextY;
+        }
+
+        return !verifyEndElevation || (to.y - prevY) <= maxClimb * 0.95D;
+    }
+
+    /**
+     * 精准判断前方指定方向是否为“无法直接步行上去的真正陡崖/高墙”：
+     * - 正常 30°~50° 自然山坡单步落差 <= maxClimb 且坡度比 < 1.38，恒返回 false（直接走上去，绝不误触发手脚攀爬！）；
+     * - 仅当眼前存在超出步行跨阶上限的高陡岩壁（被阻挡高坎，或坡度 >= ~54° 且总高差 > maxClimb * 1.18）时才返回 true。
+     */
+    public static boolean isTrueClimbableCliffAhead(Level level, Vec3 pos, float yawDeg, float scale) {
+        double maxClimb = getMaxClimb(scale);
+        Vec3 forward = Vec3.directionFromRotation(0.0F, yawDeg);
+
+        double d1 = Mth.clamp(scale * 0.20D, 1.4D, 9.0D);
+        double d2 = Mth.clamp(scale * 0.36D, 2.4D, 16.0D);
+        double d3 = Mth.clamp(scale * 0.52D, 3.4D, 23.0D);
+
+        double x1 = pos.x + forward.x * d1;
+        double z1 = pos.z + forward.z * d1;
+        double x2 = pos.x + forward.x * d2;
+        double z2 = pos.z + forward.z * d2;
+        double x3 = pos.x + forward.x * d3;
+        double z3 = pos.z + forward.z * d3;
+
+        double y1 = sampleHighSlopeSurfaceY(level, x1, z1, pos.y, scale);
+        double y2 = sampleHighSlopeSurfaceY(level, x2, z2, Math.max(pos.y, y1), scale);
+        double y3 = sampleHighSlopeSurfaceY(level, x3, z3, Math.max(pos.y, y2), scale);
+
+        double rise1 = y1 - pos.y;
+        double rise2 = y2 - pos.y;
+        double rise3 = y3 - pos.y;
+        double minCliffLift = Math.max(maxClimb * 1.18D, scale * 0.52D);
+
+        // 1. 贴身存在无法直接跨步上去的高陡峭坎（单步高差超限或脚步阻挡）
+        FootprintEval eval1 = evaluateFootprint(level, x1, z1, pos.y, scale, maxClimb, forward.x, forward.z);
+        double refY2 = (!eval1.blocked() && eval1.hasRealGround()) ? eval1.groundY() : pos.y;
+        FootprintEval eval2 = evaluateFootprint(level, x2, z2, refY2, scale, maxClimb, forward.x, forward.z);
+        boolean blockedHighLedge = (eval1.blocked() && rise1 >= Math.max(maxClimb * 1.05D, scale * 0.45D))
+                || (eval2.blocked() && Math.max(rise1, rise2) >= minCliffLift);
+        if (blockedHighLedge) {
+            return true;
+        }
+
+        // 2. 持续超陡岩壁坡度（tan(54°) ≈ 1.38），彻底过滤 45°~50° 可轻松步行的自然斜坡
+        boolean steepNearWall = rise1 >= Math.max(maxClimb * 1.08D, scale * 0.46D) && (rise1 / d1) >= 1.38D;
+        boolean steepMidWall = rise2 >= minCliffLift && (rise2 / d2) >= 1.38D;
+        boolean steepFarWall = rise3 >= Math.max(maxClimb * 1.35D, scale * 0.62D)
+                && (rise3 / d3) >= 1.45D
+                && ((y3 - y1) / Math.max(1.0D, d3 - d1)) >= 1.38D;
+
+        return steepNearWall || steepMidWall || steepFarWall;
     }
 
     private static long packCell(int gx, int gz) {
@@ -679,7 +911,12 @@ public class GiantessMacroLocomotion {
         } else if (rawGroundY < pos.y - 1.5D) {
             this.smoothedGroundY = rawGroundY;
         } else {
-            double alpha = rawGroundY >= this.smoothedGroundY ? 0.22D : 0.32D;
+            double alpha;
+            if (rawGroundY - this.smoothedGroundY > maxClimb * 0.45D) {
+                alpha = 0.38D;
+            } else {
+                alpha = rawGroundY >= this.smoothedGroundY ? 0.24D : 0.32D;
+            }
             this.smoothedGroundY = Mth.lerp(alpha, this.smoothedGroundY, rawGroundY);
         }
 
@@ -700,7 +937,10 @@ public class GiantessMacroLocomotion {
                 onGround = false;
             }
         } else if (heightDiff > 0.015D && heightDiff <= maxClimb) {
-            double maxLiftPerTick = Mth.clamp(scale * 0.012D + 0.12D, 0.16D, 0.48D);
+            // 抬升速率至少与当前水平行进在 45° 斜坡上的攀升速度匹配，防止高速上坡时角色 Y 滞后陷地而误触发阻挡！
+            double horizStep = Math.hypot(nextX - pos.x, nextZ - pos.z);
+            double baseLiftPerTick = Mth.clamp(scale * 0.015D + 0.14D, 0.18D, 0.60D);
+            double maxLiftPerTick = Math.max(baseLiftPerTick, horizStep * 1.15D);
             nextY = pos.y + Math.min(heightDiff, maxLiftPerTick);
             vy = 0.0D;
             onGround = true;
@@ -1017,16 +1257,16 @@ public class GiantessMacroLocomotion {
     }
 
     /**
-     * 检测脚下及小腿高度区间是否存在低矮立体建筑/障碍（如村民房屋、木屋墙檐、栅栏房柱），
-     * 供宏观 A* 与局部扇形避障提前绕开，避免 20x+ 巨娘走近房屋后卡脚或踩穿屋檐。
+     * 检测脚下及小腿高度区间是否存在人造低矮立体建筑（如村民房屋、木屋墙檐、栅栏房柱），
+     * 严格排除泥土/草方块/石头/砂岩/陶瓦等自然地形，避免把自然上坡误判成房屋障碍而大幅绕路！
      */
     private static boolean hasLowStructureObstacle(Level level, double cx, double cz, double refY, float scale) {
-        double probeR = Mth.clamp(scale * 0.22D, 1.0D, 9.0D);
+        double probeR = Mth.clamp(scale * 0.20D, 1.0D, 8.0D);
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 1;
-        int yLow = Mth.clamp(Mth.floor(refY + Math.max(1.5D, scale * 0.10D)), minY, maxY);
-        int yMid = Mth.clamp(Mth.floor(refY + Math.max(3.0D, scale * 0.24D)), minY, maxY);
-        int yHigh = Mth.clamp(Mth.floor(refY + Math.max(4.5D, scale * 0.38D)), minY, maxY);
+        int yLow = Mth.clamp(Mth.floor(refY + Math.max(1.2D, scale * 0.08D)), minY, maxY);
+        int yMid = Mth.clamp(Mth.floor(refY + Math.max(2.6D, scale * 0.22D)), minY, maxY);
+        int yHigh = Mth.clamp(Mth.floor(refY + Math.max(4.0D, scale * 0.36D)), minY, maxY);
 
         double[][] pts = {
                 {0.0D, 0.0D}, {probeR, 0.0D}, {-probeR, 0.0D}, {0.0D, probeR}, {0.0D, -probeR}
@@ -1037,11 +1277,11 @@ public class GiantessMacroLocomotion {
             int bx = Mth.floor(cx + p[0]);
             int bz = Mth.floor(cz + p[1]);
             pos.set(bx, yLow, bz);
-            boolean h1 = isSolidTerrain(level, pos, scale);
+            boolean h1 = isSolidStructureAt(level, pos, scale);
             pos.set(bx, yMid, bz);
-            boolean h2 = isSolidTerrain(level, pos, scale);
+            boolean h2 = isSolidStructureAt(level, pos, scale);
             pos.set(bx, yHigh, bz);
-            boolean h3 = isSolidTerrain(level, pos, scale);
+            boolean h3 = isSolidStructureAt(level, pos, scale);
             if (h1 || h2 || h3) {
                 hits++;
                 if (hits >= 2) {
@@ -1050,6 +1290,18 @@ public class GiantessMacroLocomotion {
             }
         }
         return false;
+    }
+
+    private static boolean isSolidStructureAt(Level level, BlockPos pos, float scale) {
+        BlockState state = level.getBlockState(pos);
+        if (isPassableForGiant(state, scale) || state.getCollisionShape(level, pos).isEmpty()) {
+            return false;
+        }
+        // 恶地天然山体包含大量陶瓦，不作为低矮房屋障碍触发绕行
+        if (state.is(BlockTags.TERRACOTTA)) {
+            return false;
+        }
+        return GiantessStompFeedback.isProtectedBuildingBlock(state);
     }
 
     private static boolean hasSolidOverhangWall(Level level, int bx, int bz,

@@ -23,7 +23,9 @@ public record GiantessSummary(
         boolean following,
         boolean hasGoto,
         int grabState,
-        int climbState
+        int climbState,
+        boolean hasOwner,
+        boolean ownedByMe
 ) {
     public void write(FriendlyByteBuf buf) {
         buf.writeUUID(this.uuid);
@@ -42,6 +44,8 @@ public record GiantessSummary(
         buf.writeBoolean(this.hasGoto);
         buf.writeVarInt(this.grabState);
         buf.writeVarInt(this.climbState);
+        buf.writeBoolean(this.hasOwner);
+        buf.writeBoolean(this.ownedByMe);
     }
 
     public static GiantessSummary read(FriendlyByteBuf buf) {
@@ -61,7 +65,9 @@ public record GiantessSummary(
                 buf.readBoolean(),
                 buf.readBoolean(),
                 buf.readVarInt(),
-                buf.readVarInt()
+                buf.readVarInt(),
+                buf.readBoolean(),
+                buf.readBoolean()
         );
     }
 

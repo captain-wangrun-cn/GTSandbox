@@ -24,8 +24,12 @@ import java.util.Random;
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GiantessCameraShakeHandler {
 
+    public static final float MIN_MULTIPLIER = 0.0F;
+    public static final float MAX_MULTIPLIER = 3.0F;
+    public static final float DEFAULT_MULTIPLIER = 1.5F;
+
     public static volatile boolean enabled = true;
-    public static volatile float globalMultiplier = 1.0F;
+    public static volatile float globalMultiplier = DEFAULT_MULTIPLIER;
 
     private static final float MAX_ANGLE_DEG = 3.5F;
     private static final float MAX_PITCH_DEG = 3.3F;
@@ -73,8 +77,9 @@ public final class GiantessCameraShakeHandler {
 
         double linear = Mth.clamp(1.0D - (dist / radiusBlocks), 0.0D, 1.0D);
         float attenuation = (float) Math.pow(linear, 1.8D);
-        float impulse = intensity * attenuation * Mth.clamp(globalMultiplier, 0.0F, 3.0F);
-        if (impulse <= 0.003F) {
+        float impulse = intensity * attenuation;
+        float effectiveMult = Mth.clamp(globalMultiplier, MIN_MULTIPLIER, MAX_MULTIPLIER);
+        if (impulse * Math.max(1.0F, effectiveMult) <= 0.003F) {
             return;
         }
 
@@ -117,7 +122,7 @@ public final class GiantessCameraShakeHandler {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || !enabled) {
+        if (mc.level == null || !enabled || globalMultiplier <= 0.001F) {
             if (currentEnergy != 0.0F || prevEnergy != 0.0F || remainingTicks != 0) {
                 reset();
             }
@@ -152,7 +157,8 @@ public final class GiantessCameraShakeHandler {
 
     @SubscribeEvent
     public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
-        if (!enabled) {
+        float multiplier = Mth.clamp(globalMultiplier, MIN_MULTIPLIER, MAX_MULTIPLIER);
+        if (!enabled || multiplier <= 0.001F) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -186,12 +192,13 @@ public final class GiantessCameraShakeHandler {
         float rollWave = rollPolarity * (Mth.sin(t * 1.9F + 1.15F) * 0.68F + Mth.sin(t * 3.1F + 2.05F) * 0.32F);
         float yawWave = rollPolarity * (Mth.sin(t * 1.9F + 2.25F) * 0.64F + Mth.sin(t * 3.1F + 0.35F) * 0.36F);
 
-        // 平滑饱和曲线，确保超大体型叠加下振幅自然封顶，绝不超过 3.5 度
-        float strength = (float) Math.tanh(env / 1.95F);
+        // 平滑饱和曲线，确保超大体型叠加下振幅自然封顶，并按全局晃动程度设置线性缩放
+        float strength = (float) Math.tanh(env / 1.95F) * multiplier;
+        float maxAngle = MAX_ANGLE_DEG * Math.max(1.0F, multiplier);
 
-        float pitchOffset = Mth.clamp(pitchWave * strength * MAX_PITCH_DEG, -MAX_ANGLE_DEG, MAX_ANGLE_DEG);
-        float rollOffset = Mth.clamp(rollWave * strength * MAX_ROLL_DEG, -MAX_ANGLE_DEG, MAX_ANGLE_DEG);
-        float yawOffset = Mth.clamp(yawWave * strength * MAX_YAW_DEG, -MAX_ANGLE_DEG, MAX_ANGLE_DEG);
+        float pitchOffset = Mth.clamp(pitchWave * strength * MAX_PITCH_DEG, -maxAngle, maxAngle);
+        float rollOffset = Mth.clamp(rollWave * strength * MAX_ROLL_DEG, -maxAngle, maxAngle);
+        float yawOffset = Mth.clamp(yawWave * strength * MAX_YAW_DEG, -maxAngle, maxAngle);
 
         lastPitchOffset = pitchOffset;
         lastYawOffset = yawOffset;

@@ -18,12 +18,14 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.ClientPacketHandler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
+import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -40,6 +42,7 @@ public final class ModNetwork {
     private static final String PROTOCOL_VERSION = "1";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+
             new ResourceLocation(Gtsandbox.MODID, "main"),
             () -> PROTOCOL_VERSION,
             PROTOCOL_VERSION::equals,
@@ -66,6 +69,14 @@ public final class ModNetwork {
     public static final int ACTION_SET_POSTURE = 17;
     public static final int ACTION_PLACE_SHOULDER = 18;
     public static final int ACTION_TOGGLE_THROW_FALL_DAMAGE = 19;
+    public static final int ACTION_TOGGLE_STOMP_DAMAGE = 20;
+    public static final int ACTION_TOGGLE_STOMP_OWNER = 21;
+    public static final int ACTION_TOGGLE_STOMP_FRIENDLY = 22;
+    public static final int ACTION_TOGGLE_STOMP_NEUTRAL = 23;
+    public static final int ACTION_TOGGLE_STOMP_HOSTILE = 24;
+    public static final int ACTION_TOGGLE_STOMP_OTHER_PLAYERS = 25;
+    public static final int ACTION_CLAIM_OWNER = 26;
+    public static final int ACTION_SET_STOMP_DAMAGE_MULTIPLIER = 27;
 
     private static int nextPacketId = 0;
 
@@ -193,7 +204,9 @@ public final class ModNetwork {
                     g.isFollowingPlayer(),
                     g.hasGotoTarget(),
                     g.getGrabState(),
-                    g.getClimbState()
+                    g.getClimbState(),
+                    g.hasOwner(),
+                    g.isOwner(player)
             ));
         }
 
@@ -220,7 +233,8 @@ public final class ModNetwork {
 
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new S2CGiantessListPacket(summaries, selected, quickMode, openGui,
-                        GiantessDummyEntity.enableThrowFallDamage));
+                        GiantessDummyEntity.enableThrowFallDamage,
+                        StompDamageRules.snapshot()));
     }
 
     public static ItemStack findHeldController(ServerPlayer player) {
@@ -277,7 +291,8 @@ public final class ModNetwork {
             @Nullable UUID selectedUuid,
             int quickMode,
             boolean openGui,
-            boolean throwFallDamage
+            boolean throwFallDamage,
+            StompDamageRules.Snapshot stompRules
     ) {
         public static void encode(S2CGiantessListPacket msg, FriendlyByteBuf buf) {
             buf.writeVarInt(msg.summaries.size());
@@ -291,6 +306,7 @@ public final class ModNetwork {
             buf.writeVarInt(msg.quickMode);
             buf.writeBoolean(msg.openGui);
             buf.writeBoolean(msg.throwFallDamage);
+            msg.stompRules.write(buf);
         }
 
         public static S2CGiantessListPacket decode(FriendlyByteBuf buf) {
@@ -303,7 +319,8 @@ public final class ModNetwork {
             int mode = buf.readVarInt();
             boolean open = buf.readBoolean();
             boolean fallDamage = buf.readBoolean();
-            return new S2CGiantessListPacket(list, sel, mode, open, fallDamage);
+            StompDamageRules.Snapshot stomp = StompDamageRules.Snapshot.read(buf);
+            return new S2CGiantessListPacket(list, sel, mode, open, fallDamage, stomp);
         }
 
         public static void handle(S2CGiantessListPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -365,13 +382,17 @@ public final class ModNetwork {
 
                 if (msg.actionId == ACTION_TOGGLE_THROW_FALL_DAMAGE) {
                     boolean nextState = !GiantessDummyEntity.enableThrowFallDamage;
-                    GiantessDummyEntity.enableThrowFallDamage = nextState;
+                    Config.setThrowFallDamage(nextState);
                     player.displayClientMessage(Component.literal(nextState
                             ? "§c[控制终端] 投掷摔落伤害已开启（靠近预计落点范围时按当前高度结算）"
                             : "§a[控制终端] 投掷摔落伤害已关闭（玩闹抛飞免摔）"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
+                    return;
+                }
+
+                if (handleStompRuleAction(player, msg.actionId, msg.floatValue, msg.refreshGui)) {
                     return;
                 }
 
@@ -390,10 +411,19 @@ public final class ModNetwork {
 
                 switch (msg.actionId) {
                     case ACTION_SELECT_BIND -> {
+                        target.assignOwnerIfAbsent(player);
                         if (!controller.isEmpty()) {
                             GiantessControllerItem.setSelected(controller, target.getUUID(), label);
                         }
                         player.displayClientMessage(Component.literal("§b[控制终端] 已锁定控制目标：" + label), true);
+                    }
+                    case ACTION_CLAIM_OWNER -> {
+                        if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
+                            player.displayClientMessage(Component.literal("§c[控制终端] 该实体已绑定其他主人（需 OP 权限转让）"), true);
+                        } else {
+                            target.setOwnerUuid(player.getUUID());
+                            player.displayClientMessage(Component.literal("§a[控制终端] 你已成为 " + label + " 的主人"), true);
+                        }
                     }
                     case ACTION_SET_SCALE -> {
                         target.setGiantessScale(msg.floatValue);
@@ -517,6 +547,32 @@ public final class ModNetwork {
                 }
             });
             ctx.setPacketHandled(true);
+        }
+
+        private static boolean handleStompRuleAction(ServerPlayer player, int actionId,
+                                                     float floatValue, boolean refreshGui) {
+            if (actionId == ACTION_TOGGLE_STOMP_DAMAGE) {
+                Config.setStompDamageEnabled(!StompDamageRules.enableStompDamage);
+            } else if (actionId == ACTION_SET_STOMP_DAMAGE_MULTIPLIER) {
+                Config.setStompDamageMultiplier(floatValue);
+            } else {
+                StompDamageRules.Category category = switch (actionId) {
+                    case ACTION_TOGGLE_STOMP_OWNER -> StompDamageRules.Category.OWNER;
+                    case ACTION_TOGGLE_STOMP_FRIENDLY -> StompDamageRules.Category.FRIENDLY;
+                    case ACTION_TOGGLE_STOMP_NEUTRAL -> StompDamageRules.Category.NEUTRAL;
+                    case ACTION_TOGGLE_STOMP_HOSTILE -> StompDamageRules.Category.HOSTILE;
+                    case ACTION_TOGGLE_STOMP_OTHER_PLAYERS -> StompDamageRules.Category.OTHER_PLAYER;
+                    default -> null;
+                };
+                if (category == null) {
+                    return false;
+                }
+                Config.setStompDamageCategory(category, !StompDamageRules.isCategoryEnabled(category));
+            }
+            if (refreshGui) {
+                sendGiantessListTo(player, false);
+            }
+            return true;
         }
     }
 

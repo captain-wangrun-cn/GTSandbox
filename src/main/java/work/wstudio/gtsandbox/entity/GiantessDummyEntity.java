@@ -12,13 +12,16 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.SpawnGroupData;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -29,6 +32,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -44,6 +48,7 @@ import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.item.GiantessSpawnEggItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.network.ModNetwork;
@@ -244,6 +249,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private float appliedScale = -1.0F;
     private float footstepSoundScale = DEFAULT_FOOTSTEP_SOUND_SCALE;
     @Nullable
+    private UUID ownerUuid = null;
+    @Nullable
     private UUID followPlayerUuid = null;
     @Nullable
     private Vec3 commandGotoTarget = null;
@@ -425,6 +432,18 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         tag.put("RigProportions", this.cachedRigProportions.toNbt());
         tag.putInt("PaceMode", this.getPaceMode());
         tag.putInt("Posture", this.getPosture());
+        if (this.ownerUuid != null) {
+            tag.putUUID("OwnerUUID", this.ownerUuid);
+        }
+        if (this.followPlayerUuid != null) {
+            tag.putUUID("FollowPlayerUUID", this.followPlayerUuid);
+        }
+        if (this.commandGotoTarget != null) {
+            tag.putDouble("CommandGotoX", this.commandGotoTarget.x);
+            tag.putDouble("CommandGotoY", this.commandGotoTarget.y);
+            tag.putDouble("CommandGotoZ", this.commandGotoTarget.z);
+            tag.putBoolean("CommandGotoIsRush", this.oneShotRushActive);
+        }
     }
 
     @Override
@@ -447,6 +466,66 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         if (tag.contains("Posture")) {
             this.setPosture(tag.getInt("Posture"));
+        }
+        if (tag.hasUUID("OwnerUUID")) {
+            this.ownerUuid = tag.getUUID("OwnerUUID");
+        } else {
+            this.ownerUuid = null;
+        }
+        if (tag.hasUUID("FollowPlayerUUID")) {
+            this.followPlayerUuid = tag.getUUID("FollowPlayerUUID");
+        } else {
+            this.followPlayerUuid = null;
+        }
+        if (tag.contains("CommandGotoX") && tag.contains("CommandGotoY") && tag.contains("CommandGotoZ")) {
+            this.commandGotoTarget = new Vec3(
+                    tag.getDouble("CommandGotoX"),
+                    tag.getDouble("CommandGotoY"),
+                    tag.getDouble("CommandGotoZ")
+            );
+            this.oneShotRushActive = tag.getBoolean("CommandGotoIsRush");
+            this.syncGotoTargetData(this.commandGotoTarget, this.oneShotRushActive);
+        } else {
+            this.clearCommandGotoTarget();
+        }
+    }
+
+    @Override
+    @Nullable
+    public SpawnGroupData finalizeSpawn(
+            ServerLevelAccessor level,
+            DifficultyInstance difficulty,
+            MobSpawnType reason,
+            @Nullable SpawnGroupData spawnData,
+            @Nullable CompoundTag dataTag
+    ) {
+        UUID pendingOwner = GiantessSpawnEggItem.consumePendingOwner();
+        if (pendingOwner != null && this.ownerUuid == null) {
+            this.ownerUuid = pendingOwner;
+        }
+        return super.finalizeSpawn(level, difficulty, reason, spawnData, dataTag);
+    }
+
+    @Nullable
+    public UUID getOwnerUuid() {
+        return this.ownerUuid;
+    }
+
+    public void setOwnerUuid(@Nullable UUID ownerUuid) {
+        this.ownerUuid = ownerUuid;
+    }
+
+    public boolean hasOwner() {
+        return this.ownerUuid != null;
+    }
+
+    public boolean isOwner(@Nullable Entity entity) {
+        return this.ownerUuid != null && entity != null && this.ownerUuid.equals(entity.getUUID());
+    }
+
+    public void assignOwnerIfAbsent(@Nullable Player player) {
+        if (this.ownerUuid == null && player != null) {
+            this.ownerUuid = player.getUUID();
         }
     }
 
@@ -925,6 +1004,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     // ==================== 导航、跟随与抓取控制 API ====================
 
     public boolean toggleFollowPlayer(Player player) {
+        this.assignOwnerIfAbsent(player);
         this.commandGotoTarget = null;
         this.oneShotRushActive = false;
         if (this.followPlayerUuid != null && this.followPlayerUuid.equals(player.getUUID())) {
@@ -1336,6 +1416,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return InteractionResult.PASS;
         }
         if (!this.level().isClientSide) {
+            this.assignOwnerIfAbsent(player);
             if (state == GRAB_IDLE) {
                 this.startGrabbing(player);
                 player.displayClientMessage(Component.literal("§e[GTSandbox] 她俯下身伸手来抓你..."), true);
@@ -1646,10 +1727,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
             if (this.climbCooldownTicks == 0 && this.getGrabState() == GRAB_IDLE && this.onGround()) {
                 boolean hasNav = this.commandGotoTarget != null || this.followPlayerUuid != null;
-                boolean steepMountainApproach = hasNav && this.macroLocomotion.getSteepApproachTicks() >= 12;
-                boolean navigatingHardStuck = hasNav && this.macroLocomotion.getStuckTicks() >= 36;
-                // 仅在存在移动目标时自动触发深坑攀爬，避免原地站立时以无上升意图卡进攀爬态
-                boolean deepPitTrapped = hasNav && this.tickCount % 15 == 0 && this.isDeeplyTrappedInPit();
+                boolean steepMountainApproach = hasNav && this.macroLocomotion.getSteepApproachTicks() >= 14;
+                boolean navigatingHardStuck = hasNav && this.macroLocomotion.getStuckTicks() >= 40;
+                // 仅在存在移动目标且确实发生卡滞时检测深坑受困，避免正常走过山谷或山坡旁误触发手脚攀爬
+                boolean deepPitTrapped = hasNav
+                        && this.macroLocomotion.getStuckTicks() >= 16
+                        && this.tickCount % 15 == 0
+                        && this.isDeeplyTrappedInPit();
 
                 if (steepMountainApproach || navigatingHardStuck || deepPitTrapped) {
                     float prefYaw = (steepMountainApproach || navigatingHardStuck)
@@ -1802,18 +1886,22 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         double maxClimb = GiantessMacroLocomotion.getMaxClimb(scale);
         double probeDist = Mth.clamp(scale * 0.30D, 2.5D, 14.0D);
         int blockedDirs = 0;
-        double[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        double[][] dirs = {
+                { 1.0D,  0.0D}, {-1.0D,  0.0D}, { 0.0D,  1.0D}, { 0.0D, -1.0D},
+                { 0.707D,  0.707D}, { 0.707D, -0.707D}, {-0.707D,  0.707D}, {-0.707D, -0.707D}
+        };
         for (double[] d : dirs) {
+            // 传入真实向外试探方向 (d[0], d[1])，防止无方向检测把身旁单侧山坡误判成四周绝壁
             GiantessMacroLocomotion.FootprintEval eval = GiantessMacroLocomotion.evaluateFootprint(
                     this.level(),
                     this.getX() + d[0] * probeDist,
                     this.getZ() + d[1] * probeDist,
-                    this.getY(), scale, maxClimb);
+                    this.getY(), scale, maxClimb, d[0], d[1]);
             if (eval.blocked()) {
                 blockedDirs++;
             }
         }
-        return blockedDirs >= 3;
+        return blockedDirs >= 7;
     }
 
     /**

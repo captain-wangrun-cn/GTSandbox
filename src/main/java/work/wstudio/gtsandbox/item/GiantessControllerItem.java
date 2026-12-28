@@ -135,6 +135,7 @@ public class GiantessControllerItem extends Item {
      * 右键巨人任意身体部件时调用：绑定该指定巨人实体（普通右键打开面板，Shift + 右键执行快捷动作）。
      */
     public static void handleInteractWithGiantess(ServerPlayer player, ItemStack stack, GiantessDummyEntity target) {
+        target.assignOwnerIfAbsent(player);
         String label = formatLabel(target);
         setSelected(stack, target.getUUID(), label);
         if (player.isShiftKeyDown()) {

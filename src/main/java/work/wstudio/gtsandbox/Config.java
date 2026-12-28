@@ -1,12 +1,17 @@
 package work.wstudio.gtsandbox;
 
+import net.minecraft.util.Mth;
+import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
 
+import work.wstudio.gtsandbox.client.fx.GiantessCameraShakeHandler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
+import work.wstudio.gtsandbox.world.StompDamageRules;
 
 /**
  * GTSandbox 通用配置（震动、粒子、自然压痕、重踏破坏与建筑保护开关）。
@@ -18,6 +23,10 @@ public class Config {
     private static final ForgeConfigSpec.BooleanValue ENABLE_CAMERA_SHAKE = BUILDER
             .comment("Enable low-frequency camera shake on nearby giantess footsteps")
             .define("enableCameraShake", true);
+
+    private static final ForgeConfigSpec.DoubleValue CAMERA_SHAKE_INTENSITY = BUILDER
+            .comment("Camera shake intensity multiplier on nearby giantess footsteps (0.0 = off, 1.5 = default, max 3.0)")
+            .defineInRange("cameraShakeIntensity", 1.5D, 0.0D, 3.0D);
 
     private static final ForgeConfigSpec.BooleanValue ENABLE_STOMP_PARTICLES = BUILDER
             .comment("Enable stomp dust and water splash shockwave particles")
@@ -39,6 +48,34 @@ public class Config {
             .comment("Enable fall damage when thrown by a giantess into the predicted landing zone")
             .define("enableThrowFallDamage", true);
 
+    private static final ForgeConfigSpec.BooleanValue ENABLE_STOMP_DAMAGE = BUILDER
+            .comment("Master switch for giantess foot stomp damage")
+            .define("enableStompDamage", true);
+
+    private static final ForgeConfigSpec.BooleanValue STOMP_DAMAGE_OWNER = BUILDER
+            .comment("Whether giantess footsteps can damage her owner player")
+            .define("stompDamageOwner", false);
+
+    private static final ForgeConfigSpec.BooleanValue STOMP_DAMAGE_FRIENDLY = BUILDER
+            .comment("Whether giantess footsteps can damage friendly mobs (villagers, animals, pets, etc.)")
+            .define("stompDamageFriendly", false);
+
+    private static final ForgeConfigSpec.BooleanValue STOMP_DAMAGE_NEUTRAL = BUILDER
+            .comment("Whether giantess footsteps can damage neutral mobs (wolves, bees, iron golems, endermen, etc.)")
+            .define("stompDamageNeutral", false);
+
+    private static final ForgeConfigSpec.BooleanValue STOMP_DAMAGE_HOSTILE = BUILDER
+            .comment("Whether giantess footsteps can damage hostile monsters")
+            .define("stompDamageHostile", true);
+
+    private static final ForgeConfigSpec.BooleanValue STOMP_DAMAGE_OTHER_PLAYERS = BUILDER
+            .comment("Whether giantess footsteps can damage players other than her owner")
+            .define("stompDamageOtherPlayers", false);
+
+    private static final ForgeConfigSpec.DoubleValue STOMP_DAMAGE_MULTIPLIER = BUILDER
+            .comment("Global multiplier for giantess foot stomp damage (0.0 = off, 1.0 = default, max 5.0)")
+            .defineInRange("stompDamageMultiplier", 1.0D, 0.0D, 5.0D);
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -49,5 +86,154 @@ public class Config {
         GiantessStompFeedback.enableHeavyDestruction = ENABLE_HEAVY_DESTRUCTION.get();
         GiantessStompFeedback.protectBuildings = PROTECT_BUILDINGS.get();
         GiantessDummyEntity.enableThrowFallDamage = ENABLE_THROW_FALL_DAMAGE.get();
+
+        StompDamageRules.enableStompDamage = ENABLE_STOMP_DAMAGE.get();
+        StompDamageRules.damageOwner = STOMP_DAMAGE_OWNER.get();
+        StompDamageRules.damageFriendly = STOMP_DAMAGE_FRIENDLY.get();
+        StompDamageRules.damageNeutral = STOMP_DAMAGE_NEUTRAL.get();
+        StompDamageRules.damageHostile = STOMP_DAMAGE_HOSTILE.get();
+        StompDamageRules.damageOtherPlayers = STOMP_DAMAGE_OTHER_PLAYERS.get();
+        StompDamageRules.damageMultiplier = Mth.clamp(
+                STOMP_DAMAGE_MULTIPLIER.get().floatValue(),
+                StompDamageRules.MIN_DAMAGE_MULTIPLIER,
+                StompDamageRules.MAX_DAMAGE_MULTIPLIER
+        );
+
+        float shakeIntensity = CAMERA_SHAKE_INTENSITY.get().floatValue();
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                () -> () -> GiantessCameraShakeHandler.globalMultiplier = shakeIntensity);
+    }
+
+    /**
+     * 更新并持久化脚步镜头微震开关。
+     */
+    public static void setCameraShakeEnabled(boolean enabled) {
+        GiantessStompFeedback.enableCameraShake = enabled;
+        saveBoolean(ENABLE_CAMERA_SHAKE, enabled);
+    }
+
+    /**
+     * 更新并持久化踩踏尘土/水花粒子开关。
+     */
+    public static void setStompParticlesEnabled(boolean enabled) {
+        GiantessStompFeedback.enableParticles = enabled;
+        saveBoolean(ENABLE_STOMP_PARTICLES, enabled);
+    }
+
+    /**
+     * 更新并持久化草花/雪层自然压痕开关。
+     */
+    public static void setFoliageTrampleEnabled(boolean enabled) {
+        GiantessStompFeedback.enableFoliageTrample = enabled;
+        saveBoolean(ENABLE_FOLIAGE_TRAMPLE, enabled);
+    }
+
+    /**
+     * 更新并持久化重踏地形压陷破坏开关。
+     */
+    public static void setHeavyDestructionEnabled(boolean enabled) {
+        GiantessStompFeedback.enableHeavyDestruction = enabled;
+        saveBoolean(ENABLE_HEAVY_DESTRUCTION, enabled);
+    }
+
+    /**
+     * 更新并持久化人工建筑严格保护开关。
+     */
+    public static void setProtectBuildings(boolean enabled) {
+        GiantessStompFeedback.protectBuildings = enabled;
+        saveBoolean(PROTECT_BUILDINGS, enabled);
+    }
+
+    /**
+     * 更新并持久化投掷摔落伤害开关。
+     */
+    public static void setThrowFallDamage(boolean enabled) {
+        GiantessDummyEntity.enableThrowFallDamage = enabled;
+        saveBoolean(ENABLE_THROW_FALL_DAMAGE, enabled);
+    }
+
+    /**
+     * 更新并持久化踩踏伤害总开关。
+     */
+    public static void setStompDamageEnabled(boolean enabled) {
+        StompDamageRules.enableStompDamage = enabled;
+        saveBoolean(ENABLE_STOMP_DAMAGE, enabled);
+    }
+
+    /**
+     * 更新并持久化指定目标分类的踩踏伤害开关。
+     */
+    public static void setStompDamageCategory(StompDamageRules.Category category, boolean enabled) {
+        StompDamageRules.setCategoryEnabled(category, enabled);
+        ForgeConfigSpec.BooleanValue entry = switch (category) {
+            case OWNER -> STOMP_DAMAGE_OWNER;
+            case FRIENDLY -> STOMP_DAMAGE_FRIENDLY;
+            case NEUTRAL -> STOMP_DAMAGE_NEUTRAL;
+            case HOSTILE -> STOMP_DAMAGE_HOSTILE;
+            case OTHER_PLAYER -> STOMP_DAMAGE_OTHER_PLAYERS;
+        };
+        saveBoolean(entry, enabled);
+    }
+
+    /**
+     * 读取当前配置的踩踏伤害倍率（若配置尚未加载则返回默认值 1.0）。
+     */
+    public static float getStompDamageMultiplier() {
+        if (SPEC.isLoaded()) {
+            return Mth.clamp(
+                    STOMP_DAMAGE_MULTIPLIER.get().floatValue(),
+                    StompDamageRules.MIN_DAMAGE_MULTIPLIER,
+                    StompDamageRules.MAX_DAMAGE_MULTIPLIER
+            );
+        }
+        return StompDamageRules.DEFAULT_DAMAGE_MULTIPLIER;
+    }
+
+    /**
+     * 更新并持久化踩踏伤害倍率。
+     */
+    public static void setStompDamageMultiplier(float multiplier) {
+        float clamped = Mth.clamp(
+                multiplier,
+                StompDamageRules.MIN_DAMAGE_MULTIPLIER,
+                StompDamageRules.MAX_DAMAGE_MULTIPLIER
+        );
+        float rounded = Math.round(clamped * 100.0F) / 100.0F;
+        StompDamageRules.damageMultiplier = rounded;
+        if (SPEC.isLoaded()) {
+            STOMP_DAMAGE_MULTIPLIER.set((double) rounded);
+            SPEC.save();
+        }
+    }
+
+    private static void saveBoolean(ForgeConfigSpec.BooleanValue entry, boolean value) {
+        if (SPEC.isLoaded()) {
+            entry.set(value);
+            SPEC.save();
+        }
+    }
+
+    /**
+     * 读取当前配置的镜头晃动强度倍率（若配置尚未加载则返回默认值 1.5）。
+     */
+    public static float getCameraShakeIntensity() {
+        if (SPEC.isLoaded()) {
+            return Mth.clamp(CAMERA_SHAKE_INTENSITY.get().floatValue(), 0.0F, 3.0F);
+        }
+        return 1.5F;
+    }
+
+    /**
+     * 运行时更新并持久化镜头晃动强度倍率（仅在客户端同步震动处理器）。
+     */
+    public static void setCameraShakeIntensity(float intensity) {
+        float clamped = Mth.clamp(intensity, 0.0F, 3.0F);
+        float rounded = Math.round(clamped * 100.0F) / 100.0F;
+        if (SPEC.isLoaded()) {
+            CAMERA_SHAKE_INTENSITY.set((double) rounded);
+            SPEC.save();
+        }
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                () -> () -> GiantessCameraShakeHandler.globalMultiplier = rounded);
     }
 }

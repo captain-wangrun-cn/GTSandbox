@@ -175,7 +175,7 @@ public class GiantessClimbController {
         double maxWalkClimb = GiantessMacroLocomotion.getMaxClimb(scale);
         double minTriggerLift = manualTrigger
                 ? Math.max(2.6D, scale * 0.24D)
-                : Math.max(maxWalkClimb * 0.86D, scale * 0.36D);
+                : Math.max(maxWalkClimb * 1.20D, scale * 0.54D);
 
         float bestYaw = preferredYaw;
         Vec3 bestRightHold = null;
@@ -183,10 +183,14 @@ public class GiantessClimbController {
         double bestScore = -1.0E9D;
 
         float[] scanAngles = manualTrigger ? CLIMB_SCAN_ANGLES_DEG
-                : new float[]{0.0F, 24.0F, -24.0F, 48.0F, -48.0F};
+                : new float[]{0.0F, 24.0F, -24.0F};
 
         for (float offDeg : scanAngles) {
             float candYaw = Mth.wrapDegrees(preferredYaw + offDeg);
+            // 自动触发必须确认眼前是真正无法直接步行跨越的高陡岩壁，彻底禁止在可走缓坡上趴地攀爬
+            if (!manualTrigger && !GiantessMacroLocomotion.isTrueClimbableCliffAhead(level, pos, candYaw, scale)) {
+                continue;
+            }
             double slopeTopY = probeSteepSlopeAheadY(level, pos, candYaw, scale);
             if (Double.isNaN(slopeTopY) || (slopeTopY - pos.y) < minTriggerLift) {
                 continue;

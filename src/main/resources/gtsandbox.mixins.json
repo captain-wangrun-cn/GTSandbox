@@ -7,7 +7,8 @@
   "mixins": [
     "EntityObbCollisionMixin",
     "ProjectileUtilObbMixin",
-    "ServerInteractObbMixin"
+    "ServerInteractObbMixin",
+    "WalkNodeEvaluatorObbMixin"
   ],
   "client": [
     "EntityRenderDispatcherObbMixin",

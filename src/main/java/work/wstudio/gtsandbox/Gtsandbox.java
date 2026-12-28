@@ -14,7 +14,6 @@ import net.minecraft.world.level.material.MapColor;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
-import net.minecraftforge.common.ForgeSpawnEggItem;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
@@ -35,6 +34,7 @@ import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
 import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
 import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
+import work.wstudio.gtsandbox.item.GiantessSpawnEggItem;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
 
@@ -73,10 +73,10 @@ public class Gtsandbox {
             ))
     );
 
-    // 第一阶段巨大娘白模刷怪蛋
+    // 第一阶段巨大娘白模刷怪蛋（自动记录放置者为实体主人）
     public static final RegistryObject<Item> GIANTESS_DUMMY_SPAWN_EGG = ITEMS.register(
             "giantess_dummy_spawn_egg",
-            () -> new ForgeSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties())
+            () -> new GiantessSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties())
     );
 
     // 巨大娘控制终端：快速执行行为 + 指定目标 + 管理已放置实体（体型/TP/删除/音效）

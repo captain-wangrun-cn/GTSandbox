@@ -16,13 +16,15 @@ import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
-import work.wstudio.gtsandbox.world.GiantessStompFeedback;
+import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.Comparator;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.BiFunction;
 
 /**
@@ -172,6 +174,101 @@ public class ModCommands {
                                         .executes(ctx -> toggleFx(ctx.getSource(), "protect", true)))
                                 .then(Commands.literal("off")
                                         .executes(ctx -> toggleFx(ctx.getSource(), "protect", false)))))
+                .then(Commands.literal("stomp")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§b[GTSandbox] 踩踏伤害 -> " + StompDamageRules.formatSummary()), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("all")
+                                .then(Commands.literal("on").executes(ctx -> toggleStompAll(ctx.getSource(), true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleStompAll(ctx.getSource(), false))))
+                        .then(Commands.literal("owner")
+                                .then(Commands.literal("on").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.OWNER, true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.OWNER, false))))
+                        .then(Commands.literal("friendly")
+                                .then(Commands.literal("on").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.FRIENDLY, true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.FRIENDLY, false))))
+                        .then(Commands.literal("neutral")
+                                .then(Commands.literal("on").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.NEUTRAL, true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.NEUTRAL, false))))
+                        .then(Commands.literal("hostile")
+                                .then(Commands.literal("on").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.HOSTILE, true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.HOSTILE, false))))
+                        .then(Commands.literal("players")
+                                .then(Commands.literal("on").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.OTHER_PLAYER, true)))
+                                .then(Commands.literal("off").executes(ctx -> toggleStompCategory(
+                                        ctx.getSource(), StompDamageRules.Category.OTHER_PLAYER, false))))
+                        .then(Commands.literal("multiplier")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(String.format(
+                                            "§b[GTSandbox] 当前踩踏伤害倍率：%.2fx（默认 1.0，范围 0.0 ~ 5.0）",
+                                            StompDamageRules.damageMultiplier)), false);
+                                    return 1;
+                                })
+                                .then(Commands.argument("value", FloatArgumentType.floatArg(
+                                        StompDamageRules.MIN_DAMAGE_MULTIPLIER,
+                                        StompDamageRules.MAX_DAMAGE_MULTIPLIER))
+                                        .executes(ctx -> {
+                                            float value = FloatArgumentType.getFloat(ctx, "value");
+                                            Config.setStompDamageMultiplier(value);
+                                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
+                                                    "§b[GTSandbox] 踩踏伤害倍率已设为 %.2fx",
+                                                    StompDamageRules.damageMultiplier)), false);
+                                            return 1;
+                                        }))))
+                .then(Commands.literal("owner")
+                        .executes(ctx -> executeOnNearest(ctx.getSource(), (player, giantess) -> {
+                            UUID ownerId = giantess.getOwnerUuid();
+                            if (ownerId == null) {
+                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                        "§7[GTSandbox] 当前巨大娘尚未绑定主人（可用 /gtsandbox owner claim 认领）"), false);
+                            } else if (ownerId.equals(player.getUUID())) {
+                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                        "§a[GTSandbox] 你是当前巨大娘的主人"), false);
+                            } else {
+                                ServerPlayer onlineOwner = ctx.getSource().getServer().getPlayerList().getPlayer(ownerId);
+                                String ownerText = onlineOwner != null
+                                        ? onlineOwner.getGameProfile().getName()
+                                        : ownerId.toString();
+                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                        "§b[GTSandbox] 当前巨大娘的主人：" + ownerText), false);
+                            }
+                            return 1;
+                        }))
+                        .then(Commands.literal("claim").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    if (giantess.hasOwner() && !giantess.isOwner(player)
+                                            && !ctx.getSource().hasPermission(2)) {
+                                        ctx.getSource().sendFailure(Component.literal("该巨大娘已绑定其他主人（需 OP 权限转让）"));
+                                        return 0;
+                                    }
+                                    giantess.setOwnerUuid(player.getUUID());
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§a[GTSandbox] 已将你设为当前巨大娘的主人"), false);
+                                    return 1;
+                                })))
+                        .then(Commands.literal("clear").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    if (giantess.hasOwner() && !giantess.isOwner(player)
+                                            && !ctx.getSource().hasPermission(2)) {
+                                        ctx.getSource().sendFailure(Component.literal("仅主人或 OP 可清除绑定"));
+                                        return 0;
+                                    }
+                                    giantess.setOwnerUuid(null);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§e[GTSandbox] 已清除当前巨大娘的主人绑定"), false);
+                                    return 1;
+                                }))))
                 .then(Commands.literal("climb").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             if (giantess.tryStartMantleClimb(giantess.yBodyRot)) {
@@ -258,29 +355,49 @@ public class ModCommands {
     private static int toggleFx(CommandSourceStack source, String key, boolean on) {
         String label = switch (key) {
             case "shake" -> {
-                GiantessStompFeedback.enableCameraShake = on;
+                Config.setCameraShakeEnabled(on);
                 yield "脚步镜头微震";
             }
             case "particles" -> {
-                GiantessStompFeedback.enableParticles = on;
+                Config.setStompParticlesEnabled(on);
                 yield "踩踏尘土/水花粒子";
             }
             case "trample" -> {
-                GiantessStompFeedback.enableFoliageTrample = on;
+                Config.setFoliageTrampleEnabled(on);
                 yield "草花/雪层自然压痕";
             }
             case "destroy" -> {
-                GiantessStompFeedback.enableHeavyDestruction = on;
+                Config.setHeavyDestructionEnabled(on);
                 yield "重踏地形压陷破坏";
             }
             case "protect" -> {
-                GiantessStompFeedback.protectBuildings = on;
+                Config.setProtectBuildings(on);
                 yield "人工建筑严格保护";
             }
             default -> key;
         };
         source.sendSuccess(() -> Component.literal(
                 "§b[GTSandbox] " + label + "已" + (on ? "§a开启" : "§7关闭")), false);
+        return 1;
+    }
+
+    private static int toggleStompAll(CommandSourceStack source, boolean on) {
+        Config.setStompDamageEnabled(on);
+        source.sendSuccess(() -> Component.literal(
+                "§b[GTSandbox] 踩踏伤害总开关已" + (on ? "§c开启" : "§a关闭（全部免伤）")), false);
+        return 1;
+    }
+
+    private static int toggleStompCategory(
+            CommandSourceStack source,
+            StompDamageRules.Category category,
+            boolean on
+    ) {
+        Config.setStompDamageCategory(category, on);
+        source.sendSuccess(() -> Component.literal(String.format(
+                "§b[GTSandbox] 踩踏伤害 · %s：%s",
+                category.getDisplayName(),
+                on ? "§c开启（造成伤害）" : "§a关闭（免伤保护）")), false);
         return 1;
     }
 

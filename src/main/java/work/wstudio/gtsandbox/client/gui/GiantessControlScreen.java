@@ -17,6 +17,8 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
+import work.wstudio.gtsandbox.Config;
+import work.wstudio.gtsandbox.client.fx.GiantessCameraShakeHandler;
 import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
 import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
@@ -25,9 +27,11 @@ import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 import work.wstudio.gtsandbox.network.GiantessSummary;
 import work.wstudio.gtsandbox.network.ModNetwork;
+import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -53,14 +57,16 @@ public class GiantessControlScreen extends Screen {
 
     private static final int PAGE_MAIN = 0;
     private static final int PAGE_SETTINGS = 1;
+    private static final int PAGE_STOMP = 2;
 
     private static final int MAX_ITEMS_PER_PAGE = 10;
     private static final int MIN_ITEMS_PER_PAGE = 4;
     private static final long DELETE_CONFIRM_TIMEOUT_MS = 5000L;    // 删除二次确认自动复位时间
 
     private static final float[] SCALE_PRESETS = {5.0F, 10.0F, 20.0F, 35.0F, 50.0F, 60.0F};
-    private static final float[] SOUND_PRESETS = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F};
-    private static final String[] SOUND_LABELS = {"静音", "0.5x", "默认", "2.0x", "3.5x"};
+    private static final float[] SOUND_PRESETS = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F, 5.0F};
+    private static final float[] SHAKE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 2.5F, 3.0F};
+    private static final float[] DAMAGE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 3.0F, 5.0F};
     private static final String[] SHORT_POSTURE_NAMES = {"站立", "坐下", "单膝", "趴下", "猫睡"};
 
     private List<GiantessSummary> summaries = new ArrayList<>();
@@ -68,6 +74,7 @@ public class GiantessControlScreen extends Screen {
     private UUID selectedUuid;
     private int quickMode;
     private boolean throwFallDamage;
+    private StompDamageRules.Snapshot stompRules;
     private int activePage = PAGE_MAIN;
     private int listPage = 0;
     private boolean confirmDelete = false;
@@ -125,6 +132,19 @@ public class GiantessControlScreen extends Screen {
     private int setR2Y;
     private int setR2H;
 
+    // 踩踏规则页：三张纵向卡片
+    private int stompMasterY;
+    private int stompMasterH;
+    private int stompCatY;
+    private int stompCatH;
+    private int stompInfoY;
+    private int stompInfoH;
+    private int stompCatHeaderH;
+    private int stompCatRowY0;
+    private int stompCatRowH;
+    private int stompCatRowStep;
+    private int stompToggleBtnW;
+
     @Nullable
     private TerminalButton deleteButton;
     private int deleteButtonW = 72;
@@ -132,23 +152,33 @@ public class GiantessControlScreen extends Screen {
     private TerminalButton quickModeButton;
     @Nullable
     private TerminalButton modelSelectorButton;
+    @Nullable
+    private TerminalButton soundSelectorButton;
+    @Nullable
+    private TerminalButton shakeSelectorButton;
+    @Nullable
+    private TerminalButton damageSelectorButton;
 
     public GiantessControlScreen(List<GiantessSummary> summaries, @Nullable UUID selectedUuid,
-                                 int quickMode, boolean throwFallDamage) {
+                                 int quickMode, boolean throwFallDamage,
+                                 StompDamageRules.Snapshot stompRules) {
         super(Component.literal("巨大娘控制终端"));
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
         this.quickMode = Math.floorMod(quickMode, GiantessControllerItem.MODE_COUNT);
         this.throwFallDamage = throwFallDamage;
+        this.stompRules = stompRules;
         this.ensureValidSelection();
     }
 
     public void updateSnapshot(List<GiantessSummary> summaries, @Nullable UUID selectedUuid,
-                               int quickMode, boolean throwFallDamage) {
+                               int quickMode, boolean throwFallDamage,
+                               StompDamageRules.Snapshot stompRules) {
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
         this.quickMode = Math.floorMod(quickMode, GiantessControllerItem.MODE_COUNT);
         this.throwFallDamage = throwFallDamage;
+        this.stompRules = stompRules;
         this.clearDeleteConfirm();
         this.ensureValidSelection();
 
@@ -203,18 +233,36 @@ public class GiantessControlScreen extends Screen {
 
         int setAvailH = this.rightH - setGap * 2;
         this.setL0H = Math.round(setAvailH * 0.34F); // 体型缩放
-        this.setL1H = Math.round(setAvailH * 0.27F); // 脚步声音
+        this.setL1H = Math.round(setAvailH * 0.27F); // 终端快捷与规则
         this.setL2H = setAvailH - this.setL0H - this.setL1H; // 姿态与步伐
         this.setL0Y = this.rightY;
         this.setL1Y = this.setL0Y + this.setL0H + setGap;
         this.setL2Y = this.setL1Y + this.setL1H + setGap;
 
-        this.setR0H = Math.round(setAvailH * 0.34F); // 模型外观
-        this.setR1H = Math.round(setAvailH * 0.42F); // 终端快捷与规则
+        this.setR0H = Math.round(setAvailH * 0.30F); // 模型外观
+        this.setR1H = Math.round(setAvailH * 0.49F); // 数值设置（脚步声/镜头晃动/踩踏伤害）
         this.setR2H = setAvailH - this.setR0H - this.setR1H; // 危险操作
         this.setR0Y = this.rightY;
         this.setR1Y = this.setR0Y + this.setR0H + setGap;
         this.setR2Y = this.setR1Y + this.setR1H + setGap;
+
+        // 踩踏规则页三张纵向卡片
+        int stompGap = compact ? 5 : 6;
+        this.stompMasterH = compact ? 38 : 44;
+        this.stompInfoH = compact ? 36 : 42;
+        this.stompCatH = Math.max(96, this.rightH - this.stompMasterH - this.stompInfoH - stompGap * 2);
+        this.stompMasterY = this.rightY;
+        this.stompCatY = this.stompMasterY + this.stompMasterH + stompGap;
+        this.stompInfoY = this.stompCatY + this.stompCatH + stompGap;
+        this.stompCatHeaderH = compact ? 14 : 16;
+        int catBottomPad = compact ? 4 : 6;
+        int catRowGap = compact ? 2 : 4;
+        int catInnerH = this.stompCatH - this.stompCatHeaderH - catBottomPad;
+        this.stompCatRowH = Math.max(14, Math.min(22, (catInnerH - catRowGap * 4) / 5));
+        this.stompCatRowStep = this.stompCatRowH + catRowGap;
+        int totalRowsH = this.stompCatRowH * 5 + catRowGap * 4;
+        this.stompCatRowY0 = this.stompCatY + this.stompCatHeaderH + Math.max(0, (catInnerH - totalRowsH) / 2);
+        this.stompToggleBtnW = this.rightW < 250 ? 58 : 68;
 
         // 左侧列表条目数自适应可用高度
         int listTop = this.panelTop + TITLE_BAR_H + 19;
@@ -268,6 +316,9 @@ public class GiantessControlScreen extends Screen {
         this.deleteButton = null;
         this.quickModeButton = null;
         this.modelSelectorButton = null;
+        this.soundSelectorButton = null;
+        this.shakeSelectorButton = null;
+        this.damageSelectorButton = null;
 
         GiantessSummary selected = this.getSelectedSummary();
 
@@ -276,12 +327,14 @@ public class GiantessControlScreen extends Screen {
 
         if (this.activePage == PAGE_MAIN) {
             this.buildMainPage(selected);
-        } else {
+        } else if (this.activePage == PAGE_SETTINGS) {
             this.buildSettingsPage(selected);
+        } else {
+            this.buildStompPage(selected);
         }
     }
 
-    // ==================== 1. 顶部标题栏（含 主页 / 设置 切换） ====================
+    // ==================== 1. 顶部标题栏（含 主页 / 设置 / 踩踏 切换） ====================
     private void buildHeaderWidgets() {
         int closeSize = 14;
         int closeX = this.panelLeft + this.panelW - closeSize - 5;
@@ -298,8 +351,9 @@ public class GiantessControlScreen extends Screen {
 
         int navH = 15;
         int navY = this.panelTop + (TITLE_BAR_H - navH) / 2;
-        int navW = 46;
-        int settingsX = closeX - navW - 5;
+        int navW = 44;
+        int stompX = closeX - navW - 5;
+        int settingsX = stompX - navW - 3;
         int mainX = settingsX - navW - 3;
 
         boolean onMain = this.activePage == PAGE_MAIN;
@@ -326,6 +380,19 @@ public class GiantessControlScreen extends Screen {
                 Tooltip.create(Component.empty()
                         .append(SilverKeyIcons.text("设置 · 体型/模型/声音/规则/删除 "))
                         .append(SilverKeyIcons.letterKeyCap('2').withStyle(ChatFormatting.YELLOW)))
+        ));
+
+        boolean onStomp = this.activePage == PAGE_STOMP;
+        this.addRenderableWidget(TerminalButton.of(
+                stompX, navY, navW, navH,
+                UiIcons.buttonLabel(this.font, navW, UiIcons.PACE,
+                        onStomp ? ChatFormatting.AQUA : ChatFormatting.GRAY,
+                        "踩踏", onStomp ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                btn -> this.switchPage(PAGE_STOMP),
+                onStomp ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
+                Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("踩踏 · 区分目标分类的伤害开关 "))
+                        .append(SilverKeyIcons.letterKeyCap('3').withStyle(ChatFormatting.YELLOW)))
         ));
     }
 
@@ -572,27 +639,55 @@ public class GiantessControlScreen extends Screen {
         plusBtn.active = hasSelection;
         this.addRenderableWidget(plusBtn);
 
-        // --- 左列卡片 1：脚步声音（5 档预设 + 底部音量条） ---
-        int sndHeader = this.setL1H < 56 ? 12 : 16;
-        int sndRowH = Math.max(15, Math.min(20, (this.setL1H - sndHeader - 12)));
-        int sndY = this.setL1Y + sndHeader;
-        int sndGap = 2;
-        int sndW = (lInnerW - sndGap * (SOUND_PRESETS.length - 1)) / SOUND_PRESETS.length;
-        for (int i = 0; i < SOUND_PRESETS.length; i++) {
-            float multiplier = SOUND_PRESETS[i];
-            boolean isCurrent = hasSelection && Math.abs(selected.soundScale() - multiplier) < 0.05F;
-            int bx = lInnerX + i * (sndW + sndGap);
-            int bw = (i == SOUND_PRESETS.length - 1) ? (lInnerX + lInnerW - bx) : sndW;
-            TerminalButton btn = TerminalButton.of(
-                    bx, sndY, bw, sndRowH,
-                    SilverKeyIcons.text(SOUND_LABELS[i],
-                            isCurrent ? ChatFormatting.GREEN : ChatFormatting.WHITE),
-                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_SOUND, multiplier, true, false),
-                    isCurrent ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
-            );
-            btn.active = hasSelection;
-            this.addRenderableWidget(btn);
-        }
+        // --- 左列卡片 1：终端快捷动作与摔伤规则 ---
+        int trHeader = this.setL1H < 56 ? 12 : 16;
+        int trGap = this.setL1H >= 64 ? 4 : 3;
+        int trRowH = Math.max(14, Math.min(20, (this.setL1H - trHeader - trGap - 6) / 2));
+        int quickY = this.setL1Y + trHeader;
+        int fallY = quickY + trRowH + trGap;
+
+        Component shiftRightCombo = SilverKeyIcons.combo(
+                SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.YELLOW),
+                SilverKeyIcons.mouseRight());
+        String shortQuick = GiantessControllerItem.getQuickModeName(this.quickMode);
+        int maxQuickW = Math.max(24, lInnerW - this.font.width(shiftRightCombo) - 16);
+        String clippedQuick = this.font.plainSubstrByWidth(shortQuick, maxQuickW);
+        Component modeLabel = Component.empty()
+                .append(shiftRightCombo)
+                .append(SilverKeyIcons.text(" "))
+                .append(SilverKeyIcons.text(clippedQuick, ChatFormatting.WHITE));
+        Component modeTooltip = Component.empty()
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(" 打开本面板；"))
+                .append(shiftRightCombo)
+                .append(SilverKeyIcons.text(" 执行快捷动作\n"))
+                .append(SilverKeyIcons.mouseLeft())
+                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(" 上一个", ChatFormatting.GRAY));
+        TerminalButton modeBtn = TerminalButton.of(
+                lInnerX, quickY, lInnerW, trRowH,
+                modeLabel,
+                btn -> this.cycleQuickMode(1),
+                TerminalButton.Variant.NORMAL,
+                Tooltip.create(modeTooltip)
+        );
+        this.quickModeButton = modeBtn;
+        this.addRenderableWidget(modeBtn);
+
+        ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
+        Component fallLabel = UiIcons.buttonLabel(this.font, lInnerW,
+                UiIcons.FALL_DMG, fallColor,
+                this.throwFallDamage ? "投掷摔落伤害：开" : "投掷摔落伤害：关", fallColor);
+        this.addRenderableWidget(TerminalButton.of(
+                lInnerX, fallY, lInnerW, trRowH,
+                fallLabel,
+                btn -> this.toggleThrowFallDamage(),
+                this.throwFallDamage ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE,
+                Tooltip.create(Component.literal(this.throwFallDamage
+                        ? "靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
+                        : "被巨大娘抛飞落地不受摔落伤害"))
+        ));
 
         // --- 左列卡片 2：姿态与步伐（步伐 1 行 + 姿态 2 行） ---
         int ppHeader = this.setL2H < 70 ? 12 : 16;
@@ -722,54 +817,74 @@ public class GiantessControlScreen extends Screen {
                                 + GiantessModelCatalog.getExternalModelCount() + " 个"))
         ));
 
-        // --- 右列卡片 1：终端快捷动作与物理规则 ---
+        // --- 右列卡片 1：数值设置（脚步声 / 镜头晃动 / 踩踏伤害 集中管理） ---
         int r1Header = this.setR1H < 72 ? 12 : 16;
-        int r1RowH = Math.max(16, Math.min(22, (this.setR1H - r1Header - gap - 14) / 2));
-        int quickY = this.setR1Y + r1Header;
-        int fallY = quickY + r1RowH + gap + 6;
+        int r1Gap = this.setR1H >= 100 ? 6 : 4;
+        int r1RowH = Math.max(15, Math.min(22, (this.setR1H - r1Header - r1Gap * 2 - 6) / 3));
+        int soundRowY = this.setR1Y + r1Header;
+        int shakeRowY = soundRowY + r1RowH + r1Gap;
+        int damageRowY = shakeRowY + r1RowH + r1Gap;
 
-        Component shiftRightCombo = SilverKeyIcons.combo(
-                SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.YELLOW),
-                SilverKeyIcons.mouseRight());
-        String shortQuick = GiantessControllerItem.getQuickModeName(this.quickMode);
-        int maxQuickW = Math.max(24, rInnerW - this.font.width(shiftRightCombo) - 16);
-        String clippedQuick = this.font.plainSubstrByWidth(shortQuick, maxQuickW);
-        Component modeLabel = Component.empty()
-                .append(shiftRightCombo)
-                .append(SilverKeyIcons.text(" "))
-                .append(SilverKeyIcons.text(clippedQuick, ChatFormatting.WHITE));
-        Component modeTooltip = Component.empty()
-                .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.text(" 打开本面板；"))
-                .append(shiftRightCombo)
-                .append(SilverKeyIcons.text(" 执行快捷动作\n"))
-                .append(SilverKeyIcons.mouseLeft())
-                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.text(" 上一个", ChatFormatting.GRAY));
-        TerminalButton modeBtn = TerminalButton.of(
-                rInnerX, quickY, rInnerW, r1RowH,
-                modeLabel,
-                btn -> this.cycleQuickMode(1),
-                TerminalButton.Variant.NORMAL,
-                Tooltip.create(modeTooltip)
+        // 1. 脚步声音倍率（随选定实体）
+        float soundMult = hasSelection ? selected.soundScale() : 0.0F;
+        boolean soundOff = soundMult <= 0.001F;
+        String soundVal = formatMultiplier(soundMult);
+        String soundFull = soundOff ? "脚步声：静音" : "脚步声 " + soundVal;
+        String soundShort = soundOff ? "声音：关" : "声音 " + soundVal;
+        this.soundSelectorButton = this.addNumericStepperRow(
+                rInnerX, soundRowY, rInnerW, r1RowH,
+                soundFull, soundShort,
+                hasSelection ? (soundOff ? ChatFormatting.GRAY : ChatFormatting.GREEN) : ChatFormatting.DARK_GRAY,
+                hasSelection && !soundOff ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION,
+                hasSelection && soundMult > GiantessDummyEntity.MIN_FOOTSTEP_SOUND_SCALE + 0.001F,
+                hasSelection && soundMult < GiantessDummyEntity.MAX_FOOTSTEP_SOUND_SCALE - 0.001F,
+                hasSelection,
+                () -> this.adjustFootstepSound(selected, -1.0F),
+                () -> this.cycleFootstepSound(selected, 1),
+                () -> this.adjustFootstepSound(selected, 1.0F)
         );
-        this.quickModeButton = modeBtn;
-        this.addRenderableWidget(modeBtn);
 
-        ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
-        Component fallLabel = UiIcons.buttonLabel(this.font, rInnerW,
-                UiIcons.FALL_DMG, fallColor,
-                this.throwFallDamage ? "投掷摔落伤害：开" : "投掷摔落伤害：关", fallColor);
-        this.addRenderableWidget(TerminalButton.of(
-                rInnerX, fallY, rInnerW, r1RowH,
-                fallLabel,
-                btn -> this.toggleThrowFallDamage(),
-                this.throwFallDamage ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE,
-                Tooltip.create(Component.literal(this.throwFallDamage
-                        ? "靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
-                        : "被巨大娘抛飞落地不受摔落伤害"))
-        ));
+        // 2. 镜头晃动倍率（全局配置）
+        float shakeMult = Config.getCameraShakeIntensity();
+        boolean shakeOff = shakeMult <= 0.001F;
+        String shakeVal = formatMultiplier(shakeMult);
+        String shakeFull = shakeOff ? "镜头晃动：关" : "镜头晃动 " + shakeVal;
+        String shakeShort = shakeOff ? "晃动：关" : "晃动 " + shakeVal;
+        ChatFormatting shakeColor = shakeOff ? ChatFormatting.GRAY
+                : (shakeMult >= 2.25F ? ChatFormatting.GOLD : ChatFormatting.GREEN);
+        this.shakeSelectorButton = this.addNumericStepperRow(
+                rInnerX, shakeRowY, rInnerW, r1RowH,
+                shakeFull, shakeShort,
+                shakeColor,
+                shakeOff ? TerminalButton.Variant.OPTION : TerminalButton.Variant.OPTION_ACTIVE,
+                shakeMult > GiantessCameraShakeHandler.MIN_MULTIPLIER + 0.001F,
+                shakeMult < GiantessCameraShakeHandler.MAX_MULTIPLIER - 0.001F,
+                true,
+                () -> this.adjustCameraShake(-1.0F),
+                () -> this.cycleCameraShake(1),
+                () -> this.adjustCameraShake(1.0F)
+        );
+
+        // 3. 踩踏伤害倍率（全局配置）
+        float dmgMult = this.stompRules.damageMultiplier();
+        boolean dmgOff = dmgMult <= 0.001F || !this.stompRules.enabled();
+        String dmgVal = formatMultiplier(dmgMult);
+        String dmgFull = dmgMult <= 0.001F ? "踩踏伤害：关" : "踩踏伤害 " + dmgVal;
+        String dmgShort = dmgMult <= 0.001F ? "伤害：关" : "伤害 " + dmgVal;
+        ChatFormatting dmgColor = dmgOff ? ChatFormatting.GRAY
+                : (dmgMult >= 1.5F ? ChatFormatting.RED : ChatFormatting.GOLD);
+        this.damageSelectorButton = this.addNumericStepperRow(
+                rInnerX, damageRowY, rInnerW, r1RowH,
+                dmgFull, dmgShort,
+                dmgColor,
+                dmgOff ? TerminalButton.Variant.OPTION : TerminalButton.Variant.DANGER,
+                dmgMult > StompDamageRules.MIN_DAMAGE_MULTIPLIER + 0.001F,
+                dmgMult < StompDamageRules.MAX_DAMAGE_MULTIPLIER - 0.001F,
+                true,
+                () -> this.adjustStompDamage(-1.0F),
+                () -> this.cycleStompDamage(1),
+                () -> this.adjustStompDamage(1.0F)
+        );
 
         // --- 右列卡片 2：危险操作（独立红框隔离，防止误触） ---
         int r2Header = this.setR2H < 44 ? 12 : 16;
@@ -867,12 +982,220 @@ public class GiantessControlScreen extends Screen {
         this.rebuildWidgets();
     }
 
+    // ==================== 5. 踩踏伤害页（总开关 + 5 类目标独立开关） ====================
+    private void buildStompPage(@Nullable GiantessSummary selected) {
+        int btnW = this.stompToggleBtnW;
+        int btnX = this.rightX + this.rightW - CARD_PAD_X - btnW;
+
+        // 顶部卡片：踩踏伤害总开关
+        boolean masterOn = this.stompRules.enabled();
+        int masterBtnH = Math.max(16, Math.min(20, this.stompMasterH - 18));
+        int masterBtnY = this.stompMasterY + (this.stompMasterH - masterBtnH) / 2 + 4;
+        ChatFormatting masterColor = masterOn ? ChatFormatting.RED : ChatFormatting.GREEN;
+        this.addRenderableWidget(TerminalButton.of(
+                btnX, masterBtnY, btnW, masterBtnH,
+                SilverKeyIcons.text(masterOn ? "开启" : "关闭", masterColor),
+                btn -> this.toggleStompMaster(),
+                masterOn ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE
+        ));
+
+        // 中部卡片：5 类目标独立伤害开关
+        StompDamageRules.Category[] categories = StompDamageRules.Category.VALUES;
+        for (int i = 0; i < categories.length; i++) {
+            StompDamageRules.Category category = categories[i];
+            boolean on = this.stompRules.isCategoryEnabled(category);
+            int rowY = this.stompCatRowY0 + i * this.stompCatRowStep;
+            ChatFormatting stateColor = on ? ChatFormatting.RED : ChatFormatting.GREEN;
+            this.addRenderableWidget(TerminalButton.of(
+                    btnX, rowY, btnW, this.stompCatRowH,
+                    SilverKeyIcons.text(on ? "开启" : "关闭", stateColor),
+                    btn -> this.toggleStompCategory(category),
+                    on ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE
+            ));
+        }
+
+        // 底部卡片：认领主人按钮
+        int infoBtnH = Math.max(16, Math.min(20, this.stompInfoH - 16));
+        int infoBtnY = this.stompInfoY + (this.stompInfoH - infoBtnH) / 2 + 4;
+        boolean canClaim = selected != null && !selected.ownedByMe();
+        String claimLabel = selected == null ? "无目标" : (selected.ownedByMe() ? "已是主人" : "认领主人");
+        TerminalButton claimBtn = TerminalButton.of(
+                btnX, infoBtnY, btnW, infoBtnH,
+                SilverKeyIcons.text(claimLabel,
+                        selected != null && selected.ownedByMe() ? ChatFormatting.GREEN : ChatFormatting.WHITE),
+                btn -> this.sendAction(selected, ModNetwork.ACTION_CLAIM_OWNER, 0.0F, true, false),
+                selected != null && selected.ownedByMe()
+                        ? TerminalButton.Variant.OPTION_ACTIVE
+                        : TerminalButton.Variant.ACCENT_AQUA
+        );
+        claimBtn.active = canClaim;
+        this.addRenderableWidget(claimBtn);
+    }
+
+    private void toggleStompMaster() {
+        this.stompRules = this.stompRules.withEnabled(!this.stompRules.enabled());
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_TOGGLE_STOMP_DAMAGE, 0.0F, true));
+        this.rebuildWidgets();
+    }
+
+    private void toggleStompCategory(StompDamageRules.Category category) {
+        boolean next = !this.stompRules.isCategoryEnabled(category);
+        this.stompRules = this.stompRules.withCategory(category, next);
+        this.clearDeleteConfirm();
+        int actionId = switch (category) {
+            case OWNER -> ModNetwork.ACTION_TOGGLE_STOMP_OWNER;
+            case FRIENDLY -> ModNetwork.ACTION_TOGGLE_STOMP_FRIENDLY;
+            case NEUTRAL -> ModNetwork.ACTION_TOGGLE_STOMP_NEUTRAL;
+            case HOSTILE -> ModNetwork.ACTION_TOGGLE_STOMP_HOSTILE;
+            case OTHER_PLAYER -> ModNetwork.ACTION_TOGGLE_STOMP_OTHER_PLAYERS;
+        };
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, actionId, 0.0F, true));
+        this.rebuildWidgets();
+    }
+
     private void toggleThrowFallDamage() {
         this.throwFallDamage = !this.throwFallDamage;
         this.clearDeleteConfirm();
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
                 this.selectedUuid, ModNetwork.ACTION_TOGGLE_THROW_FALL_DAMAGE, 0.0F, true));
         this.rebuildWidgets();
+    }
+
+    private TerminalButton addNumericStepperRow(
+            int x, int y, int w, int h,
+            String fullText, String shortText,
+            ChatFormatting textColor, TerminalButton.Variant centerVariant,
+            boolean minusEnabled, boolean plusEnabled, boolean centerEnabled,
+            Runnable onMinus, Runnable onCycle, Runnable onPlus
+    ) {
+        int navW = 16;
+        int navGap = 2;
+        int centerW = Math.max(40, w - navW * 2 - navGap * 2);
+
+        TerminalButton minusBtn = TerminalButton.of(
+                x, y, navW, h,
+                SilverKeyIcons.text("-"),
+                btn -> onMinus.run(),
+                TerminalButton.Variant.NORMAL
+        );
+        minusBtn.active = minusEnabled;
+        this.addRenderableWidget(minusBtn);
+
+        String labelText = this.font.width(fullText) <= centerW - 8 ? fullText : shortText;
+        TerminalButton centerBtn = TerminalButton.of(
+                x + navW + navGap, y, centerW, h,
+                SilverKeyIcons.text(labelText, textColor),
+                btn -> onCycle.run(),
+                centerVariant
+        );
+        centerBtn.active = centerEnabled;
+        this.addRenderableWidget(centerBtn);
+
+        TerminalButton plusBtn = TerminalButton.of(
+                x + navW + navGap + centerW + navGap, y,
+                w - navW - navGap - centerW - navGap, h,
+                SilverKeyIcons.text("+"),
+                btn -> onPlus.run(),
+                TerminalButton.Variant.NORMAL
+        );
+        plusBtn.active = plusEnabled;
+        this.addRenderableWidget(plusBtn);
+        return centerBtn;
+    }
+
+    private void adjustFootstepSound(@Nullable GiantessSummary selected, float direction) {
+        if (selected == null) {
+            return;
+        }
+        float step = hasShiftDown() ? 1.0F : (hasControlDown() ? 0.1F : 0.25F);
+        float next = Mth.clamp(
+                selected.soundScale() + direction * step,
+                GiantessDummyEntity.MIN_FOOTSTEP_SOUND_SCALE,
+                GiantessDummyEntity.MAX_FOOTSTEP_SOUND_SCALE
+        );
+        this.sendAction(selected, ModNetwork.ACTION_SET_SOUND, next, true, false);
+    }
+
+    private void cycleFootstepSound(@Nullable GiantessSummary selected, int delta) {
+        if (selected == null) {
+            return;
+        }
+        float next = cyclePresetValue(SOUND_PRESETS, selected.soundScale(), delta);
+        this.sendAction(selected, ModNetwork.ACTION_SET_SOUND, next, true, false);
+    }
+
+    private void adjustStompDamage(float direction) {
+        float step = hasShiftDown() ? 1.0F : (hasControlDown() ? 0.1F : 0.25F);
+        float next = Mth.clamp(
+                this.stompRules.damageMultiplier() + direction * step,
+                StompDamageRules.MIN_DAMAGE_MULTIPLIER,
+                StompDamageRules.MAX_DAMAGE_MULTIPLIER
+        );
+        next = Math.round(next * 100.0F) / 100.0F;
+        this.stompRules = this.stompRules.withDamageMultiplier(next);
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_SET_STOMP_DAMAGE_MULTIPLIER, next, true));
+        this.rebuildWidgets();
+    }
+
+    private void cycleStompDamage(int delta) {
+        float next = cyclePresetValue(DAMAGE_PRESETS, this.stompRules.damageMultiplier(), delta);
+        this.stompRules = this.stompRules.withDamageMultiplier(next);
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_SET_STOMP_DAMAGE_MULTIPLIER, next, true));
+        this.rebuildWidgets();
+    }
+
+    private static float cyclePresetValue(float[] presets, float current, int delta) {
+        if (delta >= 0) {
+            for (float preset : presets) {
+                if (preset > current + 0.01F) {
+                    return preset;
+                }
+            }
+            return presets[0];
+        }
+        for (int i = presets.length - 1; i >= 0; i--) {
+            if (presets[i] < current - 0.01F) {
+                return presets[i];
+            }
+        }
+        return presets[presets.length - 1];
+    }
+
+    private void adjustCameraShake(float direction) {
+        float step = hasShiftDown() ? 0.5F : (hasControlDown() ? 0.1F : 0.25F);
+        float next = Mth.clamp(
+                Config.getCameraShakeIntensity() + direction * step,
+                GiantessCameraShakeHandler.MIN_MULTIPLIER,
+                GiantessCameraShakeHandler.MAX_MULTIPLIER
+        );
+        this.clearDeleteConfirm();
+        Config.setCameraShakeIntensity(next);
+        this.rebuildWidgets();
+    }
+
+    private void cycleCameraShake(int delta) {
+        float next = cyclePresetValue(SHAKE_PRESETS, Config.getCameraShakeIntensity(), delta);
+        this.clearDeleteConfirm();
+        Config.setCameraShakeIntensity(next);
+        this.rebuildWidgets();
+    }
+
+    private static String formatMultiplier(float multiplier) {
+        int hundredths = Math.round(multiplier * 100.0F);
+        if (hundredths % 100 == 0) {
+            return String.format(Locale.ROOT, "%d.0x", hundredths / 100);
+        }
+        if (hundredths % 10 == 0) {
+            return String.format(Locale.ROOT, "%.1fx", hundredths / 100.0F);
+        }
+        return String.format(Locale.ROOT, "%.2fx", hundredths / 100.0F);
     }
 
     private static int findModelIndex(List<GiantessModelDescriptor> allModels, String modelId) {
@@ -1038,6 +1361,18 @@ public class GiantessControlScreen extends Screen {
                 this.cycleSelectedModel(this.getSelectedSummary(), -1);
                 return true;
             }
+            if (this.soundSelectorButton != null && this.soundSelectorButton.isMouseOver(mouseX, mouseY)) {
+                this.cycleFootstepSound(this.getSelectedSummary(), -1);
+                return true;
+            }
+            if (this.shakeSelectorButton != null && this.shakeSelectorButton.isMouseOver(mouseX, mouseY)) {
+                this.cycleCameraShake(-1);
+                return true;
+            }
+            if (this.damageSelectorButton != null && this.damageSelectorButton.isMouseOver(mouseX, mouseY)) {
+                this.cycleStompDamage(-1);
+                return true;
+            }
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
@@ -1089,8 +1424,12 @@ public class GiantessControlScreen extends Screen {
             this.switchPage(PAGE_SETTINGS);
             return true;
         }
+        if (keyCode == GLFW.GLFW_KEY_3) {
+            this.switchPage(PAGE_STOMP);
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_TAB) {
-            this.switchPage(this.activePage == PAGE_MAIN ? PAGE_SETTINGS : PAGE_MAIN);
+            this.switchPage((this.activePage + 1) % 3);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_R) {
@@ -1151,8 +1490,10 @@ public class GiantessControlScreen extends Screen {
         GiantessSummary selected = this.getSelectedSummary();
         if (this.activePage == PAGE_MAIN) {
             this.renderMainPage(graphics, selected, partialTick);
-        } else {
+        } else if (this.activePage == PAGE_SETTINGS) {
             this.renderSettingsPage(graphics, selected);
+        } else {
+            this.renderStompPage(graphics, selected);
         }
 
         super.render(graphics, mouseX, mouseY, partialTick);
@@ -1326,26 +1667,8 @@ public class GiantessControlScreen extends Screen {
         this.renderCard(graphics, this.setLeftX, this.setL0Y, this.setColW, this.setL0H,
                 UiIcons.SCALE, ChatFormatting.AQUA, "体型缩放", scaleRight, false);
 
-        boolean muted = selected != null && selected.soundScale() < 0.05F;
-        String soundRight = selected != null
-                ? (muted ? "§7静音" : String.format("§a%.1fx", selected.soundScale()))
-                : "§8未选中";
         this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
-                muted ? UiIcons.SOUND_MUTE : UiIcons.SOUND,
-                muted ? ChatFormatting.GRAY : ChatFormatting.YELLOW,
-                "脚步声音", soundRight, false);
-
-        if (selected != null && this.setL1H >= 48) {
-            int barX = this.setLeftX + CARD_PAD_X;
-            int barW = this.setColW - CARD_PAD_X * 2;
-            int barY = this.setL1Y + this.setL1H - 7;
-            float ratio = Mth.clamp(selected.soundScale() / 3.5F, 0.0F, 1.0F);
-            graphics.fill(barX, barY, barX + barW, barY + 3, 0xFF1A2233);
-            int filledW = Math.round(barW * ratio);
-            if (filledW > 0) {
-                graphics.fill(barX, barY, barX + filledW, barY + 3, muted ? 0xFF5A657C : 0xFF45E6A8);
-            }
-        }
+                UiIcons.MANAGE, ChatFormatting.YELLOW, "终端与规则", null, false);
 
         this.renderCard(graphics, this.setLeftX, this.setL2Y, this.setColW, this.setL2H,
                 UiIcons.POSTURE, ChatFormatting.GREEN, "姿态与步伐", null, false);
@@ -1372,10 +1695,87 @@ public class GiantessControlScreen extends Screen {
         }
 
         this.renderCard(graphics, this.setRightX, this.setR1Y, this.setColW, this.setR1H,
-                UiIcons.MANAGE, ChatFormatting.YELLOW, "终端与规则", null, false);
+                UiIcons.SOUND, ChatFormatting.AQUA, "数值设置", "§7声/震/伤", false);
 
         this.renderCard(graphics, this.setRightX, this.setR2Y, this.setColW, this.setR2H,
                 UiIcons.DELETE, ChatFormatting.RED, "危险操作", "需确认", true);
+    }
+
+    private void renderStompPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
+        int textX = this.rightX + CARD_PAD_X;
+        int availTextW = Math.max(40, this.rightW - CARD_PAD_X * 2 - this.stompToggleBtnW - 8);
+
+        // 1. 总开关卡片
+        boolean masterOn = this.stompRules.enabled();
+        this.renderCard(graphics, this.rightX, this.stompMasterY, this.rightW, this.stompMasterH,
+                UiIcons.PACE, masterOn ? ChatFormatting.RED : ChatFormatting.GREEN,
+                "踩踏伤害总开关", masterOn ? "§c开启" : "§a关闭", false);
+        String masterHint = masterOn
+                ? "§7脚底落地伤害随体型与步态缩放（水中减伤）"
+                : "§7总开关已关，所有目标均免受踩踏伤害";
+        int masterTextY = this.stompMasterY + this.stompMasterH - (this.stompMasterH < 42 ? 12 : 14);
+        graphics.drawString(this.font, this.font.plainSubstrByWidth(masterHint, availTextW),
+                textX, masterTextY, 0xAAB4CC);
+
+        // 2. 分类开关卡片
+        this.renderCard(graphics, this.rightX, this.stompCatY, this.rightW, this.stompCatH,
+                UiIcons.MANAGE, ChatFormatting.YELLOW,
+                "目标分类开关", "§75 类独立控制", false);
+
+        StompDamageRules.Category[] categories = StompDamageRules.Category.VALUES;
+        String[] rowIcons = {
+                UiIcons.POSTURE,
+                UiIcons.FOLLOW,
+                UiIcons.INTERACT,
+                UiIcons.RUSH,
+                UiIcons.MOVE
+        };
+        ChatFormatting[] rowColors = {
+                ChatFormatting.AQUA,
+                ChatFormatting.GREEN,
+                ChatFormatting.YELLOW,
+                ChatFormatting.RED,
+                ChatFormatting.LIGHT_PURPLE
+        };
+        String[] rowHints = {
+                "放置/认领该实体者",
+                "村民/动物/宠物/悦灵",
+                "狼/铁傀儡/末影人等",
+                "僵尸/骷髅/苦力怕等",
+                "除主人外其他玩家"
+        };
+
+        for (int i = 0; i < categories.length; i++) {
+            StompDamageRules.Category category = categories[i];
+            int rowY = this.stompCatRowY0 + i * this.stompCatRowStep;
+            int rowMidY = rowY + (this.stompCatRowH - 8) / 2;
+
+            // 淡淡的交替底带，提升 5 行开关的视觉对齐感
+            int stripBg = (i % 2 == 0) ? 0x35222C42 : 0x1F182032;
+            graphics.fill(textX - 2, rowY - 1, this.rightX + this.rightW - CARD_PAD_X + 2,
+                    rowY + this.stompCatRowH + 1, stripBg);
+
+            Component labelComp = UiIcons.label(rowIcons[i], rowColors[i],
+                    category.getDisplayName(), ChatFormatting.WHITE);
+            graphics.drawString(this.font, labelComp, textX, rowMidY, 0xFFFFFF);
+
+            int nameEndW = this.font.width(labelComp) + 6;
+            if (availTextW - nameEndW >= 54) {
+                String clippedHint = this.font.plainSubstrByWidth(rowHints[i], availTextW - nameEndW);
+                graphics.drawString(this.font, "§8" + clippedHint, textX + nameEndW, rowMidY, 0x8F9BB5);
+            }
+        }
+
+        // 3. 主人与说明卡片
+        String ownerBadge = selected == null
+                ? "§8未选中"
+                : (selected.ownedByMe() ? "§a主人：你" : (selected.hasOwner() ? "§e已绑定他人" : "§7暂无主人"));
+        this.renderCard(graphics, this.rightX, this.stompInfoY, this.rightW, this.stompInfoH,
+                UiIcons.POSTURE, ChatFormatting.AQUA,
+                "主人绑定与说明", null, false);
+        int infoTextY = this.stompInfoY + this.stompInfoH - (this.stompInfoH < 40 ? 12 : 14);
+        graphics.drawString(this.font, this.font.plainSubstrByWidth(ownerBadge, availTextW),
+                textX, infoTextY, 0x99A4BC);
     }
 
     private void renderCard(GuiGraphics graphics, int x, int y, int w, int h,

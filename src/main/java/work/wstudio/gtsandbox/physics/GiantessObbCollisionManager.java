@@ -1,9 +1,12 @@
 package work.wstudio.gtsandbox.physics;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -11,6 +14,8 @@ import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -286,7 +291,112 @@ public final class GiantessObbCollisionManager {
         if (touchedStandableSurface && modifiedY && resolvedMove.y < 0.0D && finalDy >= resolvedMove.y + 1.0E-4D) {
             entity.fallDistance = 0.0F;
         }
+        // 服务端生物水平撞上巨大娘 OBB 时，节流触发重新寻路/放弃卡死路径，避免一直顶着脚掌踏步
+        if (!level.isClientSide && !touchedStandableSurface && (modifiedX || modifiedZ)
+                && entity instanceof Mob mob && !(mob instanceof GiantessDummyEntity)) {
+            onMobHorizontalObbBlock(mob, giantesses);
+        }
         return new Vec3(finalDx, finalDy, finalDz);
+    }
+
+    /**
+     * 为生物寻路器（{@code WalkNodeEvaluator}）一次性收集寻路范围附近的巨大娘旋转 OBB。
+     * 无附近巨大娘时直接返回空集合，保持零额外开销。
+     */
+    public static List<OrientedBox> collectNearbyObstacleObbs(Mob mob, double range) {
+        if (mob == null || mob instanceof GiantessDummyEntity || mob.noPhysics) {
+            return Collections.emptyList();
+        }
+        Level level = mob.level();
+        if (level == null) {
+            return Collections.emptyList();
+        }
+        AABB searchArea = mob.getBoundingBox().inflate(range, Math.max(8.0D, range * 0.4D), range);
+        List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
+                GiantessDummyEntity.class,
+                searchArea,
+                g -> g.isAlive() && g.getObbRig().isInitialized()
+                        && g.getGrabbedEntity() != mob
+                        && !isInThrowGrace(mob, g.getId())
+                        && g.getObbRig().getTotalBroadPhase().intersects(searchArea)
+        );
+        if (giantesses.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<OrientedBox> result = new ArrayList<>();
+        for (GiantessDummyEntity g : giantesses) {
+            for (OrientedBox obb : g.getObbRig().getCurrentBoxes()) {
+                if (obb.broadPhase.intersects(searchArea)) {
+                    result.add(obb);
+                }
+            }
+        }
+        return result.isEmpty() ? Collections.emptyList() : result;
+    }
+
+    /**
+     * 判断给定世界 AABB 是否与任意收集到的巨大娘 OBB 相交。
+     */
+    public static boolean intersectsAnyObb(List<OrientedBox> obbs, AABB box) {
+        for (int i = 0; i < obbs.size(); i++) {
+            if (obbs.get(i).intersectAABB(box) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断单位方块网格 {@code (x, y, z)} 是否被任意巨大娘 OBB 占据（略微内缩避免边缘误封窄道）。
+     */
+    public static boolean isBlockBlockedByObbs(List<OrientedBox> obbs, int x, int y, int z) {
+        AABB blockBox = new AABB(x + 0.02D, y + 0.02D, z + 0.02D, x + 0.98D, y + 0.98D, z + 0.98D);
+        return intersectsAnyObb(obbs, blockBox);
+    }
+
+    private static void onMobHorizontalObbBlock(Mob mob, List<GiantessDummyEntity> giantesses) {
+        if (!mob.getNavigation().isInProgress() || ((mob.tickCount + mob.getId()) % 10) != 0) {
+            return;
+        }
+        Path path = mob.getNavigation().getPath();
+        if (path == null || path.isDone()) {
+            return;
+        }
+
+        BlockPos nextPos = path.getNextNodePos();
+        BlockPos targetPos = path.getTarget();
+        boolean nextBlocked = isPosBlockedByGiantesses(mob, giantesses, nextPos);
+        boolean targetBlocked = isPosBlockedByGiantesses(mob, giantesses, targetPos);
+        if (targetBlocked) {
+            mob.getNavigation().stop();
+        } else if (nextBlocked) {
+            mob.getNavigation().recomputePath();
+        }
+    }
+
+    private static boolean isPosBlockedByGiantesses(
+            Mob mob,
+            List<GiantessDummyEntity> giantesses,
+            BlockPos pos
+    ) {
+        AABB cell = new AABB(
+                pos.getX() + 0.05D, pos.getY() + 0.05D, pos.getZ() + 0.05D,
+                pos.getX() + 0.95D, pos.getY() + Math.max(0.95D, mob.getBbHeight() * 0.85D), pos.getZ() + 0.95D
+        );
+        for (int i = 0; i < giantesses.size(); i++) {
+            GiantessDummyEntity g = giantesses.get(i);
+            if (g.getGrabbedEntity() == mob || isInThrowGrace(mob, g.getId())) {
+                continue;
+            }
+            if (!g.getObbRig().getTotalBroadPhase().intersects(cell)) {
+                continue;
+            }
+            List<OrientedBox> boxes = g.getObbRig().getCurrentBoxes();
+            if (intersectsAnyObb(boxes, cell)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
