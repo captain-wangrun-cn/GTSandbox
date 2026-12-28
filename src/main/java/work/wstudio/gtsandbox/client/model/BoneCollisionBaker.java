@@ -49,7 +49,7 @@ public final class BoneCollisionBaker {
     private static final int[] PER_BONE_BUDGET = {
             3, // 0: PELVIS（腰臀/挂骨盆裙摆）
             6, // 1: TORSO（胸腹/外衣/挂躯干裙摆）
-            3, // 2: HEAD（头颅/主发块/帽体）
+            1, // 2: HEAD（头颅与主发块合并为单一实心无缝头顶平台，杜绝发片夹缝卡人！）
             2, // 3: LEFT_ARM_UPPER
             2, // 4: LEFT_ARM_LOWER
             2, // 5: RIGHT_ARM_UPPER
@@ -114,7 +114,9 @@ public final class BoneCollisionBaker {
             if (raw.isEmpty()) {
                 continue;
             }
-            List<LocalObb> clustered = clusterAndSimplify(raw, PER_BONE_BUDGET[boneId]);
+            List<LocalObb> clustered = (boneId == BakedBoneObb.BONE_HEAD)
+                    ? mergeIntoSingleHeadBox(raw)
+                    : clusterAndSimplify(raw, PER_BONE_BUDGET[boneId]);
             byte regionId = resolveRegionForBone(boneId);
             for (LocalObb obb : clustered) {
                 if (result.size() >= BakedBoneObb.MAX_BAKED_OBBS) {
@@ -353,6 +355,58 @@ public final class BoneCollisionBaker {
                 .fma(midY, axY)
                 .fma(midZ, axZ);
         return new LocalObb(center, hx, hy, hz, new Vector3f(axX), new Vector3f(axY), new Vector3f(axZ), axisAligned);
+    }
+
+    /**
+     * 将头部主颅骨与外层主发块合并为单一实心无夹缝 OBB：
+     * 玩家站在巨娘头顶时不再从刘海/发顶与内颅之间的微缝掉进头颅内部！
+     */
+    private static List<LocalObb> mergeIntoSingleHeadBox(List<LocalObb> input) {
+        if (input.size() <= 1) {
+            return input;
+        }
+        // 先找出头部体积最大的核心颅骨块作为参考基准，忽略远端飘出的细碎发饰
+        LocalObb mainHead = input.get(0);
+        for (LocalObb b : input) {
+            if (b.volume() > mainHead.volume()) {
+                mainHead = b;
+            }
+        }
+        Vector3f axX = new Vector3f(1.0F, 0.0F, 0.0F);
+        Vector3f axY = new Vector3f(0.0F, 1.0F, 0.0F);
+        Vector3f axZ = new Vector3f(0.0F, 0.0F, 1.0F);
+        float[] refBounds = projectBounds(mainHead, axX, axY, axZ);
+        float minX = refBounds[0], maxX = refBounds[1];
+        float minY = refBounds[2], maxY = refBounds[3];
+        float minZ = refBounds[4], maxZ = refBounds[5];
+
+        // 仅吸收紧贴核心颅骨 1.8px 以内的主发块/帽体，不把过长垂发拉宽成空气箱
+        for (LocalObb b : input) {
+            if (b == mainHead) {
+                continue;
+            }
+            float[] bb = projectBounds(b, axX, axY, axZ);
+            boolean nearCore = bb[0] >= refBounds[0] - 1.8F && bb[1] <= refBounds[1] + 1.8F
+                    && bb[2] >= refBounds[2] - 1.2F && bb[3] <= refBounds[3] + 2.2F
+                    && bb[4] >= refBounds[4] - 1.8F && bb[5] <= refBounds[5] + 1.8F;
+            if (nearCore) {
+                minX = Math.min(minX, bb[0]);
+                maxX = Math.max(maxX, bb[1]);
+                minY = Math.min(minY, bb[2]);
+                maxY = Math.max(maxY, bb[3]);
+                minZ = Math.min(minZ, bb[4]);
+                maxZ = Math.max(maxZ, bb[5]);
+            }
+        }
+        Vector3f center = new Vector3f((minX + maxX) * 0.5F, (minY + maxY) * 0.5F, (minZ + maxZ) * 0.5F);
+        LocalObb unified = new LocalObb(
+                center,
+                (maxX - minX) * 0.5F,
+                (maxY - minY) * 0.5F,
+                (maxZ - minZ) * 0.5F,
+                axX, axY, axZ, true
+        );
+        return List.of(unified);
     }
 
     /**

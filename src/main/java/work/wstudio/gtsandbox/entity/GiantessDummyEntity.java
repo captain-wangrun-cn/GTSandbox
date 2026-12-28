@@ -47,12 +47,14 @@ import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.network.ModNetwork;
+import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
 import work.wstudio.gtsandbox.physics.OrientedBox;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
 import java.util.EnumSet;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -664,6 +666,51 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public boolean hasPlayerOnShoulder() {
         return this.lastOccupancy.playerOnShoulder();
+    }
+
+    /**
+     * 判断当前是否应抑制主动转头盯人：
+     * 玩家站在头顶/肩上、正在攀爬她的身体，或已经贴近她脸部/头顶上方时，稳住头部避免近距剧烈甩头夹人进头部。
+     */
+    public boolean isHeadLookSuppressed() {
+        if (this.hasPlayerOnHead() || this.hasPlayerOnShoulder()) {
+            return true;
+        }
+        if (!this.obbRig.isInitialized()) {
+            return false;
+        }
+        float scale = this.getGiantessScale();
+        AABB checkArea = this.obbRig.getTotalBroadPhase().inflate(Math.max(1.8D, scale * 0.22D));
+        List<Player> players = this.level().getEntitiesOfClass(Player.class, checkArea,
+                p -> p.isAlive() && !p.isSpectator());
+        if (players.isEmpty()) {
+            return false;
+        }
+        OrientedBox headBox = this.findHeadObb();
+        double headSafeRadSq = Math.pow(Math.max(1.8D, scale * 0.34D), 2.0D);
+        for (Player p : players) {
+            if (BodyClimbStateRegistry.isClimbing(p)) {
+                return true;
+            }
+            if (headBox != null) {
+                double dx = p.getX() - headBox.center.x;
+                double dz = p.getZ() - headBox.center.z;
+                if (dx * dx + dz * dz <= headSafeRadSq && p.getY() >= headBox.broadPhase.minY - 1.2D) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private OrientedBox findHeadObb() {
+        for (OrientedBox b : this.obbRig.getCurrentBoxes()) {
+            if (b.region == OrientedBox.BodyRegion.HEAD) {
+                return b;
+            }
+        }
+        return null;
     }
 
     public static String getPostureDisplayName(int posture) {
@@ -1310,8 +1357,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
                         && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
-                        && !GiantessDummyEntity.this.hasPlayerOnHead()
-                        && !GiantessDummyEntity.this.hasPlayerOnShoulder()
+                        && !GiantessDummyEntity.this.isHeadLookSuppressed()
                         && super.canUse();
             }
 
@@ -1320,8 +1366,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return GiantessDummyEntity.this.getGrabState() == GRAB_IDLE
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
                         && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
-                        && !GiantessDummyEntity.this.hasPlayerOnHead()
-                        && !GiantessDummyEntity.this.hasPlayerOnShoulder()
+                        && !GiantessDummyEntity.this.isHeadLookSuppressed()
                         && super.canContinueToUse();
             }
         });
@@ -1334,7 +1379,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                         && GiantessDummyEntity.this.getClimbState() == CLIMB_NONE
                         && GiantessDummyEntity.this.getPosture() != POSTURE_CURL_SLEEP
                         && GiantessDummyEntity.this.commandIdleHoldTicks <= 0
-                        && !GiantessDummyEntity.this.hasPlayerOnHead()
+                        && !GiantessDummyEntity.this.isHeadLookSuppressed()
                         && super.canUse();
             }
         });
@@ -1473,17 +1518,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float targetHeadPitch = this.getXRot();
         float targetBodyYaw;
 
-        // 头顶/肩上触觉保护：玩家踩在头顶时稳住头部防掀翻；玩家爬到肩上时也不再扭头一直盯着玩家
+        // 头顶/肩上/正攀爬上半身触觉保护：稳住头部避免突然大幅扭头或仰头把玩家夹进头颅内部！
         if (this.hasPlayerOnHead() && grabState == GRAB_IDLE) {
-            targetHeadPitch = Mth.clamp(targetHeadPitch, -4.0F, 8.0F);
-            targetHeadYaw = this.jBodyYaw.value;
-            maxHeadYawDeg *= 0.45F;
-            maxHeadPitchDeg *= 0.45F;
-        } else if (this.hasPlayerOnShoulder() && grabState == GRAB_IDLE) {
-            targetHeadPitch = Mth.clamp(targetHeadPitch, -10.0F, 12.0F);
-            targetHeadYaw = this.jBodyYaw.value;
-            maxHeadYawDeg *= 0.55F;
-            maxHeadPitchDeg *= 0.55F;
+            // 玩家已在头顶：就地稳住当前朝向并极其平缓地微回正俯仰，绝不突然回甩头！
+            targetHeadYaw = this.jHeadYaw.value;
+            targetHeadPitch = Mth.clamp(this.jHeadPitch.value, -10.0F, 12.0F);
+            maxHeadYawDeg *= 0.22F;
+            maxHeadPitchDeg *= 0.22F;
+        } else if (this.isHeadLookSuppressed() && grabState == GRAB_IDLE) {
+            // 玩家正在攀爬脸颊/肩头或紧贴面部近距离：稳住头部防止近距 180° 剧烈甩头穿模
+            targetHeadYaw = this.jHeadYaw.value;
+            targetHeadPitch = Mth.clamp(this.jHeadPitch.value, -14.0F, 14.0F);
+            maxHeadYawDeg *= 0.30F;
+            maxHeadPitchDeg *= 0.30F;
         }
 
         if (grabState == GRAB_HOLDING || grabState == GRAB_PLACING || grabState == GRAB_PLACING_SHOULDER

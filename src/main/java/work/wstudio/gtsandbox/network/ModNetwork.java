@@ -578,21 +578,50 @@ public final class ModNetwork {
     }
 
     /**
-     * 玩家在巨娘身上攀爬时同步给服务端：清零摔伤、重置滞空防踢计数并广播给周围玩家呈现第三人称攀爬动画。
+     * 玩家在巨娘身上攀爬及顶沿翻越时同步给服务端：
+     * - 攀爬中清零摔伤、重置滞空防踢计数并广播给周围玩家呈现第三人称攀爬动画；
+     * - 抵达边缘自动翻越站上顶面时，携带合法翻越落点让服务端同步落位并 {@code resetPosition()}，
+     *   彻底根治客户端翻上去后被服务端 {@code moved wrongly!} 拦截拉回地面的问题！
      */
     public record C2SBodyClimbStatePacket(
             boolean climbing,
             float phase,
-            float surfaceYawDeg
+            float surfaceYawDeg,
+            boolean hasMantlePos,
+            double mantleX,
+            double mantleY,
+            double mantleZ
     ) {
+        public C2SBodyClimbStatePacket(boolean climbing, float phase, float surfaceYawDeg) {
+            this(climbing, phase, surfaceYawDeg, false, 0.0D, 0.0D, 0.0D);
+        }
+
         public static void encode(C2SBodyClimbStatePacket msg, FriendlyByteBuf buf) {
             buf.writeBoolean(msg.climbing);
             buf.writeFloat(msg.phase);
             buf.writeFloat(msg.surfaceYawDeg);
+            buf.writeBoolean(msg.hasMantlePos);
+            if (msg.hasMantlePos) {
+                buf.writeDouble(msg.mantleX);
+                buf.writeDouble(msg.mantleY);
+                buf.writeDouble(msg.mantleZ);
+            }
         }
 
         public static C2SBodyClimbStatePacket decode(FriendlyByteBuf buf) {
-            return new C2SBodyClimbStatePacket(buf.readBoolean(), buf.readFloat(), buf.readFloat());
+            boolean climbing = buf.readBoolean();
+            float phase = buf.readFloat();
+            float yaw = buf.readFloat();
+            boolean hasMantle = buf.readBoolean();
+            double mx = 0.0D;
+            double my = 0.0D;
+            double mz = 0.0D;
+            if (hasMantle) {
+                mx = buf.readDouble();
+                my = buf.readDouble();
+                mz = buf.readDouble();
+            }
+            return new C2SBodyClimbStatePacket(climbing, phase, yaw, hasMantle, mx, my, mz);
         }
 
         public static void handle(C2SBodyClimbStatePacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -602,10 +631,25 @@ public final class ModNetwork {
                 if (player == null) {
                     return;
                 }
+                boolean wasClimbing = BodyClimbStateRegistry.isClimbing(player);
                 BodyClimbStateRegistry.setServerClimbing(player.getUUID(), msg.climbing);
                 if (msg.climbing) {
                     player.fallDistance = 0.0F;
                     player.connection.resetPosition();
+                } else if (msg.hasMantlePos && wasClimbing) {
+                    // 服务端合法性校验：仅接受攀爬结束瞬间 3.2 格以内的无世界方块穿模翻越落点
+                    double dx = msg.mantleX - player.getX();
+                    double dy = msg.mantleY - player.getY();
+                    double dz = msg.mantleZ - player.getZ();
+                    double distSq = dx * dx + dy * dy + dz * dz;
+                    if (Double.isFinite(distSq) && distSq <= 10.24D && dy >= -1.0D && dy <= 2.6D) {
+                        if (player.level().noCollision(player, player.getBoundingBox().move(dx, dy, dz))) {
+                            player.setPos(msg.mantleX, msg.mantleY, msg.mantleZ);
+                            player.setOnGround(true);
+                            player.fallDistance = 0.0F;
+                            player.connection.resetPosition();
+                        }
+                    }
                 }
                 CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> player),
                         new S2CBodyClimbStatePacket(player.getUUID(), msg.climbing, msg.phase, msg.surfaceYawDeg));

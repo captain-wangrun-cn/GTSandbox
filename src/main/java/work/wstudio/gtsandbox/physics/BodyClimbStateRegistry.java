@@ -25,6 +25,9 @@ public final class BodyClimbStateRegistry {
 
     private static final Map<UUID, ClimbVisualState> CLIENT_STATES = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> SERVER_CLIMBING_MS = new ConcurrentHashMap<>();
+    /** 服务端退出攀爬/翻越后的短暂在途包豁免窗口（防止最后 1~2 帧移动包被服务端 OBB 截停触发 moved wrongly 拉回） */
+    private static final Map<UUID, Long> SERVER_POST_CLIMB_GRACE_UNTIL_MS = new ConcurrentHashMap<>();
+    private static final long POST_CLIMB_GRACE_MS = 280L;
 
     private BodyClimbStateRegistry() {
     }
@@ -38,10 +41,14 @@ public final class BodyClimbStateRegistry {
     }
 
     public static void setServerClimbing(UUID playerUuid, boolean climbing) {
+        long now = System.currentTimeMillis();
         if (!climbing) {
-            SERVER_CLIMBING_MS.remove(playerUuid);
+            if (SERVER_CLIMBING_MS.remove(playerUuid) != null) {
+                SERVER_POST_CLIMB_GRACE_UNTIL_MS.put(playerUuid, now + POST_CLIMB_GRACE_MS);
+            }
         } else {
-            SERVER_CLIMBING_MS.put(playerUuid, System.currentTimeMillis());
+            SERVER_CLIMBING_MS.put(playerUuid, now);
+            SERVER_POST_CLIMB_GRACE_UNTIL_MS.remove(playerUuid);
         }
     }
 
@@ -57,6 +64,28 @@ public final class BodyClimbStateRegistry {
             Long ts = SERVER_CLIMBING_MS.get(player.getUUID());
             return ts != null && (now - ts) < 1500L;
         }
+    }
+
+    /**
+     * 碰撞解算豁免判定：客户端仅攀爬中豁免；服务端额外包含退出/翻越后 280ms 的在途包宽限期，
+     * 防止客户端已翻越站上顶沿而在途旧包被服务端 OBB 挡停触发 {@code moved wrongly!} 强行拉回地面。
+     */
+    public static boolean isClimbCollisionExempt(Player player) {
+        if (isClimbing(player)) {
+            return true;
+        }
+        if (player == null || player.level().isClientSide) {
+            return false;
+        }
+        Long until = SERVER_POST_CLIMB_GRACE_UNTIL_MS.get(player.getUUID());
+        if (until == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() <= until) {
+            return true;
+        }
+        SERVER_POST_CLIMB_GRACE_UNTIL_MS.remove(player.getUUID());
+        return false;
     }
 
     public static ClimbVisualState getClientState(Player player) {

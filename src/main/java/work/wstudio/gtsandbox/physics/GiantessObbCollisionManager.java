@@ -2,7 +2,6 @@ package work.wstudio.gtsandbox.physics;
 
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -117,7 +116,7 @@ public final class GiantessObbCollisionManager {
     public static Vec3 collideWithGiantessObbs(Entity entity, AABB startBox, Vec3 resolvedMove) {
         if (entity == null || entity.noPhysics
                 || entity instanceof GiantessDummyEntity
-                || (entity instanceof Player p && BodyClimbStateRegistry.isClimbing(p))) {
+                || (entity instanceof Player p && BodyClimbStateRegistry.isClimbCollisionExempt(p))) {
             return resolvedMove;
         }
         Level level = entity.level();
@@ -175,6 +174,17 @@ public final class GiantessObbCollisionManager {
                         continue;
                     }
                     for (OrientedBox obb : rig.getCurrentBoxes()) {
+                        // 若实体在本次移动前就已被旋转部件（如转头）吞入深处，且本帧正在朝外/朝上挣脱，则放行逃逸绝不死锁！
+                        OrientedBox.SatContact startPen = obb.intersectAABB(startBox);
+                        if (startPen != null && startPen.depth() > 0.16D) {
+                            boolean escapingUp = (obb.region == OrientedBox.BodyRegion.HEAD
+                                    || obb.region == OrientedBox.BodyRegion.SHOULDER) && resolvedMove.y > 0.02D;
+                            boolean escapingOut = resolvedMove.dot(startPen.normal()) > 0.02D;
+                            if (escapingUp || escapingOut) {
+                                continue;
+                            }
+                        }
+
                         OrientedBox.SatContact contact = obb.intersectAABB(curBox);
                         if (contact == null || contact.depth() <= 1.0E-5D) {
                             continue;
@@ -445,7 +455,7 @@ public final class GiantessObbCollisionManager {
             }
         }
 
-        // 4. 补底防穿透保护（仅当移动中的手臂/腿扫入实体内部时柔和推至表面，飞行或刚抛出玩家豁免！）
+        // 4. 双端一致防穿透弹出保护（旋转头部/挥臂扫入实体时直接无递归安全弹出，彻底杜绝卡进头部与服务端 moved wrongly 死循环！）
         for (Entity entity : nearby) {
             if (isInThrowGrace(entity, giantess.getId())) {
                 continue;
@@ -454,41 +464,82 @@ public final class GiantessObbCollisionManager {
                 if (p.getAbilities().flying || p.isSpectator() || BodyClimbStateRegistry.isClimbing(p)) {
                     continue;
                 }
-                if (!level.isClientSide) {
-                    continue;
-                }
-                if (!p.isLocalPlayer()) {
+                if (level.isClientSide && !p.isLocalPlayer()) {
                     continue;
                 }
             }
             AABB eBox = entity.getBoundingBox();
+            boolean ejectedAny = false;
+            boolean landedOnTop = false;
             for (OrientedBox obb : currBoxes) {
                 OrientedBox.SatContact contact = obb.intersectAABB(eBox);
-                if (contact != null && contact.depth() > 0.05D) {
+                if (contact == null || contact.depth() <= 0.05D) {
+                    continue;
+                }
+
+                double cx = (eBox.minX + eBox.maxX) * 0.5D;
+                double cz = (eBox.minZ + eBox.maxZ) * 0.5D;
+                double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.45D;
+
+                // 若被头部或肩部 OBB 旋转扫入，且玩家脚底不在头底下方（上半部区域），优先直接托回顶面站稳，绝不往下压进头颅！
+                boolean preferTopEject = (obb.region == OrientedBox.BodyRegion.HEAD
+                        || obb.region == OrientedBox.BodyRegion.SHOULDER)
+                        && eBox.minY >= obb.broadPhase.minY + (obb.broadPhase.maxY - obb.broadPhase.minY) * 0.25D;
+
+                Vec3 push = null;
+                if (preferTopEject || (contact.standable() && entity.getDeltaMovement().y > -0.18D)) {
+                    double topY = obb.queryTopSurfaceY(
+                            cx, cz, obb.broadPhase.minY - 0.5D, obb.broadPhase.maxY + 0.5D, halfR);
+                    if (!Double.isNaN(topY) && topY >= eBox.minY - 0.1D && (topY - eBox.minY) <= 4.5D) {
+                        push = new Vec3(0.0D, (topY - eBox.minY) + 0.06D, 0.0D);
+                        landedOnTop = true;
+                        if (entity instanceof Player) {
+                            playerOnBody = true;
+                            if (obb.region == OrientedBox.BodyRegion.HEAD) {
+                                playerOnHead = true;
+                            } else if (obb.region == OrientedBox.BodyRegion.SHOULDER) {
+                                playerOnShoulder = true;
+                            }
+                        }
+                    }
+                }
+
+                if (push == null) {
                     double vy = entity.getDeltaMovement().y;
-                    if (contact.standable() && vy > -0.12D && vy <= 0.08D) {
-                        Vec3 push = new Vec3(0.0D, contact.depth() + 0.01D, 0.0D);
-                        entity.move(MoverType.SHULKER, push);
-                        entity.fallDistance = 0.0F;
-                        entity.setOnGround(true);
-                    } else if (!contact.standable() && contact.normal().y > 0.0D && vy < 0.0D) {
+                    if (!contact.standable() && contact.normal().y > 0.0D && vy < 0.0D) {
                         double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
                         if (horizLen > 1.0E-4D) {
-                            double pushDist = (contact.depth() * 0.65D) / horizLen + 0.01D;
-                            Vec3 push = new Vec3(
+                            double pushDist = (contact.depth() / horizLen) + 0.02D;
+                            push = new Vec3(
                                     (contact.normal().x / horizLen) * pushDist,
                                     0.0D,
                                     (contact.normal().z / horizLen) * pushDist);
-                            entity.move(MoverType.SHULKER, push);
-                        } else {
-                            Vec3 push = contact.normal().scale(contact.depth() * 0.65D + 0.01D);
-                            entity.move(MoverType.SHULKER, push);
                         }
-                    } else {
-                        Vec3 push = contact.normal().scale(contact.depth() * 0.65D + 0.01D);
-                        entity.move(MoverType.SHULKER, push);
                     }
+                    if (push == null) {
+                        push = contact.normal().scale(contact.depth() + 0.02D);
+                    }
+                }
+
+                AABB targetBox = eBox.move(push);
+                if (level.noCollision(entity, targetBox)) {
+                    entity.setPos(entity.getX() + push.x, entity.getY() + push.y, entity.getZ() + push.z);
                     eBox = entity.getBoundingBox();
+                    ejectedAny = true;
+                }
+            }
+
+            if (ejectedAny) {
+                if (landedOnTop) {
+                    entity.fallDistance = 0.0F;
+                    entity.setOnGround(true);
+                    Vec3 vel = entity.getDeltaMovement();
+                    if (vel.y < 0.0D) {
+                        entity.setDeltaMovement(vel.x, 0.0D, vel.z);
+                    }
+                }
+                if (!level.isClientSide && entity instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    sp.connection.resetPosition();
                 }
             }
         }
