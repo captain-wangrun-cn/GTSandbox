@@ -40,7 +40,7 @@ import java.util.List;
 public final class GiantessBodyClimbManager {
 
     private static final double LATCH_DETECT_DIST = 0.52D;
-    private static final double KEEP_CLIMB_DIST = 0.96D;
+    private static final double KEEP_CLIMB_DIST = 1.18D;
     private static final double SURFACE_STANDOFF = 0.40D;
     private static final double LATCH_FACING_DOT = 0.40D;       // 面向表面最小点积（约 ±66°）
     private static final long DOUBLE_SPACE_WINDOW_MS = 420L;    // 双击空格开始攀爬时间窗
@@ -329,10 +329,21 @@ public final class GiantessBodyClimbManager {
             }
         }
 
-        // 2. 重新查询最近的可攀爬 OBB 表面（允许经过斜顶面/边棱平滑过渡，杜绝抵达棱边时瞬间失锁抽搐！）
+        // 2. 重新查询最近的可攀爬 OBB 表面（允许经过斜顶面/边棱/挑檐底面平滑过渡，杜绝抵达棱边或裙摆突起时失锁脱落！）
         Vec3 chestPos = player.position().add(0.0D, player.getBbHeight() * 0.54D, 0.0D);
         Vec3 prevIntoWall = Vec3.directionFromRotation(0.0F, climbSurfaceYaw);
         BestObbHit hit = findNearestClimbableSurface(mc, chestPos, giantess, KEEP_CLIMB_DIST, true);
+        if (hit == null) {
+            // 绕过外凸裙摆/衣袖尖缘的一瞬间，胸部可能短暂悬离薄片：向上及向内兜底探测外侧壁面继续吸附，绝不直接掉落！
+            hit = findNearestClimbableSurface(mc,
+                    chestPos.add(prevIntoWall.x * 0.52D, 0.58D, prevIntoWall.z * 0.52D),
+                    giantess, 1.38D, true);
+            if (hit == null) {
+                hit = findNearestClimbableSurface(mc,
+                        chestPos.add(0.0D, 0.68D, 0.0D),
+                        giantess, 1.38D, true);
+            }
+        }
         if (hit == null) {
             if (tryAutoMantleTop(mc, player, giantess, prevIntoWall)) {
                 return;
@@ -345,7 +356,7 @@ public final class GiantessBodyClimbManager {
         Vec3 horizNormal = new Vec3(wallNormal.x, 0.0D, wallNormal.z);
         Vec3 intoWall;
         if (horizNormal.lengthSqr() < 0.04D) {
-            // 已爬至近似水平顶面正上方：沿用上一次进墙方向或玩家朝向，防止法线水平分量归零引发方向乱甩
+            // 已爬至近似水平顶面正上方或挑檐底面正下方：沿用上一次进墙方向，防止法线水平分量归零引发方向乱甩
             intoWall = prevIntoWall;
             horizNormal = intoWall.scale(-1.0D);
         } else {
@@ -403,12 +414,41 @@ public final class GiantessBodyClimbManager {
         Vec3 wallRight = new Vec3(-intoWall.z, 0.0D, intoWall.x).normalize();
         double lateralMove = -left * speed * 0.85D; // left > 0 为按 A（向左）
 
-        // 4. 抵达棱边/斜顶面处理：优先顺滑翻越站上顶面；若前方内侧紧接更高一层可攀爬部件（如鞋面->小腿），无缝接力跨件上爬！
+        // 4. 抵达棱边/斜顶面/挑檐突起（外凸裙摆、宽袖底沿）处理：
         boolean nearTopEdge = wallNormal.y >= 0.42D;
+        boolean underOverhang = wallNormal.y <= -0.32D;
         if ((verticalMove > 0.02D || (wallNormal.y >= 0.64D && verticalMove >= -0.01D))
                 && tryAutoMantleTop(mc, player, giantess, intoWall)) {
             return;
         }
+
+        // 4a. 检测头顶上方是否存在外凸挑檐（例如爬大腿时上方遇到外扩裙摆下沿）：
+        //     先探测外上方是否已可抓住裙摆外侧壁直接绕上去；否则标记 underOverhang 顺沿向外绕出！
+        if (verticalMove > 0.02D && !nearTopEdge) {
+            BestObbHit overhead = findOverheadOverhang(chestPos, giantess, hit.box().partId);
+            if (underOverhang || overhead != null) {
+                BestObbHit outerWall = findOuterOverhangWall(chestPos, giantess, horizNormal,
+                        overhead != null ? overhead.box().partId : hit.box().partId);
+                if (outerWall != null) {
+                    hit = outerWall;
+                    wallNormal = hit.contact().normal();
+                    Vec3 oHoriz = new Vec3(wallNormal.x, 0.0D, wallNormal.z);
+                    if (oHoriz.lengthSqr() > 0.04D) {
+                        horizNormal = oHoriz.normalize();
+                        intoWall = horizNormal.scale(-1.0D);
+                        wallRight = new Vec3(-intoWall.z, 0.0D, intoWall.x).normalize();
+                        climbSurfaceYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
+                    }
+                    underOverhang = false;
+                } else if (overhead != null) {
+                    // 头顶刚碰到裙摆下沿且外缘还没探出：自动切到挑檐底面平滑向外绕爬，绝不顶死在裙底掉下来！
+                    hit = overhead;
+                    wallNormal = hit.contact().normal();
+                    underOverhang = true;
+                }
+            }
+        }
+
         if (verticalMove > 0.02D && nearTopEdge) {
             // 前上方探针：检测内缩的高一级身体壁面（例如从鞋面无缝接力爬上小腿/大腿/躯干）
             Vec3 upperProbe = chestPos.add(intoWall.x * 0.72D, 0.42D, intoWall.z * 0.72D);
@@ -434,13 +474,14 @@ public final class GiantessBodyClimbManager {
             return;
         }
 
-        // 6. 沿墙面切向平移 + 柔和贴面约束（棱边上爬时不把玩家拉回棱角下方，彻底消除边缘抽搐！）
+        // 6. 沿墙面切向平移 + 柔和贴面约束（同时兼容顶沿越棱与挑檐向外绕爬！）
         Vec3 tangentUp = new Vec3(0.0D, 1.0D, 0.0D)
                 .subtract(wallNormal.scale(wallNormal.y));
         if (tangentUp.lengthSqr() > 1.0E-4D) {
             tangentUp = tangentUp.normalize();
         } else {
-            tangentUp = intoWall;
+            // 法线几乎纯竖直：顶面时按 W 向内越棱(intoWall)，挑檐底面时按 W 必须向外绕出(horizNormal)！
+            tangentUp = (wallNormal.y < 0.0D) ? horizNormal : intoWall;
         }
 
         Vec3 desiredStep;
@@ -448,6 +489,13 @@ public final class GiantessBodyClimbManager {
             // 已经抵达顶部棱角但尚未触发翻越：顺着“向上+向内越棱”的方向平稳推进，绝不原地回弹抽搐
             desiredStep = intoWall.scale(verticalMove * 0.85D)
                     .add(0.0D, verticalMove * 0.65D, 0.0D)
+                    .add(wallRight.scale(lateralMove));
+        } else if (verticalMove > 0.02D && underOverhang) {
+            // 处于外凸裙摆/挑檐下方按 W 上爬：平滑沿挑檐外侧方向绕出并微抬高度准备接力上裙面
+            Vec3 outDir = horizNormal.lengthSqr() > 1.0E-4D ? horizNormal : prevIntoWall.scale(-1.0D);
+            double upAssist = wallNormal.y > -0.75D ? verticalMove * 0.45D : verticalMove * 0.12D;
+            desiredStep = outDir.scale(verticalMove * 0.95D)
+                    .add(0.0D, upAssist, 0.0D)
                     .add(wallRight.scale(lateralMove));
         } else {
             desiredStep = tangentUp.scale(verticalMove).add(wallRight.scale(lateralMove));
@@ -457,6 +505,9 @@ public final class GiantessBodyClimbManager {
         if (verticalMove > 0.02D && nearTopEdge) {
             // 防止 surfacePoint 被卡死在棱边顶缘时把刚抬起的身体拉回下方
             targetChest = new Vec3(targetChest.x, Math.max(targetChest.y, chestPos.y + verticalMove * 0.55D), targetChest.z);
+        } else if (verticalMove > 0.02D && underOverhang) {
+            // 绕挑檐底面外爬时不要被朝下的 SURFACE_STANDOFF 越压越低导致脱手掉落
+            targetChest = new Vec3(targetChest.x, Math.max(targetChest.y, chestPos.y - 0.06D), targetChest.z);
         }
         Vec3 desiredPos = targetChest.subtract(0.0D, player.getBbHeight() * 0.54D, 0.0D);
 
@@ -612,6 +663,73 @@ public final class GiantessBodyClimbManager {
                 z - player.getZ()
         );
         return mc.level != null && mc.level.noCollision(player, targetAabb);
+    }
+
+    /**
+     * 探测头顶正上方是否存在外凸挑檐（例如爬大腿/腰侧时顶上探出的裙摆下沿、宽袖底沿或下巴）。
+     */
+    @Nullable
+    private static BestObbHit findOverheadOverhang(Vec3 chestPos,
+                                                   GiantessDummyEntity giantess, String currentPartId) {
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return null;
+        }
+        Vec3 headProbe = chestPos.add(0.0D, 0.72D, 0.0D);
+        BestObbHit best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (OrientedBox obb : rig.getCurrentBoxes()) {
+            if (obb.partId.equals(currentPartId)) {
+                continue;
+            }
+            OrientedBox.SurfaceContact c = obb.queryClosestSurface(headProbe, 0.52D);
+            if (c != null && c.normal().y <= -0.32D && c.distance() < bestDist) {
+                bestDist = c.distance();
+                best = new BestObbHit(giantess, obb, c);
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 在挑檐外缘上方探测可接力攀爬的外侧斜壁/竖壁（例如从裙摆下沿顺滑绕上裙子外表面）。
+     */
+    @Nullable
+    private static BestObbHit findOuterOverhangWall(Vec3 chestPos, GiantessDummyEntity giantess,
+                                                    Vec3 outwardDir, String overhangPartId) {
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return null;
+        }
+        double[] outDists = {0.42D, 0.80D};
+        BestObbHit best = null;
+        double bestScore = Double.MAX_VALUE;
+        for (double od : outDists) {
+            Vec3 probe = chestPos.add(outwardDir.x * od, 0.62D, outwardDir.z * od);
+            for (OrientedBox obb : rig.getCurrentBoxes()) {
+                OrientedBox.SurfaceContact c = obb.queryClosestSurface(probe, 0.75D);
+                if (c == null) {
+                    continue;
+                }
+                // 外侧壁面不能是朝下的天花板（normal.y > -0.28），且水平法线大致朝外（同向于 outwardDir）
+                if (c.normal().y <= -0.28D || c.normal().y >= 0.72D) {
+                    continue;
+                }
+                double outDot = c.normal().x * outwardDir.x + c.normal().z * outwardDir.z;
+                if (outDot < 0.25D) {
+                    continue;
+                }
+                double bias = obb.partId.equals(overhangPartId) ? -0.08D : 0.0D;
+                if (c.distance() + bias < bestScore) {
+                    bestScore = c.distance() + bias;
+                    best = new BestObbHit(giantess, obb, c);
+                }
+            }
+            if (best != null) {
+                break;
+            }
+        }
+        return best;
     }
 
     private static void stopClimbing(LocalPlayer player, int cooldownTicks) {

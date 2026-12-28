@@ -38,8 +38,8 @@ public record BakedBoneObb(
     public static final byte BONE_RIGHT_LEG_LOWER = 10;
     public static final int BONE_COUNT = 11;
 
-    /** 单模型最大同步烘焙 OBB 数量上限（兼顾 100% 贴合度与网络/NBT 轻量开销） */
-    public static final int MAX_BAKED_OBBS = 36;
+    /** 单模型最大同步烘焙 OBB 数量上限（支持裙摆/宽袖/多层衣物多片倾斜贴合，同时保持网络与 NBT 轻量） */
+    public static final int MAX_BAKED_OBBS = 64;
 
     public BakedBoneObb clamped() {
         byte safeBone = (byte) Mth.clamp(this.boneId, 0, BONE_COUNT - 1);

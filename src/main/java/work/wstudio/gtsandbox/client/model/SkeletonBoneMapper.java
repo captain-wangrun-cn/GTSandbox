@@ -977,18 +977,29 @@ public final class SkeletonBoneMapper {
         }
 
         // 关键：对于由 2-Bone IK 绝对赋值驱动的四肢核心骨，跳过其 Blockbench 静态 A-Pose 旋转（如 ±18°），
-        // 确保测得的横截面宽度、肘/膝高度与渲染时 100% 同构，彻底杜绝倾斜投影导致的碰撞箱虚胖！
+        // 同时保留骨骼位移与非均匀缩放，确保测得的横截面宽度、肘/膝高度与渲染时 100% 同构！
         Matrix4f local = new Matrix4f(parentMatrix);
-        if (!isIkControlledLimbSlot(coreSlot)) {
+        if (bone.getPosX() != 0.0F || bone.getPosY() != 0.0F || bone.getPosZ() != 0.0F) {
+            local.translate(bone.getPosX() / 16.0F, bone.getPosY() / 16.0F, bone.getPosZ() / 16.0F);
+        }
+        boolean applyBoneRot = !isIkControlledLimbSlot(coreSlot)
+                && (bone.getRotZ() != 0.0F || bone.getRotY() != 0.0F || bone.getRotX() != 0.0F);
+        boolean applyBoneScale = bone.getScaleX() != 1.0F || bone.getScaleY() != 1.0F || bone.getScaleZ() != 1.0F;
+        if (applyBoneRot || applyBoneScale) {
             local.translate(px, py, pz);
-            if (bone.getRotZ() != 0.0F) {
-                local.rotateZ(bone.getRotZ());
+            if (applyBoneRot) {
+                if (bone.getRotZ() != 0.0F) {
+                    local.rotateZ(bone.getRotZ());
+                }
+                if (bone.getRotY() != 0.0F) {
+                    local.rotateY(bone.getRotY());
+                }
+                if (bone.getRotX() != 0.0F) {
+                    local.rotateX(bone.getRotX());
+                }
             }
-            if (bone.getRotY() != 0.0F) {
-                local.rotateY(bone.getRotY());
-            }
-            if (bone.getRotX() != 0.0F) {
-                local.rotateX(bone.getRotX());
+            if (applyBoneScale) {
+                local.scale(bone.getScaleX(), bone.getScaleY(), bone.getScaleZ());
             }
             local.translate(-px, -py, -pz);
         }
@@ -1003,13 +1014,14 @@ public final class SkeletonBoneMapper {
                 || currentRegion == RegionTag.RIGHT_FOOT;
 
         for (GeoCube cube : bone.getCubes()) {
+            Matrix4f cubeMatrix = BoneCollisionBaker.applyCubeRotation(local, cube);
             for (GeoQuad quad : cube.quads()) {
                 if (quad == null) {
                     continue;
                 }
                 for (GeoVertex vertex : quad.vertices()) {
                     Vector3f pos = vertex.position();
-                    local.transformPosition(pos.x(), pos.y(), pos.z(), tmp);
+                    cubeMatrix.transformPosition(pos.x(), pos.y(), pos.z(), tmp);
                     float xPx = tmp.x() * 16.0F;
                     float yPx = tmp.y() * 16.0F;
                     float zPx = tmp.z() * 16.0F;

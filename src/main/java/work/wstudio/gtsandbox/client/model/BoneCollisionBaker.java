@@ -1,5 +1,6 @@
 package work.wstudio.gtsandbox.client.model;
 
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
@@ -36,28 +37,28 @@ import java.util.Map;
  */
 public final class BoneCollisionBaker {
 
-    private static final float MIN_THICKNESS_PX = 0.22F;
-    private static final float MIN_VOLUME_PX3 = 1.6F;
-    private static final float AXIS_SNAP_COS = 0.995F;       // ~5.7° 内吸附为规范正交轴，便于合并
-    private static final float MERGE_ALIGN_COS = 0.975F;     // ~12.8° 内视为同朝向可合并
-    private static final float STRICT_MAX_GAP_PX = 0.90F;
-    private static final float STRICT_MAX_WASTE = 0.24F;
-    private static final float RELAXED_MAX_GAP_PX = 1.80F;
-    private static final float RELAXED_MAX_WASTE = 0.46F;
+    private static final float MIN_THICKNESS_PX = 0.28F;
+    private static final float MIN_VOLUME_PX3 = 2.2F;
+    private static final float AXIS_SNAP_COS = 0.9994F;      // 仅 ~2° 内吸附为规范正交轴，严格保留裙摆/衣袖真实倾角！
+    private static final float MERGE_ALIGN_COS = 0.990F;     // 仅 ~8° 内同朝向面板允许合并，严禁前后/左右裙片跨空合并成大砖块！
+    private static final float STRICT_MAX_GAP_PX = 0.55F;
+    private static final float STRICT_MAX_WASTE = 0.18F;
+    private static final float RELAXED_MAX_GAP_PX = 1.05F;
+    private static final float RELAXED_MAX_WASTE = 0.28F;    // 硬上限：合并盒真实空体积占比绝不超过 28%，彻底消灭级联虚胖！
 
-    /** 每根核心驱动骨骼的局部 OBB 数量预算（总计 <= 32，兼顾贴合与性能） */
+    /** 每根核心驱动骨骼的局部 OBB 数量预算（重点给足骨盆裙摆与躯干外衣名额，总计 <= 64） */
     private static final int[] PER_BONE_BUDGET = {
-            3, // 0: PELVIS（腰臀/挂骨盆裙摆）
-            6, // 1: TORSO（胸腹/外衣/挂躯干裙摆）
-            1, // 2: HEAD（头颅与主发块合并为单一实心无缝头顶平台，杜绝发片夹缝卡人！）
-            2, // 3: LEFT_ARM_UPPER
-            2, // 4: LEFT_ARM_LOWER
-            2, // 5: RIGHT_ARM_UPPER
-            2, // 6: RIGHT_ARM_LOWER
-            2, // 7: LEFT_LEG_UPPER
-            3, // 8: LEFT_LEG_LOWER（小腿 + 独立鞋掌/鞋尖）
-            2, // 9: RIGHT_LEG_UPPER
-            3  // 10: RIGHT_LEG_LOWER（小腿 + 独立鞋掌/鞋尖）
+            10, // 0: PELVIS（腰臀与锥形多片倾斜裙摆）
+            12, // 1: TORSO（胸腹/领口/多层外衣/挂躯干裙摆）
+            1,  // 2: HEAD（头颅与主发块合并为单一实心无缝头顶平台，杜绝发片夹缝卡人！）
+            4,  // 3: LEFT_ARM_UPPER（上臂 + 宽袖口/肩饰）
+            4,  // 4: LEFT_ARM_LOWER（前臂 + 宽和服袖）
+            4,  // 5: RIGHT_ARM_UPPER
+            4,  // 6: RIGHT_ARM_LOWER
+            3,  // 7: LEFT_LEG_UPPER
+            4,  // 8: LEFT_LEG_LOWER（小腿 + 独立鞋掌/鞋尖）
+            3,  // 9: RIGHT_LEG_UPPER
+            4   // 10: RIGHT_LEG_LOWER（小腿 + 独立鞋掌/鞋尖）
     };
 
     private BoneCollisionBaker() {
@@ -189,21 +190,33 @@ public final class BoneCollisionBaker {
             return;
         }
 
-        // 与渲染层 100% 同构：8 根 IK 四肢核心骨跳过 Blockbench 静态 A-Pose 旋转，静态附属子骨保留真实静态旋转
+        // 与 GeckoLib RenderUtils.prepMatrixForBone 100% 同构：
+        // 8 根 IK 四肢核心骨跳过 Blockbench 静态 A-Pose 旋转，静态附属子骨保留真实位移、旋转与非均匀缩放！
         Matrix4f local = new Matrix4f(parentMatrix);
-        if (ownDriver == null || !isIkLimbBone(ownDriver)) {
-            float px = bone.getPivotX() / 16.0F;
-            float py = bone.getPivotY() / 16.0F;
-            float pz = bone.getPivotZ() / 16.0F;
+        float px = bone.getPivotX() / 16.0F;
+        float py = bone.getPivotY() / 16.0F;
+        float pz = bone.getPivotZ() / 16.0F;
+        if (bone.getPosX() != 0.0F || bone.getPosY() != 0.0F || bone.getPosZ() != 0.0F) {
+            local.translate(bone.getPosX() / 16.0F, bone.getPosY() / 16.0F, bone.getPosZ() / 16.0F);
+        }
+        boolean applyBoneRot = (ownDriver == null || !isIkLimbBone(ownDriver))
+                && (bone.getRotZ() != 0.0F || bone.getRotY() != 0.0F || bone.getRotX() != 0.0F);
+        boolean applyBoneScale = bone.getScaleX() != 1.0F || bone.getScaleY() != 1.0F || bone.getScaleZ() != 1.0F;
+        if (applyBoneRot || applyBoneScale) {
             local.translate(px, py, pz);
-            if (bone.getRotZ() != 0.0F) {
-                local.rotateZ(bone.getRotZ());
+            if (applyBoneRot) {
+                if (bone.getRotZ() != 0.0F) {
+                    local.rotateZ(bone.getRotZ());
+                }
+                if (bone.getRotY() != 0.0F) {
+                    local.rotateY(bone.getRotY());
+                }
+                if (bone.getRotX() != 0.0F) {
+                    local.rotateX(bone.getRotX());
+                }
             }
-            if (bone.getRotY() != 0.0F) {
-                local.rotateY(bone.getRotY());
-            }
-            if (bone.getRotX() != 0.0F) {
-                local.rotateX(bone.getRotX());
+            if (applyBoneScale) {
+                local.scale(bone.getScaleX(), bone.getScaleY(), bone.getScaleZ());
             }
             local.translate(-px, -py, -pz);
         }
@@ -242,6 +255,10 @@ public final class BoneCollisionBaker {
             float xSign,
             float zSign
     ) {
+        // 关键：GeckoLib 不会把 cube.rotation() 预烘焙进 GeoVertex.position()，
+        // 必须在渲染同源顺序（translateToPivot -> rotateZ -> rotateY -> rotateX -> translateAwayFromPivot）下施加方块自身旋转！
+        Matrix4f cubeMatrix = applyCubeRotation(boneMatrix, cube);
+
         List<Vector3f> verts = new ArrayList<>(24);
         Vector3f bestEdgeA = null;
         Vector3f bestEdgeB = null;
@@ -255,7 +272,7 @@ public final class BoneCollisionBaker {
             Vector3f[] qv = new Vector3f[4];
             for (int i = 0; i < 4; i++) {
                 GeoVertex v = quad.vertices()[i];
-                boneMatrix.transformPosition(v.position().x(), v.position().y(), v.position().z(), tmp);
+                cubeMatrix.transformPosition(v.position().x(), v.position().y(), v.position().z(), tmp);
                 float gx = tmp.x * 16.0F * visualScale * xSign - driverOriginGt.x;
                 float gy = (tmp.y * 16.0F * visualScale + totalYOffsetPx) - driverOriginGt.y;
                 float gz = tmp.z * 16.0F * visualScale * zSign - driverOriginGt.z;
@@ -287,7 +304,7 @@ public final class BoneCollisionBaker {
         axY.normalize();
         Vector3f axZ = new Vector3f(axX).cross(axY).normalize();
 
-        // 若三轴与驱动骨主轴偏差 < 5.7°，直接规范对齐到 (1,0,0)/(0,1,0)/(0,0,1)，便于相邻方块精准零浪费合并
+        // 若三轴与驱动骨主轴偏差 < 2°，直接规范对齐到 (1,0,0)/(0,1,0)/(0,0,1)，便于相邻同向方块零浪费合并
         boolean axisAligned = isNearlyCanonical(axX) && isNearlyCanonical(axY) && isNearlyCanonical(axZ);
         if (axisAligned) {
             axX.set(1.0F, 0.0F, 0.0F);
@@ -299,12 +316,39 @@ public final class BoneCollisionBaker {
         if (obb == null) {
             return null;
         }
-        // 过滤纸片级 2D 贴片（厚度 < 0.22px）与极小纽扣/饰品（体积 < 1.6 px^3）
+        // 过滤纸片级 2D 贴片与极小纽扣/饰品
         float minSide = Math.min(obb.hx, Math.min(obb.hy, obb.hz)) * 2.0F;
         if (minSide < MIN_THICKNESS_PX || obb.volume() < MIN_VOLUME_PX3) {
             return null;
         }
         return obb;
+    }
+
+    /**
+     * 严格对齐 GeckoLib {@code RenderUtils.translateToPivotPoint + rotateMatrixAroundCube + translateAwayFromPivotPoint}。
+     */
+    static Matrix4f applyCubeRotation(Matrix4f boneMatrix, GeoCube cube) {
+        Vec3 rot = cube.rotation();
+        if (rot == null || (rot.x == 0.0D && rot.y == 0.0D && rot.z == 0.0D)) {
+            return boneMatrix;
+        }
+        Vec3 pivot = cube.pivot();
+        float cpx = pivot != null ? (float) (pivot.x / 16.0D) : 0.0F;
+        float cpy = pivot != null ? (float) (pivot.y / 16.0D) : 0.0F;
+        float cpz = pivot != null ? (float) (pivot.z / 16.0D) : 0.0F;
+        Matrix4f m = new Matrix4f(boneMatrix);
+        m.translate(cpx, cpy, cpz);
+        if (rot.z != 0.0D) {
+            m.rotateZ((float) rot.z);
+        }
+        if (rot.y != 0.0D) {
+            m.rotateY((float) rot.y);
+        }
+        if (rot.x != 0.0D) {
+            m.rotateX((float) rot.x);
+        }
+        m.translate(-cpx, -cpy, -cpz);
+        return m;
     }
 
     @Nullable
@@ -404,7 +448,8 @@ public final class BoneCollisionBaker {
                 (maxX - minX) * 0.5F,
                 (maxY - minY) * 0.5F,
                 (maxZ - minZ) * 0.5F,
-                axX, axY, axZ, true
+                axX, axY, axZ, true,
+                8.0F * ((maxX - minX) * 0.5F) * ((maxY - minY) * 0.5F) * ((maxZ - minZ) * 0.5F)
         );
         return List.of(unified);
     }
@@ -503,8 +548,9 @@ public final class BoneCollisionBaker {
         float ovZ = Math.max(0.0F, Math.min(rBounds[5], oBounds[5]) - Math.max(rBounds[4], oBounds[4]));
         float overlapVol = ovX * ovY * ovZ;
 
-        float unionVol = Math.max(1.0E-4F, a.volume() + b.volume() - overlapVol);
-        float wasteRatio = Math.max(0.0F, (mergedVol - unionVol) / mergedVol);
+        // 关键：使用累计真实原始方块实体体积 solidVolume 计算空体积浪费率，彻底杜绝多次合并级联虚胖成巨型空气砖！
+        float combinedSolidVol = Math.min(mergedVol, Math.max(1.0E-4F, a.solidVolume + b.solidVolume - overlapVol));
+        float wasteRatio = Math.max(0.0F, (mergedVol - combinedSolidVol) / mergedVol);
         if (wasteRatio > maxWasteRatio) {
             return null;
         }
@@ -516,9 +562,10 @@ public final class BoneCollisionBaker {
         LocalObb merged = new LocalObb(
                 center, mHx, mHy, mHz,
                 new Vector3f(ref.axX), new Vector3f(ref.axY), new Vector3f(ref.axZ),
-                ref.axisAligned
+                ref.axisAligned,
+                combinedSolidVol
         );
-        float gapPenalty = (gapX + gapY + gapZ) * 0.15F;
+        float gapPenalty = (gapX + gapY + gapZ) * 0.18F;
         return new MergeCandidate(merged, wasteRatio + gapPenalty);
     }
 
@@ -629,9 +676,16 @@ public final class BoneCollisionBaker {
         final Vector3f axY;
         final Vector3f axZ;
         final boolean axisAligned;
+        /** 组成该聚类盒的所有原始 GeoCube 真实实体体积之和（防止多轮合并把空气当实体引发级联膨胀） */
+        final float solidVolume;
 
         LocalObb(Vector3f center, float hx, float hy, float hz,
                  Vector3f axX, Vector3f axY, Vector3f axZ, boolean axisAligned) {
+            this(center, hx, hy, hz, axX, axY, axZ, axisAligned, 8.0F * hx * hy * hz);
+        }
+
+        LocalObb(Vector3f center, float hx, float hy, float hz,
+                 Vector3f axX, Vector3f axY, Vector3f axZ, boolean axisAligned, float solidVolume) {
             this.center = center;
             this.hx = hx;
             this.hy = hy;
@@ -640,6 +694,7 @@ public final class BoneCollisionBaker {
             this.axY = axY;
             this.axZ = axZ;
             this.axisAligned = axisAligned;
+            this.solidVolume = solidVolume;
         }
 
         float volume() {
