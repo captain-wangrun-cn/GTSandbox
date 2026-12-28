@@ -64,7 +64,7 @@ import java.util.UUID;
 
 /**
  * 巨大娘核心躯体实体（超巨体型运动引擎版）：
- * - 动态超大体型适配：scale ∈ [2.0, 60.0]（4 格 ～ 120 格高），永不远距刷没，等比免摔伤
+ * - 动态超大体型适配：scale ∈ [1.5, 100.0]（3 格 ～ 200 格高），永不远距刷没，等比免摔伤
  * - 宏观粗网格寻路与涉水跨坡引擎（GiantessMacroLocomotion）：浅海视若平地，自动跨高坡/绕绝壁
  * - 全身 12 块真·3D 旋转 OBB 刚体统一引擎（碰撞、站立防抖携带、箭矢/准星受击与 F3+B 唯一真相源）
  * - 双脚分立高抬腿深屈膝步态（BipedalGaitController + 2-Bone Leg IK + 骨盆跟随）
@@ -73,8 +73,8 @@ import java.util.UUID;
 public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public static final float DEFAULT_SCALE = 10.0F;
-    public static final float MIN_SCALE = 2.0F;
-    public static final float MAX_SCALE = 60.0F;
+    public static final float MIN_SCALE = 1.5F;
+    public static final float MAX_SCALE = 100.0F;
 
     public static final float DEFAULT_FOOTSTEP_SOUND_SCALE = 1.0F;
     public static final float MIN_FOOTSTEP_SOUND_SCALE = 0.0F;

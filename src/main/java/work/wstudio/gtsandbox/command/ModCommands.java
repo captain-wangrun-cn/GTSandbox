@@ -29,7 +29,7 @@ import java.util.function.BiFunction;
 
 /**
  * 调试与躯体测试指令：
- * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（2 ~ 60，即 4 格 ～ 120 格高）
+ * - /gtsandbox scale <倍数> 实时切换附近巨大娘的体型（1.5 ~ 100，即 3 格 ～ 200 格高）
  * - /gtsandbox sound [倍率] 查询或调整脚步声传播与音量倍率（默认 1.0，范围 0.0 ~ 5.0，0 为静音）
  * - /gtsandbox follow       切换附近巨大娘是否主动跟随你（宏观粗网格寻路 + 涉水跨坡）
  * - /gtsandbox goto         让巨大娘大步走到你准星瞄准的位置（最长 240 格，便于上帝视角观察翻山跨海）

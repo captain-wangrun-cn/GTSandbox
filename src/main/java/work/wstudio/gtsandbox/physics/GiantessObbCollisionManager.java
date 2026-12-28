@@ -134,7 +134,7 @@ public final class GiantessObbCollisionManager {
         AABB queryArea = startBox.minmax(movedBox).inflate(0.5D);
         List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
                 GiantessDummyEntity.class,
-                queryArea.inflate(48.0D),
+                queryArea.inflate(80.0D),
                 g -> g.isAlive() && g.getObbRig().isInitialized()
                         && g.getObbRig().getTotalBroadPhase().inflate(1.2D).intersects(queryArea)
         );
@@ -730,8 +730,8 @@ public final class GiantessObbCollisionManager {
             return null;
         }
 
-        // 外扩粗筛盒以覆盖 60x 躺卧/伸臂时远离原点坐标的肢体 OBB
-        AABB broadSearch = searchBox.minmax(new AABB(start, end)).inflate(64.0D);
+        // 外扩粗筛盒以覆盖 100x 躺卧/伸臂时远离原点坐标的肢体 OBB
+        AABB broadSearch = searchBox.minmax(new AABB(start, end)).inflate(112.0D);
         List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
                 GiantessDummyEntity.class,
                 broadSearch,

@@ -93,7 +93,7 @@ public final class GiantessStompFeedback {
             return;
         }
         float clampedScale = Math.max(1.0F, scale);
-        float footR = Mth.clamp(clampedScale * 0.14F, 0.45F, 6.5F);
+        float footR = Mth.clamp(clampedScale * 0.14F, 0.35F, 14.0F);
 
         if (enableParticles) {
             spawnImpactParticles(level, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
@@ -127,11 +127,11 @@ public final class GiantessStompFeedback {
             boolean isWater
     ) {
         RandomSource rng = level.random;
-        float sizeFactor = Mth.clamp((scale - 2.0F) / 48.0F, 0.0F, 1.0F);
+        float sizeFactor = Mth.clamp((scale - 1.5F) / 98.5F, 0.0F, 1.0F);
         float paceBoost = isStrideRun ? 1.6F : (isJog ? 1.18F : 1.0F);
 
-        // 远景可视距离随巨人尺度放大（最高 260 格），确保远眺 50x~60x 巨人时冲击环依然可见
-        double viewRadius = Mth.clamp(64.0D + scale * 4.0D, 80.0D, 260.0D);
+        // 远景可视距离随巨人尺度放大（最高 464 格），确保远眺 50x~100x 巨人时冲击环依然可见
+        double viewRadius = Mth.clamp(64.0D + scale * 4.0D, 80.0D, 464.0D);
         double maxViewDistSqr = viewRadius * viewRadius;
 
         if (isWater) {
@@ -320,9 +320,9 @@ public final class GiantessStompFeedback {
             boolean isJog,
             boolean isStrideRun
     ) {
-        float radius = Mth.clamp(22.0F + scale * 3.8F, 24.0F, 280.0F)
+        float radius = Mth.clamp(22.0F + scale * 3.8F, 24.0F, 420.0F)
                 * (isStrideRun ? 1.45F : isJog ? 1.12F : 1.0F);
-        float intensity = Mth.clamp(0.18F + scale * 0.032F, 0.22F, 2.2F)
+        float intensity = Mth.clamp(0.18F + scale * 0.032F, 0.22F, 3.2F)
                 * (isStrideRun ? 1.55F : isJog ? 1.15F : 0.85F);
         int durationTicks = isStrideRun ? 14 : 10;
 

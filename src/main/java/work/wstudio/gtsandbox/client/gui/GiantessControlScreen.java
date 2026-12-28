@@ -63,7 +63,7 @@ public class GiantessControlScreen extends Screen {
     private static final int MIN_ITEMS_PER_PAGE = 4;
     private static final long DELETE_CONFIRM_TIMEOUT_MS = 5000L;    // 删除二次确认自动复位时间
 
-    private static final float[] SCALE_PRESETS = {5.0F, 10.0F, 20.0F, 35.0F, 50.0F, 60.0F};
+    private static final float[] SCALE_PRESETS = {1.5F, 5.0F, 10.0F, 25.0F, 50.0F, 100.0F};
     private static final float[] SOUND_PRESETS = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F, 5.0F};
     private static final float[] SHAKE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 2.5F, 3.0F};
     private static final float[] DAMAGE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 3.0F, 5.0F};
@@ -591,15 +591,18 @@ public class GiantessControlScreen extends Screen {
         int pW = (lInnerW - gap * 2) / 3;
         for (int i = 0; i < SCALE_PRESETS.length; i++) {
             float presetScale = SCALE_PRESETS[i];
-            boolean isCurrent = hasSelection && Math.abs(selected.scale() - presetScale) < 0.5F;
+            boolean isCurrent = hasSelection && Math.abs(selected.scale() - presetScale) < 0.25F;
             int col = i % 3;
             int row = i / 3;
             int bx = lInnerX + col * (pW + gap);
             int bw = (col == 2) ? (lInnerX + lInnerW - bx) : pW;
             int by = row == 0 ? sRow0Y : sRow1Y;
+            String scaleLabel = (Math.abs(presetScale - Math.round(presetScale)) < 0.01F)
+                    ? (Math.round(presetScale) + "x")
+                    : formatMultiplier(presetScale);
             TerminalButton btn = TerminalButton.of(
                     bx, by, bw, sRowH,
-                    SilverKeyIcons.text(Math.round(presetScale) + "x",
+                    SilverKeyIcons.text(scaleLabel,
                             isCurrent ? ChatFormatting.GREEN : ChatFormatting.WHITE),
                     b -> this.sendAction(selected, ModNetwork.ACTION_SET_SCALE, presetScale, true, false),
                     isCurrent ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
@@ -1588,7 +1591,7 @@ public class GiantessControlScreen extends Screen {
     }
 
     /**
-     * 在裁剪框内等比渲染完整全身 3D 模型（自动抵消实体体型倍率，保证 5x~60x 均完整入镜）。
+     * 在裁剪框内等比渲染完整全身 3D 模型（自动抵消实体体型倍率，保证 1.5x~100x 均完整入镜）。
      */
     private void renderGiantessFullBody(GuiGraphics graphics, GiantessDummyEntity entity,
                                         int boxX, int boxY, int boxW, int boxH, float partialTick) {
