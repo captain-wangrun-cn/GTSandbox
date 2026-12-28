@@ -1,12 +1,20 @@
 package work.wstudio.gtsandbox.client.gui;
 
+import com.mojang.blaze3d.platform.Lighting;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
 import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
@@ -23,12 +31,12 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 巨大娘实体管理与快捷行为控制终端（手持控制终端右键打开）：
+ * 巨大娘控制终端（手持控制终端右键打开）：
  * <ul>
- *     <li>顶部标题栏：标题、实体计数与关闭按钮；</li>
+ *     <li>顶部标题栏：标题、实体计数、{@code 主页 / 设置} 页面切换与关闭按钮；</li>
  *     <li>左侧目标栏：扁平可选实体列表（含缩放/状态徽章、距离、滚轮翻页与刷新）；</li>
- *     <li>右侧分层区：目标摘要卡 + 3 个功能标签页（常用控制 / 外观与声音 / 传送与管理）+ 卡片化分组；</li>
- *     <li>底部快捷条：全局配置手持终端 {@code Shift+右键} 快捷动作。</li>
+ *     <li>主页：实时全身 3D 预览（支持鼠标拖拽 360° 旋转）+ 常用移动/互动/快捷传送；</li>
+ *     <li>设置页：集中收纳体型、声音、步伐、姿态、模型热重载、快捷动作、摔伤规则与危险删除。</li>
  * </ul>
  */
 public class GiantessControlScreen extends Screen {
@@ -37,14 +45,14 @@ public class GiantessControlScreen extends Screen {
     private static final int MAX_PANEL_H = 304;
     private static final int MIN_PANEL_W = 368;
     private static final int MIN_PANEL_H = 232;
-    private static final int LEFT_W = 136;
+    private static final int LEFT_W = 132;
     private static final int TITLE_BAR_H = 22;
     private static final int CARD_PAD_X = 6;
+    private static final int FULL_BRIGHT_LIGHT = 15728880;          // 0xF000F0 预览全亮光照
+    private static final float BASE_MODEL_HEIGHT_BLOCKS = 2.0F;     // 1.0x 基准身高（32px = 2 格）
 
-    private static final int TAB_CONTROL = 0;
-    private static final int TAB_APPEARANCE = 1;
-    private static final int TAB_MANAGE = 2;
-    private static final int TAB_COUNT = 3;
+    private static final int PAGE_MAIN = 0;
+    private static final int PAGE_SETTINGS = 1;
 
     private static final int MAX_ITEMS_PER_PAGE = 10;
     private static final int MIN_ITEMS_PER_PAGE = 4;
@@ -54,50 +62,72 @@ public class GiantessControlScreen extends Screen {
     private static final float[] SOUND_PRESETS = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F};
     private static final String[] SOUND_LABELS = {"静音", "0.5x", "默认", "2.0x", "3.5x"};
     private static final String[] SHORT_POSTURE_NAMES = {"站立", "坐下", "单膝", "趴下", "猫睡"};
-    private static final String[] TAB_LABELS = {"常用控制", "外观与声音", "传送与管理"};
-    private static final String[] TAB_ICONS = {UiIcons.INTERACT, UiIcons.MODEL, UiIcons.MANAGE};
 
     private List<GiantessSummary> summaries = new ArrayList<>();
     @Nullable
     private UUID selectedUuid;
     private int quickMode;
     private boolean throwFallDamage;
-    private int activeTab = TAB_CONTROL;
-    private int page = 0;
+    private int activePage = PAGE_MAIN;
+    private int listPage = 0;
     private boolean confirmDelete = false;
     private long confirmDeleteExpireMs = 0L;
 
-    // 自适应布局缓存（init / render / mouseScrolled 严格同源，保证零重叠）
+    // 3D 全身预览交互状态（默认微侧 18° 展示立体感）
+    private float previewYaw = 18.0F;
+    private boolean draggingPreview = false;
+
+    // 自适应布局缓存（init / render / 鼠标事件严格同源）
     private int panelW;
     private int panelH;
     private int panelLeft;
     private int panelTop;
     private int rightX;
+    private int rightY;
     private int rightW;
-    private int summaryY;
-    private int summaryH;
-    private int tabY;
-    private int tabH;
-    private int contentTop;
-    private int contentH;
-    private int cardGap;
+    private int rightH;
     private int bottomBarY;
     private int bottomBarH;
     private int itemsPerPage = MAX_ITEMS_PER_PAGE;
     private int listRowStep = 22;
     private int listRowH = 20;
 
-    // 当前标签页 3 张卡片的纵向几何缓存（供 render 绘制边框与标题）
-    private int card0Y;
-    private int card0H;
-    private int card1Y;
-    private int card1H;
-    private int card2Y;
-    private int card2H;
+    // 主页：左侧全身预览框 + 右侧摘要与 3 张操作卡
+    private int previewX;
+    private int previewY;
+    private int previewW;
+    private int previewH;
+    private int actionX;
+    private int actionW;
+    private int summaryY;
+    private int summaryH;
+    private int mainCard0Y;
+    private int mainCard0H;
+    private int mainCard1Y;
+    private int mainCard1H;
+    private int mainCard2Y;
+    private int mainCard2H;
+
+    // 设置页：双列卡片
+    private int setLeftX;
+    private int setRightX;
+    private int setColW;
+    private int setL0Y;
+    private int setL0H;
+    private int setL1Y;
+    private int setL1H;
+    private int setL2Y;
+    private int setL2H;
+    private int setR0Y;
+    private int setR0H;
+    private int setR1Y;
+    private int setR1H;
+    private int setR2Y;
+    private int setR2H;
 
     @Nullable
     private TerminalButton deleteButton;
-    private int deleteButtonW = 76;
+    private int deleteButtonW = 72;
     @Nullable
     private TerminalButton quickModeButton;
     @Nullable
@@ -123,7 +153,7 @@ public class GiantessControlScreen extends Screen {
         this.ensureValidSelection();
 
         this.computeLayout();
-        this.page = Mth.clamp(this.page, 0, this.getMaxPage());
+        this.listPage = Mth.clamp(this.listPage, 0, this.getMaxPage());
         this.rebuildWidgets();
     }
 
@@ -139,38 +169,52 @@ public class GiantessControlScreen extends Screen {
         this.bottomBarH = compact ? 18 : 20;
         this.bottomBarY = this.panelTop + this.panelH - this.bottomBarH - 6;
 
-        this.rightX = this.panelLeft + LEFT_W + 8;
-        this.rightW = this.panelW - LEFT_W - 15;
+        this.rightX = this.panelLeft + LEFT_W + 7;
+        this.rightY = this.panelTop + TITLE_BAR_H + 6;
+        this.rightW = this.panelW - LEFT_W - 13;
+        this.rightH = Math.max(150, (this.panelTop + this.panelH - 6) - this.rightY);
 
-        // 右侧垂直三段：摘要卡 -> 标签栏 -> 三张分组卡片
-        this.summaryY = this.panelTop + TITLE_BAR_H + 6;
-        this.summaryH = compact ? 30 : 34;
-        this.cardGap = compact ? 4 : 6;
+        // 主页布局：左侧全身 3D 预览 + 右侧摘要与 3 张常用卡
+        int previewGap = compact ? 6 : 8;
+        this.previewX = this.rightX;
+        this.previewY = this.rightY;
+        this.previewW = this.rightW < 260 ? 86 : 122;
+        this.previewH = this.rightH;
 
-        this.tabY = this.summaryY + this.summaryH + (compact ? 4 : 6);
-        this.tabH = compact ? 18 : 20;
+        this.actionX = this.previewX + this.previewW + previewGap;
+        this.actionW = this.rightW - this.previewW - previewGap;
 
-        this.contentTop = this.tabY + this.tabH + (compact ? 4 : 6);
-        this.contentH = Math.max(96, (this.bottomBarY - 6) - this.contentTop);
+        int mainGap = compact ? 5 : 7;
+        this.summaryY = this.rightY;
+        this.summaryH = compact ? 32 : 40;
+        int mainAvailH = this.rightH - this.summaryH - mainGap * 3;
+        this.mainCard0H = mainAvailH / 3;
+        this.mainCard1H = mainAvailH / 3;
+        this.mainCard2H = mainAvailH - this.mainCard0H - this.mainCard1H;
+        this.mainCard0Y = this.summaryY + this.summaryH + mainGap;
+        this.mainCard1Y = this.mainCard0Y + this.mainCard0H + mainGap;
+        this.mainCard2Y = this.mainCard1Y + this.mainCard1H + mainGap;
 
-        // 按标签页权重精确分配 3 张卡片高度，确保总和严丝合缝
-        int usableH = this.contentH - this.cardGap * 2;
-        if (this.activeTab == TAB_CONTROL) {
-            this.card0H = Math.round(usableH * 0.30F);
-            this.card1H = Math.round(usableH * 0.30F);
-            this.card2H = usableH - this.card0H - this.card1H;
-        } else if (this.activeTab == TAB_APPEARANCE) {
-            this.card0H = Math.round(usableH * 0.32F);
-            this.card1H = Math.round(usableH * 0.37F);
-            this.card2H = usableH - this.card0H - this.card1H;
-        } else {
-            this.card0H = Math.round(usableH * 0.30F);
-            this.card1H = Math.round(usableH * 0.33F);
-            this.card2H = usableH - this.card0H - this.card1H;
-        }
-        this.card0Y = this.contentTop;
-        this.card1Y = this.card0Y + this.card0H + this.cardGap;
-        this.card2Y = this.card1Y + this.card1H + this.cardGap;
+        // 设置页双列布局
+        int setGap = compact ? 5 : 7;
+        this.setColW = (this.rightW - setGap) / 2;
+        this.setLeftX = this.rightX;
+        this.setRightX = this.rightX + this.setColW + setGap;
+
+        int setAvailH = this.rightH - setGap * 2;
+        this.setL0H = Math.round(setAvailH * 0.34F); // 体型缩放
+        this.setL1H = Math.round(setAvailH * 0.27F); // 脚步声音
+        this.setL2H = setAvailH - this.setL0H - this.setL1H; // 姿态与步伐
+        this.setL0Y = this.rightY;
+        this.setL1Y = this.setL0Y + this.setL0H + setGap;
+        this.setL2Y = this.setL1Y + this.setL1H + setGap;
+
+        this.setR0H = Math.round(setAvailH * 0.34F); // 模型外观
+        this.setR1H = Math.round(setAvailH * 0.42F); // 终端快捷与规则
+        this.setR2H = setAvailH - this.setR0H - this.setR1H; // 危险操作
+        this.setR0Y = this.rightY;
+        this.setR1Y = this.setR0Y + this.setR0H + setGap;
+        this.setR2Y = this.setR1Y + this.setR1H + setGap;
 
         // 左侧列表条目数自适应可用高度
         int listTop = this.panelTop + TITLE_BAR_H + 19;
@@ -203,12 +247,12 @@ public class GiantessControlScreen extends Screen {
         this.confirmDeleteExpireMs = 0L;
     }
 
-    private void switchTab(int tabIndex) {
-        int nextTab = Math.floorMod(tabIndex, TAB_COUNT);
-        if (nextTab == this.activeTab) {
+    private void switchPage(int nextPage) {
+        if (nextPage == this.activePage) {
             return;
         }
-        this.activeTab = nextTab;
+        this.activePage = nextPage;
+        this.draggingPreview = false;
         this.clearDeleteConfirm();
         this.computeLayout();
         this.rebuildWidgets();
@@ -219,7 +263,7 @@ public class GiantessControlScreen extends Screen {
         super.init();
         this.computeLayout();
         this.ensureValidSelection();
-        this.page = Mth.clamp(this.page, 0, this.getMaxPage());
+        this.listPage = Mth.clamp(this.listPage, 0, this.getMaxPage());
 
         this.deleteButton = null;
         this.quickModeButton = null;
@@ -229,19 +273,15 @@ public class GiantessControlScreen extends Screen {
 
         this.buildHeaderWidgets();
         this.buildSidebarWidgets();
-        this.buildTabBarWidgets();
 
-        switch (this.activeTab) {
-            case TAB_CONTROL -> this.buildControlTab(selected);
-            case TAB_APPEARANCE -> this.buildAppearanceTab(selected);
-            case TAB_MANAGE -> this.buildManageTab(selected);
-            default -> this.buildControlTab(selected);
+        if (this.activePage == PAGE_MAIN) {
+            this.buildMainPage(selected);
+        } else {
+            this.buildSettingsPage(selected);
         }
-
-        this.buildFooterWidgets();
     }
 
-    // ==================== 1. 顶部标题栏 ====================
+    // ==================== 1. 顶部标题栏（含 主页 / 设置 切换） ====================
     private void buildHeaderWidgets() {
         int closeSize = 14;
         int closeX = this.panelLeft + this.panelW - closeSize - 5;
@@ -255,14 +295,46 @@ public class GiantessControlScreen extends Screen {
                         .append(SilverKeyIcons.text("关闭面板 "))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)))
         ));
+
+        int navH = 15;
+        int navY = this.panelTop + (TITLE_BAR_H - navH) / 2;
+        int navW = 46;
+        int settingsX = closeX - navW - 5;
+        int mainX = settingsX - navW - 3;
+
+        boolean onMain = this.activePage == PAGE_MAIN;
+        this.addRenderableWidget(TerminalButton.of(
+                mainX, navY, navW, navH,
+                UiIcons.buttonLabel(this.font, navW, UiIcons.POSTURE,
+                        onMain ? ChatFormatting.AQUA : ChatFormatting.GRAY,
+                        "主页", onMain ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                btn -> this.switchPage(PAGE_MAIN),
+                onMain ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
+                Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("主页 · 全身预览与常用指令 "))
+                        .append(SilverKeyIcons.letterKeyCap('1').withStyle(ChatFormatting.YELLOW)))
+        ));
+
+        boolean onSettings = this.activePage == PAGE_SETTINGS;
+        this.addRenderableWidget(TerminalButton.of(
+                settingsX, navY, navW, navH,
+                UiIcons.buttonLabel(this.font, navW, UiIcons.MANAGE,
+                        onSettings ? ChatFormatting.AQUA : ChatFormatting.GRAY,
+                        "设置", onSettings ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                btn -> this.switchPage(PAGE_SETTINGS),
+                onSettings ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
+                Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text("设置 · 体型/模型/声音/规则/删除 "))
+                        .append(SilverKeyIcons.letterKeyCap('2').withStyle(ChatFormatting.YELLOW)))
+        ));
     }
 
-    // ==================== 2. 左侧实体列表栏 ====================
+    // ==================== 2. 左侧目标列表栏 ====================
     private void buildSidebarWidgets() {
         int listX = this.panelLeft + 6;
         int listY = this.panelTop + TITLE_BAR_H + 19;
         int listItemW = LEFT_W - 12;
-        int startIdx = this.page * this.itemsPerPage;
+        int startIdx = this.listPage * this.itemsPerPage;
         int endIdx = Math.min(this.summaries.size(), startIdx + this.itemsPerPage);
 
         for (int i = startIdx; i < endIdx; i++) {
@@ -282,7 +354,7 @@ public class GiantessControlScreen extends Screen {
 
             String suffix = String.format(" §f%.0fx §8%.0fm", summary.scale(), summary.distance());
             int fixedW = this.font.width(stateBadge) + this.font.width(suffix) + 12;
-            int maxLabelW = Math.max(20, listItemW - fixedW);
+            int maxLabelW = Math.max(18, listItemW - fixedW);
             String clippedLabel = this.font.plainSubstrByWidth(summary.label(), maxLabelW);
 
             Component rowLabel = Component.empty()
@@ -308,7 +380,7 @@ public class GiantessControlScreen extends Screen {
         TerminalButton prevBtn = TerminalButton.of(
                 listX, this.bottomBarY, 20, this.bottomBarH,
                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
-                btn -> this.changePage(-1),
+                btn -> this.changeListPage(-1),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
                         .append(SilverKeyIcons.text("上一页 "))
@@ -316,13 +388,13 @@ public class GiantessControlScreen extends Screen {
                                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT, ChatFormatting.WHITE),
                                 SilverKeyIcons.mouseScroll())))
         );
-        prevBtn.active = this.page > 0;
+        prevBtn.active = this.listPage > 0;
         this.addRenderableWidget(prevBtn);
 
         Component refreshLabel = totalPages > 1
                 ? Component.empty()
                         .append(UiIcons.icon(UiIcons.REFRESH, ChatFormatting.AQUA))
-                        .append(SilverKeyIcons.text(String.format(" %d/%d", this.page + 1, totalPages), ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(String.format(" %d/%d", this.listPage + 1, totalPages), ChatFormatting.WHITE))
                 : Component.empty()
                         .append(UiIcons.icon(UiIcons.REFRESH, ChatFormatting.AQUA))
                         .append(SilverKeyIcons.text(" 刷新 ", ChatFormatting.WHITE))
@@ -340,7 +412,7 @@ public class GiantessControlScreen extends Screen {
         TerminalButton nextBtn = TerminalButton.of(
                 listX + listItemW - 20, this.bottomBarY, 20, this.bottomBarH,
                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
-                btn -> this.changePage(1),
+                btn -> this.changeListPage(1),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
                         .append(SilverKeyIcons.text("下一页 "))
@@ -348,179 +420,131 @@ public class GiantessControlScreen extends Screen {
                                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT, ChatFormatting.WHITE),
                                 SilverKeyIcons.mouseScroll())))
         );
-        nextBtn.active = (this.page + 1) < totalPages;
+        nextBtn.active = (this.listPage + 1) < totalPages;
         this.addRenderableWidget(nextBtn);
     }
 
-    // ==================== 3. 标签页切换栏 ====================
-    private void buildTabBarWidgets() {
-        int gap = 3;
-        int tabW = (this.rightW - gap * (TAB_COUNT - 1)) / TAB_COUNT;
-        for (int i = 0; i < TAB_COUNT; i++) {
-            int tabIdx = i;
-            boolean isActive = (i == this.activeTab);
-            int x = this.rightX + i * (tabW + gap);
-            int w = (i == TAB_COUNT - 1) ? (this.rightX + this.rightW - x) : tabW;
-
-            Component tabLabel = UiIcons.buttonLabel(
-                    this.font, w,
-                    TAB_ICONS[i], isActive ? ChatFormatting.AQUA : ChatFormatting.GRAY,
-                    TAB_LABELS[i], isActive ? ChatFormatting.WHITE : ChatFormatting.GRAY);
-            this.addRenderableWidget(TerminalButton.of(
-                    x, this.tabY, w, this.tabH,
-                    tabLabel,
-                    btn -> this.switchTab(tabIdx),
-                    isActive ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
-                    Tooltip.create(Component.empty()
-                            .append(SilverKeyIcons.text(TAB_LABELS[i] + " "))
-                            .append(SilverKeyIcons.letterKeyCap((char) ('1' + i)).withStyle(ChatFormatting.YELLOW)))
-            ));
-        }
-    }
-
-    // ==================== 标签页 0：常用控制 ====================
-    private void buildControlTab(@Nullable GiantessSummary selected) {
+    // ==================== 3. 主页（全身 3D 预览 + 高频指令） ====================
+    private void buildMainPage(@Nullable GiantessSummary selected) {
         boolean isGrabbing = selected != null && selected.grabState() != GiantessDummyEntity.GRAB_IDLE;
         boolean isFollowing = selected != null && selected.following();
-        int innerX = this.rightX + CARD_PAD_X;
-        int innerW = this.rightW - CARD_PAD_X * 2;
 
-        // 卡片 0：移动指令
-        int c0BtnH = Math.min(22, Math.max(16, this.card0H - 22));
-        int c0BtnY = cardContentY(this.card0Y, this.card0H, c0BtnH);
-        int gap = 4;
-        int w4 = (innerW - gap * 3) / 4;
-        this.addActionButton(innerX, c0BtnY, w4, c0BtnH,
+        int innerX = this.actionX + CARD_PAD_X;
+        int innerW = this.actionW - CARD_PAD_X * 2;
+        int gap = 3;
+
+        // 卡片 0：移动指令（2x2 网格，宽裕清晰）
+        int c0Header = this.mainCard0H < 52 ? 12 : 16;
+        int c0RowH = Math.max(15, Math.min(21, (this.mainCard0H - c0Header - gap - 5) / 2));
+        int c0Row0Y = this.mainCard0Y + c0Header;
+        int c0Row1Y = c0Row0Y + c0RowH + gap;
+        int w2 = (innerW - gap) / 2;
+
+        this.addActionButton(innerX, c0Row0Y, w2, c0RowH,
                 UiIcons.MOVE, ChatFormatting.AQUA, "走到准星", ChatFormatting.WHITE,
                 TerminalButton.Variant.ACCENT_AQUA,
                 "让目标大步走到当前准星位置（关闭面板）", selected, ModNetwork.ACTION_GOTO_LOOK, true, true);
-        this.addActionButton(innerX + (w4 + gap), c0BtnY, w4, c0BtnH,
+        this.addActionButton(innerX + w2 + gap, c0Row0Y, innerW - w2 - gap, c0RowH,
                 UiIcons.RUSH, ChatFormatting.GOLD, "奔袭(A)", ChatFormatting.GOLD,
                 TerminalButton.Variant.ACCENT_GOLD,
                 "使用压迫感 A 类大步全力奔向准星位置，抵达后自动恢复", selected, ModNetwork.ACTION_RUSH_LOOK, true, true);
-        this.addActionButton(innerX + (w4 + gap) * 2, c0BtnY, w4, c0BtnH,
+        this.addActionButton(innerX, c0Row1Y, w2, c0RowH,
                 UiIcons.FOLLOW, isFollowing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
                 isFollowing ? "跟随中" : "开跟随", isFollowing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
                 isFollowing ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.NORMAL,
                 "切换宏观跟随模式", selected, ModNetwork.ACTION_TOGGLE_FOLLOW, false, true);
-        this.addActionButton(innerX + (w4 + gap) * 3, c0BtnY, innerW - (w4 + gap) * 3, c0BtnH,
+        this.addActionButton(innerX + w2 + gap, c0Row1Y, innerW - w2 - gap, c0RowH,
                 UiIcons.STOP, ChatFormatting.RED, "停止", ChatFormatting.WHITE,
                 TerminalButton.Variant.NORMAL,
                 "立即取消当前行走/跟随/奔袭指令", selected, ModNetwork.ACTION_STOP, false, true);
 
-        // 卡片 1：肢体互动
-        int c1BtnH = Math.min(22, Math.max(16, this.card1H - 22));
-        int c1BtnY = cardContentY(this.card1Y, this.card1H, c1BtnH);
-        int w5 = (innerW - gap * 4) / 5;
-        this.addActionButton(innerX, c1BtnY, w5, c1BtnH,
+        // 卡片 1：肢体互动（第 1 行 3 个 / 第 2 行 2 个）
+        int c1Header = this.mainCard1H < 52 ? 12 : 16;
+        int c1RowH = Math.max(15, Math.min(21, (this.mainCard1H - c1Header - gap - 5) / 2));
+        int c1Row0Y = this.mainCard1Y + c1Header;
+        int c1Row1Y = c1Row0Y + c1RowH + gap;
+        int w3 = (innerW - gap * 2) / 3;
+
+        this.addActionButton(innerX, c1Row0Y, w3, c1RowH,
                 UiIcons.INTERACT, ChatFormatting.WHITE, "抓取", ChatFormatting.WHITE,
                 TerminalButton.Variant.NORMAL,
                 "触发右臂 IK 伸手抓取你", selected, ModNetwork.ACTION_GRAB, true, true);
-        this.addActionButton(innerX + (w5 + gap), c1BtnY, w5, c1BtnH,
+        this.addActionButton(innerX + w3 + gap, c1Row0Y, w3, c1RowH,
                 UiIcons.SHOULDER, ChatFormatting.LIGHT_PURPLE, "放肩", ChatFormatting.LIGHT_PURPLE,
                 TerminalButton.Variant.ACCENT_PURPLE,
                 "温柔放到肩膀上（放上后仍可自由行走）", selected, ModNetwork.ACTION_PLACE_SHOULDER, true, true);
-        this.addActionButton(innerX + (w5 + gap) * 2, c1BtnY, w5, c1BtnH,
+        this.addActionButton(innerX + (w3 + gap) * 2, c1Row0Y, innerW - (w3 + gap) * 2, c1RowH,
+                UiIcons.CLIMB, ChatFormatting.AQUA, "攀爬", ChatFormatting.WHITE,
+                TerminalButton.Variant.NORMAL,
+                "尝试向面前高处台沿执行双手撑地攀爬", selected, ModNetwork.ACTION_CLIMB, true, true);
+
+        this.addActionButton(innerX, c1Row1Y, w2, c1RowH,
                 UiIcons.RELEASE, isGrabbing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
                 "放下", isGrabbing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
                 isGrabbing ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION,
                 isGrabbing ? "温柔把当前抓握目标放回地面" : "当前未处于抓取/捧持状态",
                 selected, ModNetwork.ACTION_RELEASE, true, isGrabbing);
-        this.addActionButton(innerX + (w5 + gap) * 3, c1BtnY, w5, c1BtnH,
+        this.addActionButton(innerX + w2 + gap, c1Row1Y, innerW - w2 - gap, c1RowH,
                 UiIcons.THROW, isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.GRAY,
                 "抛出", isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.GRAY,
                 isGrabbing ? TerminalButton.Variant.ACCENT_GOLD : TerminalButton.Variant.OPTION,
                 isGrabbing ? "立即将当前抓握目标抛出去" : "当前未处于抓取/捧持状态",
                 selected, ModNetwork.ACTION_THROW, true, isGrabbing);
-        this.addActionButton(innerX + (w5 + gap) * 4, c1BtnY, innerW - (w5 + gap) * 4, c1BtnH,
-                UiIcons.CLIMB, ChatFormatting.AQUA, "攀爬", ChatFormatting.WHITE,
-                TerminalButton.Variant.NORMAL,
-                "尝试向面前高处台沿执行双手撑地攀爬", selected, ModNetwork.ACTION_CLIMB, true, true);
 
-        // 卡片 2：步伐与姿态（双行紧凑分段选择器）
-        boolean hasSelection = selected != null;
-        int labelW = 26;
-        int segX = innerX + labelW;
-        int segW = innerW - labelW;
-        int headerSpace = this.card2H < 52 ? 12 : 16;
-        int rowGap = this.card2H < 52 ? 2 : 4;
-        int rowH = Math.max(13, Math.min(19, (this.card2H - headerSpace - rowGap - 5) / 2));
-        int paceY = this.card2Y + headerSpace;
-        int postureY = paceY + rowH + rowGap;
+        // 卡片 2：快捷传送（2 行整宽，文案直白明确）
+        int c2Header = this.mainCard2H < 52 ? 12 : 16;
+        int c2RowH = Math.max(15, Math.min(21, (this.mainCard2H - c2Header - gap - 5) / 2));
+        int c2Row0Y = this.mainCard2Y + c2Header;
+        int c2Row1Y = c2Row0Y + c2RowH + gap;
 
-        int paceGap = 3;
-        int paceBtnW = (segW - paceGap * (GiantessDummyEntity.PACE_COUNT - 1)) / GiantessDummyEntity.PACE_COUNT;
-        int currentPace = selected != null ? selected.paceMode() : GiantessDummyEntity.PACE_AUTO;
-        for (int i = 0; i < GiantessDummyEntity.PACE_COUNT; i++) {
-            int paceIdx = i;
-            boolean active = hasSelection && paceIdx == currentPace;
-            int bx = segX + i * (paceBtnW + paceGap);
-            int bw = (i == GiantessDummyEntity.PACE_COUNT - 1) ? (segX + segW - bx) : paceBtnW;
-            TerminalButton btn = TerminalButton.of(
-                    bx, paceY, bw, rowH,
-                    SilverKeyIcons.text(GiantessDummyEntity.getPaceModeDisplayName(paceIdx),
-                            active ? ChatFormatting.GREEN : ChatFormatting.WHITE),
-                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_PACE, paceIdx, true, false),
-                    active ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION,
-                    Tooltip.create(Component.literal("日常自动 B 类直立跑；压迫感 A 类大步奔袭需指令触发"))
-            );
-            btn.active = hasSelection;
-            this.addRenderableWidget(btn);
-        }
-
-        int posGap = 3;
-        int posBtnW = (segW - posGap * (GiantessDummyEntity.POSTURE_COUNT - 1)) / GiantessDummyEntity.POSTURE_COUNT;
-        int currentPosture = selected != null ? selected.posture() : GiantessDummyEntity.POSTURE_STANDING;
-        for (int i = 0; i < GiantessDummyEntity.POSTURE_COUNT; i++) {
-            int postureIdx = i;
-            boolean active = hasSelection && postureIdx == currentPosture;
-            int bx = segX + i * (posBtnW + posGap);
-            int bw = (i == GiantessDummyEntity.POSTURE_COUNT - 1) ? (segX + segW - bx) : posBtnW;
-            TerminalButton btn = TerminalButton.of(
-                    bx, postureY, bw, rowH,
-                    SilverKeyIcons.text(SHORT_POSTURE_NAMES[i],
-                            active ? ChatFormatting.GREEN : ChatFormatting.WHITE),
-                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_POSTURE, postureIdx, true, false),
-                    active ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
-            );
-            btn.active = hasSelection;
-            this.addRenderableWidget(btn);
-        }
+        this.addActionButton(innerX, c2Row0Y, innerW, c2RowH,
+                UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE, "传送到GTS", ChatFormatting.WHITE,
+                TerminalButton.Variant.ACCENT_PURPLE,
+                "把你传送到选中巨娘身旁的观察位置", selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
+        this.addActionButton(innerX, c2Row1Y, innerW, c2RowH,
+                UiIcons.TP_HERE, ChatFormatting.AQUA, "GTS传送到面前", ChatFormatting.WHITE,
+                TerminalButton.Variant.ACCENT_AQUA,
+                "将选中巨娘安全传送到你视线前方", selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
     }
 
-    // ==================== 标签页 1：外观与声音 ====================
-    private void buildAppearanceTab(@Nullable GiantessSummary selected) {
+    // ==================== 4. 设置页（双列收纳全部参数与管理项） ====================
+    private void buildSettingsPage(@Nullable GiantessSummary selected) {
         boolean hasSelection = selected != null;
-        int innerX = this.rightX + CARD_PAD_X;
-        int innerW = this.rightW - CARD_PAD_X * 2;
+        int gap = 3;
 
-        // 卡片 0：体型缩放（6 预设 + 微调 -/+）
-        int c0BtnH = Math.min(21, Math.max(16, this.card0H - 22));
-        int c0BtnY = cardContentY(this.card0Y, this.card0H, c0BtnH);
-        int adjustPairW = 46;
-        int presetAreaW = innerW - adjustPairW - 5;
-        int presetGap = 3;
-        int presetW = (presetAreaW - presetGap * (SCALE_PRESETS.length - 1)) / SCALE_PRESETS.length;
+        // --- 左列卡片 0：体型缩放（3x2 预设 + 微调 -/+） ---
+        int lInnerX = this.setLeftX + CARD_PAD_X;
+        int lInnerW = this.setColW - CARD_PAD_X * 2;
+        int sHeader = this.setL0H < 68 ? 12 : 16;
+        int sRowH = Math.max(14, Math.min(18, (this.setL0H - sHeader - gap * 2 - 6) / 3));
+        int sRow0Y = this.setL0Y + sHeader;
+        int sRow1Y = sRow0Y + sRowH + gap;
+        int sRow2Y = sRow1Y + sRowH + gap;
+
+        int pW = (lInnerW - gap * 2) / 3;
         for (int i = 0; i < SCALE_PRESETS.length; i++) {
             float presetScale = SCALE_PRESETS[i];
             boolean isCurrent = hasSelection && Math.abs(selected.scale() - presetScale) < 0.5F;
-            int bx = innerX + i * (presetW + presetGap);
-            int bw = (i == SCALE_PRESETS.length - 1) ? (innerX + presetAreaW - bx) : presetW;
-            TerminalButton presetBtn = TerminalButton.of(
-                    bx, c0BtnY, bw, c0BtnH,
+            int col = i % 3;
+            int row = i / 3;
+            int bx = lInnerX + col * (pW + gap);
+            int bw = (col == 2) ? (lInnerX + lInnerW - bx) : pW;
+            int by = row == 0 ? sRow0Y : sRow1Y;
+            TerminalButton btn = TerminalButton.of(
+                    bx, by, bw, sRowH,
                     SilverKeyIcons.text(Math.round(presetScale) + "x",
                             isCurrent ? ChatFormatting.GREEN : ChatFormatting.WHITE),
-                    btn -> this.sendAction(selected, ModNetwork.ACTION_SET_SCALE, presetScale, true, false),
+                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_SCALE, presetScale, true, false),
                     isCurrent ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
             );
-            presetBtn.active = hasSelection;
-            this.addRenderableWidget(presetBtn);
+            btn.active = hasSelection;
+            this.addRenderableWidget(btn);
         }
-        int adjustX = innerX + presetAreaW + 5;
-        int adjustW = (adjustPairW - 2) / 2;
+
+        int halfW = (lInnerW - gap) / 2;
         TerminalButton minusBtn = TerminalButton.of(
-                adjustX, c0BtnY, adjustW, c0BtnH,
-                Component.literal("-"),
+                lInnerX, sRow2Y, halfW, sRowH,
+                SilverKeyIcons.text("- 缩小"),
                 btn -> this.adjustScale(selected, -1.0F),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
@@ -534,8 +558,8 @@ public class GiantessControlScreen extends Screen {
         this.addRenderableWidget(minusBtn);
 
         TerminalButton plusBtn = TerminalButton.of(
-                adjustX + adjustW + 2, c0BtnY, adjustPairW - adjustW - 2, c0BtnH,
-                Component.literal("+"),
+                lInnerX + halfW + gap, sRow2Y, lInnerW - halfW - gap, sRowH,
+                SilverKeyIcons.text("+ 放大"),
                 btn -> this.adjustScale(selected, 1.0F),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
@@ -548,7 +572,86 @@ public class GiantessControlScreen extends Screen {
         plusBtn.active = hasSelection;
         this.addRenderableWidget(plusBtn);
 
-        // 卡片 1：模型外观切换与热重载
+        // --- 左列卡片 1：脚步声音（5 档预设 + 底部音量条） ---
+        int sndHeader = this.setL1H < 56 ? 12 : 16;
+        int sndRowH = Math.max(15, Math.min(20, (this.setL1H - sndHeader - 12)));
+        int sndY = this.setL1Y + sndHeader;
+        int sndGap = 2;
+        int sndW = (lInnerW - sndGap * (SOUND_PRESETS.length - 1)) / SOUND_PRESETS.length;
+        for (int i = 0; i < SOUND_PRESETS.length; i++) {
+            float multiplier = SOUND_PRESETS[i];
+            boolean isCurrent = hasSelection && Math.abs(selected.soundScale() - multiplier) < 0.05F;
+            int bx = lInnerX + i * (sndW + sndGap);
+            int bw = (i == SOUND_PRESETS.length - 1) ? (lInnerX + lInnerW - bx) : sndW;
+            TerminalButton btn = TerminalButton.of(
+                    bx, sndY, bw, sndRowH,
+                    SilverKeyIcons.text(SOUND_LABELS[i],
+                            isCurrent ? ChatFormatting.GREEN : ChatFormatting.WHITE),
+                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_SOUND, multiplier, true, false),
+                    isCurrent ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
+            );
+            btn.active = hasSelection;
+            this.addRenderableWidget(btn);
+        }
+
+        // --- 左列卡片 2：姿态与步伐（步伐 1 行 + 姿态 2 行） ---
+        int ppHeader = this.setL2H < 70 ? 12 : 16;
+        int ppRowH = Math.max(14, Math.min(19, (this.setL2H - ppHeader - gap * 2 - 6) / 3));
+        int paceY = this.setL2Y + ppHeader;
+        int pos0Y = paceY + ppRowH + gap;
+        int pos1Y = pos0Y + ppRowH + gap;
+
+        int paceW = (lInnerW - gap * (GiantessDummyEntity.PACE_COUNT - 1)) / GiantessDummyEntity.PACE_COUNT;
+        int currentPace = selected != null ? selected.paceMode() : GiantessDummyEntity.PACE_AUTO;
+        for (int i = 0; i < GiantessDummyEntity.PACE_COUNT; i++) {
+            int paceIdx = i;
+            boolean active = hasSelection && paceIdx == currentPace;
+            int bx = lInnerX + i * (paceW + gap);
+            int bw = (i == GiantessDummyEntity.PACE_COUNT - 1) ? (lInnerX + lInnerW - bx) : paceW;
+            TerminalButton btn = TerminalButton.of(
+                    bx, paceY, bw, ppRowH,
+                    SilverKeyIcons.text(GiantessDummyEntity.getPaceModeDisplayName(paceIdx),
+                            active ? ChatFormatting.GREEN : ChatFormatting.WHITE),
+                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_PACE, paceIdx, true, false),
+                    active ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION,
+                    Tooltip.create(Component.literal("日常自动 B 类直立跑；压迫感 A 类大步奔袭需指令触发"))
+            );
+            btn.active = hasSelection;
+            this.addRenderableWidget(btn);
+        }
+
+        int currentPosture = selected != null ? selected.posture() : GiantessDummyEntity.POSTURE_STANDING;
+        int pos3W = (lInnerW - gap * 2) / 3;
+        for (int i = 0; i < GiantessDummyEntity.POSTURE_COUNT; i++) {
+            int postureIdx = i;
+            boolean active = hasSelection && postureIdx == currentPosture;
+            int bx;
+            int bw;
+            int by;
+            if (i < 3) {
+                bx = lInnerX + i * (pos3W + gap);
+                bw = (i == 2) ? (lInnerX + lInnerW - bx) : pos3W;
+                by = pos0Y;
+            } else {
+                int c = i - 3;
+                bx = lInnerX + c * (halfW + gap);
+                bw = (c == 1) ? (lInnerX + lInnerW - bx) : halfW;
+                by = pos1Y;
+            }
+            TerminalButton btn = TerminalButton.of(
+                    bx, by, bw, ppRowH,
+                    SilverKeyIcons.text(SHORT_POSTURE_NAMES[i],
+                            active ? ChatFormatting.GREEN : ChatFormatting.WHITE),
+                    b -> this.sendAction(selected, ModNetwork.ACTION_SET_POSTURE, postureIdx, true, false),
+                    active ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
+            );
+            btn.active = hasSelection;
+            this.addRenderableWidget(btn);
+        }
+
+        // --- 右列卡片 0：模型外观与热重载 ---
+        int rInnerX = this.setRightX + CARD_PAD_X;
+        int rInnerW = this.setColW - CARD_PAD_X * 2;
         List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
         String currentModelId = selected != null
                 ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
@@ -556,15 +659,15 @@ public class GiantessControlScreen extends Screen {
         int currentModelIdx = findModelIndex(allModels, currentModelId);
         GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
 
-        int c1BtnH = Math.min(22, Math.max(16, this.card1H - 32));
-        int c1BtnY = this.card1Y + (this.card1H < 52 ? 13 : 18);
-        int navBtnW = 20;
-        int reloadBtnW = 46;
-        int gap = 3;
-        int centerBtnW = Math.max(60, innerW - navBtnW * 2 - reloadBtnW - gap * 3);
+        int mHeader = this.setR0H < 64 ? 12 : 16;
+        int mRowH = Math.max(16, Math.min(20, (this.setR0H - mHeader - 24)));
+        int mRow0Y = this.setR0Y + mHeader;
+        int mRow1Y = mRow0Y + mRowH + gap;
 
+        int navW = 18;
+        int centerW = Math.max(40, rInnerW - navW * 2 - gap * 2);
         TerminalButton prevModelBtn = TerminalButton.of(
-                innerX, c1BtnY, navBtnW, c1BtnH,
+                rInnerX, mRow0Y, navW, mRowH,
                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
                 btn -> this.cycleSelectedModel(selected, -1),
                 TerminalButton.Variant.NORMAL,
@@ -579,18 +682,17 @@ public class GiantessControlScreen extends Screen {
                 isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
         String idxBadge = currentModelIdx >= 0
                 ? String.format(" §7(%d/%d)", currentModelIdx + 1, allModels.size())
-                : " §c(未安装)";
+                : " §c(缺失)";
         String displayName = GiantessModelCatalog.getDisplayName(currentModelId);
-        int maxModelLabelW = Math.max(20, centerBtnW - this.font.width(modelIcon) - this.font.width(idxBadge) - 14);
+        int maxModelLabelW = Math.max(16, centerW - this.font.width(modelIcon) - this.font.width(idxBadge) - 10);
         String clippedModelName = this.font.plainSubstrByWidth(displayName, maxModelLabelW);
         Component centerLabel = Component.empty()
                 .append(modelIcon)
                 .append(SilverKeyIcons.text(" "))
                 .append(SilverKeyIcons.text(clippedModelName, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN))
                 .append(Component.literal(idxBadge));
-
         TerminalButton selectorBtn = TerminalButton.of(
-                innerX + navBtnW + gap, c1BtnY, centerBtnW, c1BtnH,
+                rInnerX + navW + gap, mRow0Y, centerW, mRowH,
                 centerLabel,
                 btn -> this.cycleSelectedModel(selected, 1),
                 isExternalModel ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION_ACTIVE,
@@ -601,7 +703,7 @@ public class GiantessControlScreen extends Screen {
         this.addRenderableWidget(selectorBtn);
 
         TerminalButton nextModelBtn = TerminalButton.of(
-                innerX + navBtnW + gap + centerBtnW + gap, c1BtnY, navBtnW, c1BtnH,
+                rInnerX + navW + gap + centerW + gap, mRow0Y, navW, mRowH,
                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
                 btn -> this.cycleSelectedModel(selected, 1),
                 TerminalButton.Variant.NORMAL,
@@ -610,11 +712,9 @@ public class GiantessControlScreen extends Screen {
         nextModelBtn.active = hasSelection && allModels.size() > 1;
         this.addRenderableWidget(nextModelBtn);
 
-        Component reloadLabel = UiIcons.buttonLabel(this.font, reloadBtnW,
-                UiIcons.REFRESH, ChatFormatting.YELLOW, "重载", ChatFormatting.YELLOW);
         this.addRenderableWidget(TerminalButton.of(
-                innerX + navBtnW * 2 + centerBtnW + gap * 3, c1BtnY, reloadBtnW, c1BtnH,
-                reloadLabel,
+                rInnerX, mRow1Y, rInnerW, Math.max(14, Math.min(18, mRowH - 1)),
+                UiIcons.buttonLabel(this.font, rInnerW, UiIcons.REFRESH, ChatFormatting.YELLOW, "重载外置模型包", ChatFormatting.YELLOW),
                 btn -> this.reloadExternalModelPacks(),
                 TerminalButton.Variant.ACCENT_GOLD,
                 Tooltip.create(Component.literal(
@@ -622,73 +722,63 @@ public class GiantessControlScreen extends Screen {
                                 + GiantessModelCatalog.getExternalModelCount() + " 个"))
         ));
 
-        // 卡片 2：脚步声音倍率
-        int c2BtnH = Math.min(20, Math.max(15, this.card2H - 28));
-        int c2BtnY = this.card2Y + (this.card2H < 48 ? 13 : 17);
-        int sndGap = 3;
-        int sndBtnW = (innerW - sndGap * (SOUND_PRESETS.length - 1)) / SOUND_PRESETS.length;
-        for (int i = 0; i < SOUND_PRESETS.length; i++) {
-            float multiplier = SOUND_PRESETS[i];
-            boolean isCurrent = hasSelection && Math.abs(selected.soundScale() - multiplier) < 0.05F;
-            int bx = innerX + i * (sndBtnW + sndGap);
-            int bw = (i == SOUND_PRESETS.length - 1) ? (innerX + innerW - bx) : sndBtnW;
-            TerminalButton soundBtn = TerminalButton.of(
-                    bx, c2BtnY, bw, c2BtnH,
-                    SilverKeyIcons.text(SOUND_LABELS[i],
-                            isCurrent ? ChatFormatting.GREEN : ChatFormatting.WHITE),
-                    btn -> this.sendAction(selected, ModNetwork.ACTION_SET_SOUND, multiplier, true, false),
-                    isCurrent ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
-            );
-            soundBtn.active = hasSelection;
-            this.addRenderableWidget(soundBtn);
-        }
-    }
+        // --- 右列卡片 1：终端快捷动作与物理规则 ---
+        int r1Header = this.setR1H < 72 ? 12 : 16;
+        int r1RowH = Math.max(16, Math.min(22, (this.setR1H - r1Header - gap - 14) / 2));
+        int quickY = this.setR1Y + r1Header;
+        int fallY = quickY + r1RowH + gap + 6;
 
-    // ==================== 标签页 2：传送与管理 ====================
-    private void buildManageTab(@Nullable GiantessSummary selected) {
-        boolean hasSelection = selected != null;
-        int innerX = this.rightX + CARD_PAD_X;
-        int innerW = this.rightW - CARD_PAD_X * 2;
+        Component shiftRightCombo = SilverKeyIcons.combo(
+                SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.YELLOW),
+                SilverKeyIcons.mouseRight());
+        String shortQuick = GiantessControllerItem.getQuickModeName(this.quickMode);
+        int maxQuickW = Math.max(24, rInnerW - this.font.width(shiftRightCombo) - 16);
+        String clippedQuick = this.font.plainSubstrByWidth(shortQuick, maxQuickW);
+        Component modeLabel = Component.empty()
+                .append(shiftRightCombo)
+                .append(SilverKeyIcons.text(" "))
+                .append(SilverKeyIcons.text(clippedQuick, ChatFormatting.WHITE));
+        Component modeTooltip = Component.empty()
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(" 打开本面板；"))
+                .append(shiftRightCombo)
+                .append(SilverKeyIcons.text(" 执行快捷动作\n"))
+                .append(SilverKeyIcons.mouseLeft())
+                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.mouseRight())
+                .append(SilverKeyIcons.text(" 上一个", ChatFormatting.GRAY));
+        TerminalButton modeBtn = TerminalButton.of(
+                rInnerX, quickY, rInnerW, r1RowH,
+                modeLabel,
+                btn -> this.cycleQuickMode(1),
+                TerminalButton.Variant.NORMAL,
+                Tooltip.create(modeTooltip)
+        );
+        this.quickModeButton = modeBtn;
+        this.addRenderableWidget(modeBtn);
 
-        // 卡片 0：位置传送（2 个宽大清晰按钮，文案直白明确）
-        int c0BtnH = Math.min(22, Math.max(16, this.card0H - 22));
-        int c0BtnY = cardContentY(this.card0Y, this.card0H, c0BtnH);
-        int tpGap = 6;
-        int tpW = (innerW - tpGap) / 2;
-        this.addActionButton(innerX, c0BtnY, tpW, c0BtnH,
-                UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE, "传送到GTS", ChatFormatting.WHITE,
-                TerminalButton.Variant.ACCENT_PURPLE,
-                "把你传送到选中巨娘身旁的观察位置", selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
-        this.addActionButton(innerX + tpW + tpGap, c0BtnY, innerW - tpW - tpGap, c0BtnH,
-                UiIcons.TP_HERE, ChatFormatting.AQUA, "GTS传送到面前", ChatFormatting.WHITE,
-                TerminalButton.Variant.ACCENT_AQUA,
-                "将选中巨娘安全传送到你视线前方", selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
-
-        // 卡片 1：规则开关（左侧说明文字 + 右侧开关按钮）
-        int toggleW = Math.min(92, Math.max(66, innerW / 3));
-        int c1BtnH = Math.min(20, Math.max(16, this.card1H - 20));
-        int c1BtnY = cardContentY(this.card1Y, this.card1H, c1BtnH);
         ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
-        Component fallLabel = UiIcons.buttonLabel(this.font, toggleW,
-                UiIcons.FALL_DMG, fallColor, this.throwFallDamage ? "已开启" : "已关闭", fallColor);
+        Component fallLabel = UiIcons.buttonLabel(this.font, rInnerW,
+                UiIcons.FALL_DMG, fallColor,
+                this.throwFallDamage ? "投掷摔落伤害：开" : "投掷摔落伤害：关", fallColor);
         this.addRenderableWidget(TerminalButton.of(
-                innerX + innerW - toggleW, c1BtnY, toggleW, c1BtnH,
+                rInnerX, fallY, rInnerW, r1RowH,
                 fallLabel,
                 btn -> this.toggleThrowFallDamage(),
                 this.throwFallDamage ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE,
                 Tooltip.create(Component.literal(this.throwFallDamage
-                        ? "投掷摔落伤害：已开启\n靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
-                        : "投掷摔落伤害：已关闭\n被巨大娘抛飞落地不受摔落伤害"))
+                        ? "靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
+                        : "被巨大娘抛飞落地不受摔落伤害"))
         ));
 
-        // 卡片 2：危险操作（独立红框隔离，防止误触）
-        int delW = Math.min(92, Math.max(70, innerW / 3));
-        this.deleteButtonW = delW;
-        int c2BtnH = Math.min(20, Math.max(16, this.card2H - 20));
-        int c2BtnY = cardContentY(this.card2Y, this.card2H, c2BtnH);
+        // --- 右列卡片 2：危险操作（独立红框隔离，防止误触） ---
+        int r2Header = this.setR2H < 44 ? 12 : 16;
+        int delH = Math.max(16, Math.min(22, this.setR2H - r2Header - 8));
+        int delY = this.setR2Y + r2Header + Math.max(1, (this.setR2H - r2Header - delH - 2) / 2);
+        this.deleteButtonW = rInnerW;
         TerminalButton delBtn = TerminalButton.of(
-                innerX + innerW - delW, c2BtnY, delW, c2BtnH,
-                this.getDeleteButtonLabel(delW),
+                rInnerX, delY, rInnerW, delH,
+                this.getDeleteButtonLabel(rInnerW),
                 btn -> {
                     if (selected == null) {
                         return;
@@ -710,51 +800,14 @@ public class GiantessControlScreen extends Screen {
         this.addRenderableWidget(delBtn);
     }
 
-    // ==================== 4. 底部快捷动作配置栏 ====================
-    private void buildFooterWidgets() {
-        Component shiftRightCombo = SilverKeyIcons.combo(
-                SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.YELLOW),
-                SilverKeyIcons.mouseRight());
-        Component modeLabel = Component.empty()
-                .append(shiftRightCombo)
-                .append(SilverKeyIcons.text(" 快捷：", ChatFormatting.YELLOW))
-                .append(SilverKeyIcons.text(GiantessControllerItem.getQuickModeName(this.quickMode), ChatFormatting.WHITE))
-                .append(SilverKeyIcons.text(" "))
-                .append(SilverKeyIcons.pair(SilverKeyIcons.mouseLeft(), SilverKeyIcons.mouseRight()));
-        Component modeTooltip = Component.empty()
-                .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.text(" 打开本面板；"))
-                .append(shiftRightCombo)
-                .append(SilverKeyIcons.text(" 执行该快捷动作\n"))
-                .append(SilverKeyIcons.mouseLeft())
-                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.text(" 上一个", ChatFormatting.GRAY));
-        TerminalButton modeBtn = TerminalButton.of(
-                this.rightX, this.bottomBarY, this.rightW, this.bottomBarH,
-                modeLabel,
-                btn -> this.cycleQuickMode(1),
-                TerminalButton.Variant.NORMAL,
-                Tooltip.create(modeTooltip)
-        );
-        this.quickModeButton = modeBtn;
-        this.addRenderableWidget(modeBtn);
-    }
-
-    private static int cardContentY(int cardY, int cardH, int btnH) {
-        int headerH = cardH < 44 ? 12 : 16;
-        int remainH = Math.max(0, cardH - headerH - btnH);
-        return cardY + headerH + Math.max(1, (remainH - 2) / 2);
-    }
-
     private Component getDeleteButtonLabel(int buttonWidth) {
         if (!this.confirmDelete) {
             return UiIcons.buttonLabel(this.font, buttonWidth,
-                    UiIcons.DELETE, ChatFormatting.RED, "删除实体", ChatFormatting.RED);
+                    UiIcons.DELETE, ChatFormatting.RED, "删除当前实体", ChatFormatting.RED);
         }
         long remainSec = Math.max(1L, (this.confirmDeleteExpireMs - System.currentTimeMillis() + 999L) / 1000L);
         return UiIcons.buttonLabel(this.font, buttonWidth,
-                UiIcons.CONFIRM, ChatFormatting.WHITE, "确认(" + remainSec + "s)", ChatFormatting.WHITE);
+                UiIcons.CONFIRM, ChatFormatting.WHITE, "再次点击确认(" + remainSec + "s)", ChatFormatting.WHITE);
     }
 
     private void adjustScale(@Nullable GiantessSummary selected, float direction) {
@@ -792,14 +845,14 @@ public class GiantessControlScreen extends Screen {
             }
         }
         int nextIndex = Math.floorMod(curIndex + delta, this.summaries.size());
-        this.page = nextIndex / Math.max(1, this.itemsPerPage);
+        this.listPage = nextIndex / Math.max(1, this.itemsPerPage);
         this.selectGiantess(this.summaries.get(nextIndex));
     }
 
-    private void changePage(int delta) {
-        int nextPage = Mth.clamp(this.page + delta, 0, this.getMaxPage());
-        if (nextPage != this.page) {
-            this.page = nextPage;
+    private void changeListPage(int delta) {
+        int nextPage = Mth.clamp(this.listPage + delta, 0, this.getMaxPage());
+        if (nextPage != this.listPage) {
+            this.listPage = nextPage;
             this.clearDeleteConfirm();
             this.rebuildWidgets();
         }
@@ -935,6 +988,19 @@ public class GiantessControlScreen extends Screen {
         return this.summaries.isEmpty() ? null : this.summaries.get(0);
     }
 
+    @Nullable
+    private GiantessDummyEntity findClientGiantess(@Nullable UUID uuid) {
+        if (uuid == null || this.minecraft == null || this.minecraft.level == null) {
+            return null;
+        }
+        for (Entity entity : this.minecraft.level.entitiesForRendering()) {
+            if (entity instanceof GiantessDummyEntity giantess && uuid.equals(giantess.getUUID())) {
+                return giantess;
+            }
+        }
+        return null;
+    }
+
     @Override
     public void tick() {
         super.tick();
@@ -951,8 +1017,18 @@ public class GiantessControlScreen extends Screen {
         }
     }
 
+    private boolean isInsidePreview(double mouseX, double mouseY) {
+        return this.activePage == PAGE_MAIN
+                && mouseX >= this.previewX && mouseX <= this.previewX + this.previewW
+                && mouseY >= this.previewY && mouseY <= this.previewY + this.previewH;
+    }
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && this.isInsidePreview(mouseX, mouseY)) {
+            this.draggingPreview = true;
+            return true;
+        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             if (this.quickModeButton != null && this.quickModeButton.isMouseOver(mouseX, mouseY)) {
                 this.cycleQuickMode(-1);
@@ -967,11 +1043,29 @@ public class GiantessControlScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (this.draggingPreview && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            this.previewYaw = Mth.wrapDegrees(this.previewYaw + (float) dragX * 1.4F);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && this.draggingPreview) {
+            this.draggingPreview = false;
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
         if (mouseX >= this.panelLeft && mouseX <= this.panelLeft + LEFT_W
                 && mouseY >= this.panelTop && mouseY <= this.panelTop + this.panelH
                 && this.getMaxPage() > 0 && Math.abs(delta) > 0.0D) {
-            this.changePage(delta > 0.0D ? -1 : 1);
+            this.changeListPage(delta > 0.0D ? -1 : 1);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, delta);
@@ -988,19 +1082,15 @@ public class GiantessControlScreen extends Screen {
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_1) {
-            this.switchTab(TAB_CONTROL);
+            this.switchPage(PAGE_MAIN);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_2) {
-            this.switchTab(TAB_APPEARANCE);
-            return true;
-        }
-        if (keyCode == GLFW.GLFW_KEY_3) {
-            this.switchTab(TAB_MANAGE);
+            this.switchPage(PAGE_SETTINGS);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_TAB) {
-            this.switchTab(this.activeTab + (hasShiftDown() ? -1 : 1));
+            this.switchPage(this.activePage == PAGE_MAIN ? PAGE_SETTINGS : PAGE_MAIN);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_R) {
@@ -1008,11 +1098,11 @@ public class GiantessControlScreen extends Screen {
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_PAGE_UP || keyCode == GLFW.GLFW_KEY_LEFT) {
-            this.changePage(-1);
+            this.changeListPage(-1);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_PAGE_DOWN || keyCode == GLFW.GLFW_KEY_RIGHT) {
-            this.changePage(1);
+            this.changeListPage(1);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_UP) {
@@ -1033,17 +1123,15 @@ public class GiantessControlScreen extends Screen {
         int left = this.panelLeft;
         int top = this.panelTop;
 
-        // 1. 外框阴影感底板与结构分隔线
+        // 1. 外框底板与标题栏分隔
         graphics.fill(left, top, left + this.panelW, top + this.panelH, 0xEA121621);
         graphics.renderOutline(left, top, this.panelW, this.panelH, 0xFF3E4B68);
-        // 顶部标题栏底色与底部分隔线
         graphics.fill(left + 1, top + 1, left + this.panelW - 1, top + TITLE_BAR_H, 0xFF192030);
         graphics.fill(left + 1, top + TITLE_BAR_H, left + this.panelW - 1, top + TITLE_BAR_H + 1, 0xFF33405C);
-        // 左侧栏背景与垂直分隔线
         graphics.fill(left + 1, top + TITLE_BAR_H + 1, left + LEFT_W, top + this.panelH - 1, 0x55181F2F);
         graphics.fill(left + LEFT_W, top + TITLE_BAR_H + 1, left + LEFT_W + 1, top + this.panelH - 1, 0x9034415E);
 
-        // 2. 顶部标题（状态圆点 + 名称 + 数量徽章）
+        // 2. 顶部标题与数量徽章
         graphics.fill(left + 8, top + 8, left + 10, top + 14, 0xFF55C2FF);
         graphics.drawString(this.font, "§f巨大娘控制终端", left + 15, top + 7, 0xFFFFFF);
         String countPill = String.format(" %d ", this.summaries.size());
@@ -1060,42 +1148,35 @@ public class GiantessControlScreen extends Screen {
             graphics.drawString(this.font, "§8请先用刷怪蛋放置", left + 10, top + TITLE_BAR_H + 47, 0x777777);
         }
 
-        // 4. 右侧顶部：目标摘要卡片
         GiantessSummary selected = this.getSelectedSummary();
-        this.renderSummaryCard(graphics, selected);
-
-        // 5. 标签栏下方连接线
-        graphics.fill(this.rightX, this.tabY + this.tabH - 1,
-                this.rightX + this.rightW, this.tabY + this.tabH, 0xFF384866);
-
-        // 6. 当前标签页的三张分组卡片
-        switch (this.activeTab) {
-            case TAB_CONTROL -> this.renderControlTabCards(graphics);
-            case TAB_APPEARANCE -> this.renderAppearanceTabCards(graphics, selected);
-            case TAB_MANAGE -> this.renderManageTabCards(graphics);
-            default -> this.renderControlTabCards(graphics);
+        if (this.activePage == PAGE_MAIN) {
+            this.renderMainPage(graphics, selected, partialTick);
+        } else {
+            this.renderSettingsPage(graphics, selected);
         }
 
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
-    private void renderSummaryCard(GuiGraphics graphics, @Nullable GiantessSummary selected) {
-        int x = this.rightX;
-        int y = this.summaryY;
-        int w = this.rightW;
-        int h = this.summaryH;
+    private void renderMainPage(GuiGraphics graphics, @Nullable GiantessSummary selected, float partialTick) {
+        // 左侧：GTS 全身 3D 实时预览卡
+        this.renderPreviewCard(graphics, selected, partialTick);
 
+        // 右侧顶部：简洁目标摘要卡
+        int x = this.actionX;
+        int y = this.summaryY;
+        int w = this.actionW;
+        int h = this.summaryH;
         graphics.fill(x, y, x + w, y + h, 0x851B2335);
         graphics.renderOutline(x, y, w, h, selected != null ? 0xFF3B4D70 : 0x60323E58);
         if (selected != null) {
             graphics.fill(x, y + 1, x + 2, y + h - 1, 0xFF45E6A8);
-            int line1Y = y + (h < 32 ? 5 : 6);
-            int line2Y = y + (h < 32 ? 17 : 19);
+            int line1Y = y + (h < 36 ? 5 : 7);
+            int line2Y = y + (h < 36 ? 18 : 22);
 
-            // 状态徽章右对齐
             String statusText = " " + selected.getStatusText() + " ";
             int badgeW = this.font.width(statusText);
-            int badgeX = x + w - badgeW - 6;
+            int badgeX = x + w - badgeW - 5;
             boolean grabbing = selected.grabState() != GiantessDummyEntity.GRAB_IDLE;
             int badgeBg = grabbing ? 0xFF453618 : (selected.following() ? 0xFF1A3D34 : 0xFF253047);
             int badgeBorder = grabbing ? 0xFFC29638 : (selected.following() ? 0xFF38C98E : 0xFF44567A);
@@ -1104,89 +1185,160 @@ public class GiantessControlScreen extends Screen {
             graphics.renderOutline(badgeX, line1Y - 1, badgeW, 10, badgeBorder);
             graphics.drawString(this.font, statusText, badgeX, line1Y, badgeColor);
 
-            // 名称 + 体型信息
-            String scaleTag = String.format("  §d%.1fx(%d格)", selected.scale(), Math.round(selected.scale() * 2.0F));
-            int maxNameW = Math.max(24, (badgeX - x - 14) - this.font.width(scaleTag));
+            int maxNameW = Math.max(20, badgeX - x - 12);
             String clippedName = this.font.plainSubstrByWidth(selected.label(), maxNameW);
-            graphics.drawString(this.font, "§f" + clippedName + scaleTag, x + 7, line1Y, 0xFFFFFF);
+            graphics.drawString(this.font, "§f" + clippedName, x + 7, line1Y, 0xFFFFFF);
 
-            // 第二行元数据
-            String meta = String.format("§8(%.0f, %.0f, %.0f)  ·  距 %.0fm  ·  %s  ·  %s",
-                    selected.x(), selected.y(), selected.z(), selected.distance(),
-                    GiantessDummyEntity.getPaceModeDisplayName(selected.paceMode()),
-                    GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset()));
-            graphics.drawString(this.font, this.font.plainSubstrByWidth(meta, w - 14), x + 7, line2Y, 0xAAB4CC);
+            String meta = String.format("§d%.1fx(%d格) §8· 距%.0fm",
+                    selected.scale(), Math.round(selected.scale() * 2.0F), selected.distance());
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(meta, w - 12), x + 7, line2Y, 0xAAB4CC);
         } else {
-            graphics.drawString(this.font, "§7未选中任何目标（请先在左侧选择或用刷怪蛋放置）",
-                    x + 8, y + (h - 8) / 2, 0x999999);
+            graphics.drawString(this.font, "§7未选中目标", x + 8, y + (h - 8) / 2, 0x999999);
+        }
+
+        // 右侧三张高频操作卡
+        this.renderCard(graphics, this.actionX, this.mainCard0Y, this.actionW, this.mainCard0H,
+                UiIcons.MOVE, ChatFormatting.AQUA, "移动指令", null, false);
+        this.renderCard(graphics, this.actionX, this.mainCard1Y, this.actionW, this.mainCard1H,
+                UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "肢体互动", null, false);
+        this.renderCard(graphics, this.actionX, this.mainCard2Y, this.actionW, this.mainCard2H,
+                UiIcons.TP_HERE, ChatFormatting.AQUA, "快捷传送", null, false);
+    }
+
+    private void renderPreviewCard(GuiGraphics graphics, @Nullable GiantessSummary selected, float partialTick) {
+        int px = this.previewX;
+        int py = this.previewY;
+        int pw = this.previewW;
+        int ph = this.previewH;
+
+        // 展台深色渐变底板与边框
+        graphics.fillGradient(px, py, px + pw, py + ph, 0xB8182236, 0xD8101624);
+        graphics.renderOutline(px, py, pw, ph, selected != null ? 0xFF3E5278 : 0x60323E58);
+
+        // 底部柔和圆台光晕
+        int footAreaY = py + ph - 24;
+        graphics.fill(px + 12, footAreaY - 2, px + pw - 12, footAreaY, 0x3555C2FF);
+        graphics.fill(px + 20, footAreaY, px + pw - 20, footAreaY + 2, 0x2055C2FF);
+
+        // 顶部小标题
+        graphics.drawString(this.font, "§7全身预览", px + 6, py + 5, 0xA8B5D1);
+
+        GiantessDummyEntity liveEntity = selected != null ? this.findClientGiantess(selected.uuid()) : null;
+        if (liveEntity != null) {
+            this.renderGiantessFullBody(graphics, liveEntity, px, py + 15, pw, ph - 36, partialTick);
+        } else if (selected != null) {
+            String tip1 = "§7超出渲染范围";
+            String tip2 = "§8靠近或传送后预览";
+            graphics.drawCenteredString(this.font, tip1, px + pw / 2, py + ph / 2 - 8, 0x99A4BC);
+            graphics.drawCenteredString(this.font,
+                    this.font.plainSubstrByWidth(tip2, pw - 8),
+                    px + pw / 2, py + ph / 2 + 5, 0x778096);
+        } else {
+            graphics.drawCenteredString(this.font, "§8暂无目标", px + pw / 2, py + ph / 2 - 4, 0x778096);
+        }
+
+        // 底部模型名与旋转提示
+        if (selected != null) {
+            String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
+            graphics.drawCenteredString(this.font,
+                    "§8" + this.font.plainSubstrByWidth(modelName + " · 拖拽旋转", pw - 8),
+                    px + pw / 2, py + ph - 12, 0x8F9BB5);
         }
     }
 
-    private void renderControlTabCards(GuiGraphics graphics) {
-        this.renderCard(graphics, this.card0Y, this.card0H,
-                UiIcons.MOVE, ChatFormatting.AQUA, "移动指令", "准星寻路 / 奔袭 / 跟随", false);
-        this.renderCard(graphics, this.card1Y, this.card1H,
-                UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "肢体互动", "抓取 / 放肩 / 抛出 / 攀爬", false);
-        this.renderCard(graphics, this.card2Y, this.card2H,
-                UiIcons.POSTURE, ChatFormatting.GREEN, "步伐与姿态", null, false);
+    /**
+     * 在裁剪框内等比渲染完整全身 3D 模型（自动抵消实体体型倍率，保证 5x~60x 均完整入镜）。
+     */
+    private void renderGiantessFullBody(GuiGraphics graphics, GiantessDummyEntity entity,
+                                        int boxX, int boxY, int boxW, int boxH, float partialTick) {
+        Minecraft mc = this.minecraft;
+        if (mc == null || boxW <= 12 || boxH <= 16) {
+            return;
+        }
 
-        int innerX = this.rightX + CARD_PAD_X;
-        int headerSpace = this.card2H < 52 ? 12 : 16;
-        int rowGap = this.card2H < 52 ? 2 : 4;
-        int rowH = Math.max(13, Math.min(19, (this.card2H - headerSpace - rowGap - 5) / 2));
-        int paceY = this.card2Y + headerSpace + (rowH - 8) / 2;
-        int postureY = this.card2Y + headerSpace + rowH + rowGap + (rowH - 8) / 2;
-        graphics.drawString(this.font, "§7步伐", innerX, paceY, 0xAAAAAA);
-        graphics.drawString(this.font, "§7姿态", innerX, postureY, 0xAAAAAA);
+        float entityScale = Math.max(0.5F, entity.getGiantessScale());
+        float targetHeightPx = Math.min(boxH * 0.88F, boxW * 1.95F);
+        float renderScale = targetHeightPx / (BASE_MODEL_HEIGHT_BLOCKS * entityScale);
+        float centerX = boxX + boxW * 0.5F;
+        float footY = boxY + (boxH + targetHeightPx) * 0.5F;
+
+        // 备份实体朝向，避免拖拽预览影响真实世界姿态
+        float oldBodyRot = entity.yBodyRot;
+        float oldBodyRotO = entity.yBodyRotO;
+        float oldYRot = entity.getYRot();
+        float oldYRotO = entity.yRotO;
+        float oldXRot = entity.getXRot();
+        float oldXRotO = entity.xRotO;
+        float oldHeadRot = entity.yHeadRot;
+        float oldHeadRotO = entity.yHeadRotO;
+
+        graphics.flush();
+        graphics.enableScissor(boxX + 1, boxY, boxX + boxW - 1, boxY + boxH + 4);
+        Lighting.setupForEntityInInventory();
+
+        EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+        dispatcher.setRenderShadow(false);
+
+        var poseStack = graphics.pose();
+        poseStack.pushPose();
+        poseStack.translate(centerX, footY, 120.0D);
+        poseStack.mulPoseMatrix(new Matrix4f().scaling(renderScale, renderScale, -renderScale));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(180.0F));
+        poseStack.mulPose(Axis.YP.rotationDegrees(this.previewYaw));
+
+        float bodyYaw = 180.0F;
+        entity.yBodyRot = bodyYaw;
+        entity.yBodyRotO = bodyYaw;
+        entity.setYRot(bodyYaw);
+        entity.yRotO = bodyYaw;
+        entity.setXRot(0.0F);
+        entity.xRotO = 0.0F;
+        entity.yHeadRot = bodyYaw;
+        entity.yHeadRotO = bodyYaw;
+
+        try {
+            MultiBufferSource.BufferSource buffers = graphics.bufferSource();
+            RenderSystem.runAsFancy(() -> dispatcher.render(
+                    entity, 0.0D, 0.0D, 0.0D, 0.0F, partialTick,
+                    poseStack, buffers, FULL_BRIGHT_LIGHT));
+            buffers.endBatch();
+        } finally {
+            entity.yBodyRot = oldBodyRot;
+            entity.yBodyRotO = oldBodyRotO;
+            entity.setYRot(oldYRot);
+            entity.yRotO = oldYRotO;
+            entity.setXRot(oldXRot);
+            entity.xRotO = oldXRotO;
+            entity.yHeadRot = oldHeadRot;
+            entity.yHeadRotO = oldHeadRotO;
+            poseStack.popPose();
+            dispatcher.setRenderShadow(true);
+            Lighting.setupFor3DItems();
+            graphics.disableScissor();
+        }
     }
 
-    private void renderAppearanceTabCards(GuiGraphics graphics, @Nullable GiantessSummary selected) {
+    private void renderSettingsPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
+        // 左列卡片
         String scaleRight = selected != null
-                ? String.format("§d%.1fx · 约 %d 格", selected.scale(), Math.round(selected.scale() * 2.0F))
+                ? String.format("§d%.1fx·%d格", selected.scale(), Math.round(selected.scale() * 2.0F))
                 : "§8未选中";
-        this.renderCard(graphics, this.card0Y, this.card0H,
+        this.renderCard(graphics, this.setLeftX, this.setL0Y, this.setColW, this.setL0H,
                 UiIcons.SCALE, ChatFormatting.AQUA, "体型缩放", scaleRight, false);
-
-        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
-        String currentModelId = selected != null
-                ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
-                : GiantessModelCatalog.DEFAULT_MODEL_ID;
-        GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
-        int extCount = GiantessModelCatalog.getExternalModelCount();
-        String modelRight = String.format("§7内置 %d · 外置 %d",
-                Math.max(0, allModels.size() - extCount),
-                extCount);
-        this.renderCard(graphics, this.card1Y, this.card1H,
-                UiIcons.MODEL, ChatFormatting.GREEN, "模型外观", modelRight, false);
-
-        // 在模型卡片底部展示作者/来源/骨架对齐摘要
-        int metaY = this.card1Y + this.card1H - 11;
-        if (this.card1H >= 50) {
-            String descMeta = currentDesc != null
-                    ? String.format("§8作者：%s  ·  %s  ·  %s",
-                            currentDesc.author(),
-                            currentDesc.external() ? "外置模型包" : "内置精模",
-                            currentDesc.rigSummary())
-                    : "§c当前客户端未安装该模型包（已回退内置精模）";
-            graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth(descMeta, this.rightW - CARD_PAD_X * 2),
-                    this.rightX + CARD_PAD_X, metaY, 0x99A4BC);
-        }
 
         boolean muted = selected != null && selected.soundScale() < 0.05F;
         String soundRight = selected != null
-                ? (muted ? "§7已静音" : String.format("§a%.1fx 倍率", selected.soundScale()))
+                ? (muted ? "§7静音" : String.format("§a%.1fx", selected.soundScale()))
                 : "§8未选中";
-        this.renderCard(graphics, this.card2Y, this.card2H,
+        this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
                 muted ? UiIcons.SOUND_MUTE : UiIcons.SOUND,
                 muted ? ChatFormatting.GRAY : ChatFormatting.YELLOW,
                 "脚步声音", soundRight, false);
 
-        // 迷你音量进度条
-        if (selected != null && this.card2H >= 46) {
-            int barX = this.rightX + CARD_PAD_X;
-            int barW = this.rightW - CARD_PAD_X * 2;
-            int barY = this.card2Y + this.card2H - 7;
+        if (selected != null && this.setL1H >= 48) {
+            int barX = this.setLeftX + CARD_PAD_X;
+            int barW = this.setColW - CARD_PAD_X * 2;
+            int barY = this.setL1Y + this.setL1H - 7;
             float ratio = Mth.clamp(selected.soundScale() / 3.5F, 0.0F, 1.0F);
             graphics.fill(barX, barY, barX + barW, barY + 3, 0xFF1A2233);
             int filledW = Math.round(barW * ratio);
@@ -1194,55 +1346,56 @@ public class GiantessControlScreen extends Screen {
                 graphics.fill(barX, barY, barX + filledW, barY + 3, muted ? 0xFF5A657C : 0xFF45E6A8);
             }
         }
+
+        this.renderCard(graphics, this.setLeftX, this.setL2Y, this.setColW, this.setL2H,
+                UiIcons.POSTURE, ChatFormatting.GREEN, "姿态与步伐", null, false);
+
+        // 右列卡片
+        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
+        int extCount = GiantessModelCatalog.getExternalModelCount();
+        String modelRight = String.format("§7%d+%d", Math.max(0, allModels.size() - extCount), extCount);
+        this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
+                UiIcons.MODEL, ChatFormatting.GREEN, "模型外观", modelRight, false);
+
+        String currentModelId = selected != null
+                ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
+                : GiantessModelCatalog.DEFAULT_MODEL_ID;
+        GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
+        if (this.setR0H >= 70) {
+            String descMeta = currentDesc != null
+                    ? String.format("§8作者：%s · %s",
+                            currentDesc.author(), currentDesc.external() ? "外置包" : "内置")
+                    : "§c未安装（回退内置）";
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth(descMeta, this.setColW - CARD_PAD_X * 2),
+                    this.setRightX + CARD_PAD_X, this.setR0Y + this.setR0H - 12, 0x99A4BC);
+        }
+
+        this.renderCard(graphics, this.setRightX, this.setR1Y, this.setColW, this.setR1H,
+                UiIcons.MANAGE, ChatFormatting.YELLOW, "终端与规则", null, false);
+
+        this.renderCard(graphics, this.setRightX, this.setR2Y, this.setColW, this.setR2H,
+                UiIcons.DELETE, ChatFormatting.RED, "危险操作", "需确认", true);
     }
 
-    private void renderManageTabCards(GuiGraphics graphics) {
-        this.renderCard(graphics, this.card0Y, this.card0H,
-                UiIcons.TP_HERE, ChatFormatting.AQUA, "位置传送", "安全落点校验", false);
-        this.renderCard(graphics, this.card1Y, this.card1H,
-                UiIcons.FALL_DMG, this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN,
-                "物理与规则", null, false);
-        this.renderCard(graphics, this.card2Y, this.card2H,
-                UiIcons.DELETE, ChatFormatting.RED, "危险操作", "已隔离防误触", true);
-
-        int innerX = this.rightX + CARD_PAD_X;
-        int descMaxW = Math.max(40, this.rightW - CARD_PAD_X * 2 - 98);
-
-        int ruleY = this.card1Y + Math.max(16, (this.card1H + 6) / 2);
-        String ruleText = this.throwFallDamage
-                ? "§f投掷摔落伤害：§c开启（按实际高度结算）"
-                : "§f投掷摔落伤害：§a关闭（落地免疫伤害）";
-        graphics.drawString(this.font,
-                this.font.plainSubstrByWidth(ruleText, descMaxW),
-                innerX, ruleY - 4, 0xE6EBF5);
-
-        int delY = this.card2Y + Math.max(16, (this.card2H + 6) / 2);
-        String delDesc = this.confirmDelete
-                ? "§c再次点击确认删除，或按 Esc 取消"
-                : "§7从世界移除当前选中实体（需二次确认）";
-        graphics.drawString(this.font,
-                this.font.plainSubstrByWidth(delDesc, descMaxW),
-                innerX, delY - 4, 0xB8C0D4);
-    }
-
-    private void renderCard(GuiGraphics graphics, int y, int h,
+    private void renderCard(GuiGraphics graphics, int x, int y, int w, int h,
                             String iconGlyph, ChatFormatting iconColor,
                             String title, @Nullable String rightHint, boolean danger) {
-        int x = this.rightX;
-        int w = this.rightW;
         int bg = danger ? 0x6529161D : 0x65192133;
         int border = danger ? 0x908C3946 : 0x70344363;
         graphics.fill(x, y, x + w, y + h, bg);
         graphics.renderOutline(x, y, w, h, border);
 
-        int titleY = y + (h < 44 ? 3 : 5);
+        int titleY = y + (h < 46 ? 3 : 5);
         Component titleComp = UiIcons.label(iconGlyph, iconColor, title,
                 danger ? ChatFormatting.RED : ChatFormatting.WHITE);
         graphics.drawString(this.font, titleComp, x + CARD_PAD_X, titleY, 0xFFFFFF);
 
-        if (rightHint != null && h >= 40) {
+        if (rightHint != null && w >= 100 && h >= 40) {
             int hintW = this.font.width(rightHint);
-            graphics.drawString(this.font, rightHint, x + w - CARD_PAD_X - hintW, titleY, 0x8F9BB5);
+            if (hintW + this.font.width(titleComp) + 18 <= w) {
+                graphics.drawString(this.font, rightHint, x + w - CARD_PAD_X - hintW, titleY, 0x8F9BB5);
+            }
         }
     }
 
