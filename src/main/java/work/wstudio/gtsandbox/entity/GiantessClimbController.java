@@ -34,6 +34,18 @@ public class GiantessClimbController {
             0.0F, 24.0F, -24.0F, 52.0F, -52.0F, 88.0F, -88.0F, 132.0F, -132.0F, 180.0F
     };
 
+    // 手脚锚点与滞后约束比例（相对实体体型 scale），防止身体脱离四肢继续前滑拉斜双腿
+    private static final double HAND_MAX_HORIZ_RATIO = 0.88D;
+    private static final double HAND_MAX_BEHIND_RATIO = 0.55D;
+    private static final double HAND_MIN_REL_Y_RATIO = 0.40D;
+    private static final double HAND_FLAT_REGRIP_RATIO = 0.38D;
+    private static final double FOOT_RECOVERY_TRIGGER_RATIO = 0.28D;
+    private static final double FOOT_SLOW_LAG_RATIO = 0.30D;
+    private static final double FOOT_HARD_STOP_LAG_RATIO = 0.48D;
+    private static final double FOOT_VERT_SLOW_RATIO = 0.34D;
+    private static final double FOOT_VERT_HARD_STOP_RATIO = 0.52D;
+    private static final double EXIT_FOOT_STEP_TRIG_RATIO = 0.20D;
+
     private static final class LimbAnchor {
         Vec3 curPos = Vec3.ZERO;
         Vec3 startPos = Vec3.ZERO;
@@ -359,15 +371,21 @@ public class GiantessClimbController {
         this.smoothedSlopeAngleDeg = Mth.lerp(0.14F, this.smoothedSlopeAngleDeg, rawSlopeDeg);
         float slopeRad = this.smoothedSlopeAngleDeg * Mth.DEG_TO_RAD;
 
-        // 严格验证已锚定手点是否真的贴着实心岩壁（防止离岩后继续凭空扒空气往上飞！）
-        if (this.leftHand.anchored && !hasSolidRockNear(level, this.leftHand.curPos, scale)) {
+        // 严格验证已锚定手点是否真的贴着实心岩壁且仍在臂长可达范围内（防止身体前移脱手后仍凭空借力拉扯！）
+        if (this.leftHand.anchored && !hasValidHandAnchor(level, this.leftHand, pos, forward, scale, this.activeTicks)) {
             this.leftHand.anchored = false;
         }
-        if (this.rightHand.anchored && !hasSolidRockNear(level, this.rightHand.curPos, scale)) {
+        if (this.rightHand.anchored && !hasValidHandAnchor(level, this.rightHand, pos, forward, scale, this.activeTicks)) {
             this.rightHand.anchored = false;
         }
         anchoredHands = (this.leftHand.anchored && !this.leftHand.isMoving() ? 1 : 0)
                 + (this.rightHand.anchored && !this.rightHand.isMoving() ? 1 : 0);
+
+        // 计算双脚相对于当前身体位置的滞后程度（沿 forward 的落后投影与水平距离），用于“等脚跟上”防拉斜
+        double leftFootLag = computeFootLag(pos, this.leftFoot.curPos, forward);
+        double rightFootLag = computeFootLag(pos, this.rightFoot.curPos, forward);
+        double maxFootLag = Math.max(leftFootLag, rightFootLag);
+        double maxFootVertDrop = Math.max(pos.y - this.leftFoot.curPos.y, pos.y - this.rightFoot.curPos.y);
 
         // 若前方已无需要攀爬的实心岩壁且双臂都失去有效岩点，立刻脱离攀岩由重力自然落地，绝不浮空！
         if (this.activeTicks > 14 && anchoredHands == 0
@@ -376,20 +394,39 @@ public class GiantessClimbController {
             return this.buildExitFrame(entity, true);
         }
 
+        // 若主动攀爬中前方已进入平缓台地（nearRise 与 midRise 均不再陡峭）且无更高抓点空间，顺势进入登顶过渡
+        if (this.stage == STAGE_ACTIVE_CLIMB && this.activeTicks > 18
+                && effectiveRise <= maxWalkClimb * 0.65D
+                && nearRise >= -scale * 0.30D
+                && maxFootLag > scale * FOOT_RECOVERY_TRIGGER_RATIO) {
+            this.stage = STAGE_EXITING_TOP;
+            this.flatTerrainTicks++;
+        }
+
         double prevY = pos.y;
         double nextX = pos.x;
         double nextY = pos.y;
         double nextZ = pos.z;
 
         if (stepSpeed > 1.0E-4D) {
-            double moveHoriz = stepSpeed * Mth.cos(slopeRad);
-            double moveUp = (anchoredHands > 0 && effectiveRise > 0.25D) ? (stepSpeed * Mth.sin(slopeRad)) : 0.0D;
+            // 脚部滞后护栏：当任一脚留在后方开始拉斜双腿时，平滑减速甚至硬性暂停前移，等脚自然迈上来！
+            double horizLagFactor = computeLagSpeedFactor(
+                    maxFootLag, scale * FOOT_SLOW_LAG_RATIO, scale * FOOT_HARD_STOP_LAG_RATIO,
+                    this.stage == STAGE_EXITING_TOP ? 0.22D : 0.0D);
+            double vertLagFactor = computeLagSpeedFactor(
+                    maxFootVertDrop, scale * FOOT_VERT_SLOW_RATIO, scale * FOOT_VERT_HARD_STOP_RATIO, 0.0D);
 
-            // 若已在登顶过渡阶段，直接温和贴合山顶实心地面高度
+            double moveHoriz = stepSpeed * Mth.cos(slopeRad) * horizLagFactor;
+            double moveUp = (anchoredHands > 0 && effectiveRise > 0.25D)
+                    ? (stepSpeed * Mth.sin(slopeRad) * vertLagFactor)
+                    : 0.0D;
+
+            // 若已在登顶过渡阶段，直接温和贴合山顶实心地面高度（同样受滞后护栏约束避免把脚扯斜）
             if (this.stage == STAGE_EXITING_TOP) {
                 double targetTopY = Math.max(nearSurfY, aheadFlatEval.groundY());
-                nextX = pos.x + forward.x * Math.max(moveHoriz, stepSpeed * 0.72D);
-                nextZ = pos.z + forward.z * Math.max(moveHoriz, stepSpeed * 0.72D);
+                double exitHoriz = Math.max(moveHoriz, stepSpeed * 0.72D * horizLagFactor);
+                nextX = pos.x + forward.x * exitHoriz;
+                nextZ = pos.z + forward.z * exitHoriz;
                 nextY = Mth.lerp(0.22D, pos.y, targetTopY);
             } else {
                 // 仅按真实已扣稳岩点的最高手位限制上升上限：绝不允许未扣稳的手充当“空气把手”把身体拉上高空！
@@ -404,9 +441,15 @@ public class GiantessClimbController {
                         ? (highestHandY - scale * 0.55D)
                         : pos.y;
 
+                // 当身体垂直上升已触顶且前方不再明显抬高时，禁止继续白给满速纯水平滑移
+                double candidateY = Math.min(pos.y + moveUp, Math.max(pos.y, maxAllowedBodyY));
+                if (effectiveRise > 0.25D && candidateY <= pos.y + 1.0E-3D && maxFootLag > scale * FOOT_RECOVERY_TRIGGER_RATIO) {
+                    moveHoriz = 0.0D;
+                }
+
                 nextX = pos.x + forward.x * moveHoriz;
                 nextZ = pos.z + forward.z * moveHoriz;
-                nextY = Math.min(pos.y + moveUp, Math.max(pos.y, maxAllowedBodyY));
+                nextY = candidateY;
 
                 // 实时山壁外侧安全净空：持续保持胸腹在山岩外侧清晰可见，彻底杜绝躯干嵌入山体！
                 Vec3 cleared = enforceCliffStandOff(level, new Vec3(nextX, nextY, nextZ), this.climbYaw, scale);
@@ -424,7 +467,8 @@ public class GiantessClimbController {
         }
 
         Vec3 updatedPos = entity.position();
-        if (wantsClimbUp && Math.hypot(updatedPos.x - pos.x, updatedPos.z - pos.z) + Math.abs(updatedPos.y - prevY) < 0.012D) {
+        double movedAmount = Math.hypot(updatedPos.x - pos.x, updatedPos.z - pos.z) + Math.abs(updatedPos.y - prevY);
+        if (wantsClimbUp && movedAmount < 0.012D) {
             this.noProgressTicks++;
         } else {
             this.noProgressTicks = Math.max(0, this.noProgressTicks - 2);
@@ -450,19 +494,25 @@ public class GiantessClimbController {
                 + (this.rightFoot.isMoving() ? 1 : 0);
 
         if (movingLimbs == 0 && this.stage == STAGE_ACTIVE_CLIMB) {
-            this.scheduleNextReactiveLimbMove(level, updatedPos, scale, wantsClimbUp);
+            boolean scheduled = this.scheduleNextReactiveLimbMove(
+                    level, updatedPos, forward, leftDir, scale, wantsClimbUp);
+            // 若双脚严重滞后却没能触发换步（极端悬空/卡死地形），累计无进展计数以便安全脱离
+            double updatedMaxFootLag = Math.max(
+                    computeFootLag(updatedPos, this.leftFoot.curPos, forward),
+                    computeFootLag(updatedPos, this.rightFoot.curPos, forward));
+            if (!scheduled && wantsClimbUp && updatedMaxFootLag > scale * FOOT_HARD_STOP_LAG_RATIO) {
+                this.noProgressTicks += 2;
+            }
         } else if (this.stage == STAGE_EXITING_TOP && !this.leftFoot.isMoving() && !this.rightFoot.isMoving()) {
-            // 登顶过渡时，哪只脚落在后面就自然迈上山顶平台
-            double lDist = this.leftFoot.curPos.distanceTo(updatedPos);
-            double rDist = this.rightFoot.curPos.distanceTo(updatedPos);
-            double footStepTrig = Math.max(1.2D, scale * 0.28D);
-            if (lDist > footStepTrig || rDist > footStepTrig) {
-                boolean moveLeft = lDist >= rDist;
-                double footLat = Mth.clamp(scale * 0.14D, 0.4D, 6.2D) * (moveLeft ? 1.0D : -1.0D);
-                double fx = updatedPos.x + forward.x * (scale * 0.18D) + leftDir.x * footLat;
-                double fz = updatedPos.z + forward.z * (scale * 0.18D) + leftDir.z * footLat;
-                double fy = GiantessMacroLocomotion.sampleFootSurfaceY(level, fx, fz, updatedPos.y, scale);
-                (moveLeft ? this.leftFoot : this.rightFoot).startReach(new Vec3(fx, fy, fz));
+            // 登顶过渡时，哪只脚水平落在后面就立刻自然迈上山顶平台（避免只看 3D 距离导致误判延迟）
+            double lLag = computeFootLag(updatedPos, this.leftFoot.curPos, forward);
+            double rLag = computeFootLag(updatedPos, this.rightFoot.curPos, forward);
+            double footStepTrig = Math.max(0.9D, scale * EXIT_FOOT_STEP_TRIG_RATIO);
+            if (lLag > footStepTrig || rLag > footStepTrig) {
+                boolean moveLeft = lLag >= rLag;
+                LimbAnchor foot = moveLeft ? this.leftFoot : this.rightFoot;
+                Vec3 footTarget = sampleFlatFootFallback(level, updatedPos, forward, leftDir, scale, moveLeft, foot.curPos);
+                foot.startReach(footTarget);
             }
         }
 
@@ -605,43 +655,76 @@ public class GiantessClimbController {
 
     /**
      * 反应式四肢换点调度：根据四肢相对移动中躯干的真实拉伸/滞后程度，自动挑选最迫切的 1 条肢体换抓或换踩！
+     * 当任一脚水平滞后明显时优先把脚收上来（允许同高/微低岩阶与前方地面兜底），杜绝上半身平移而双脚锁死拉斜。
      */
-    private void scheduleNextReactiveLimbMove(Level level, Vec3 pos, float scale, boolean wantsClimbUp) {
-        // 1. 若有手尚未抓上岩壁（起攀初期），最高优先级立刻把另一只手也抓稳
+    private boolean scheduleNextReactiveLimbMove(Level level, Vec3 pos, Vec3 forward, Vec3 leftDir,
+                                                 float scale, boolean wantsClimbUp) {
+        double leftFootLag = computeFootLag(pos, this.leftFoot.curPos, forward);
+        double rightFootLag = computeFootLag(pos, this.rightFoot.curPos, forward);
+        double recoverTrig = scale * FOOT_RECOVERY_TRIGGER_RATIO;
+
+        // 0. 最高优先级防拉斜：若任一脚已明显滞后在身体后方（即便已停步），立刻优先收脚踩实！
+        if ((leftFootLag > recoverTrig && this.leftFoot.cooldownTicks == 0)
+                || (rightFootLag > recoverTrig && this.rightFoot.cooldownTicks == 0)) {
+            boolean pickLeft;
+            if (leftFootLag > recoverTrig && this.leftFoot.cooldownTicks == 0
+                    && rightFootLag > recoverTrig && this.rightFoot.cooldownTicks == 0) {
+                pickLeft = leftFootLag >= rightFootLag;
+            } else {
+                pickLeft = leftFootLag > recoverTrig && this.leftFoot.cooldownTicks == 0;
+            }
+            if (this.tryScheduleFootAdvance(level, pos, forward, leftDir, scale, pickLeft, true)) {
+                return true;
+            }
+            boolean otherLeft = !pickLeft;
+            double otherLag = otherLeft ? leftFootLag : rightFootLag;
+            LimbAnchor otherFoot = otherLeft ? this.leftFoot : this.rightFoot;
+            if (otherLag > recoverTrig && otherFoot.cooldownTicks == 0
+                    && this.tryScheduleFootAdvance(level, pos, forward, leftDir, scale, otherLeft, true)) {
+                return true;
+            }
+        }
+
+        // 1. 若有手尚未抓上岩壁（起攀初期或拉脱离岩失锚），尽快把该手重新扣稳
         if (!this.leftHand.anchored && this.leftHand.cooldownTicks == 0) {
-            Vec3 hold = this.sampleHandTarget(level, pos, scale, true);
+            Vec3 hold = this.sampleHandTarget(level, pos, scale, true, true);
             if (hold != null) {
                 this.leftHand.startReach(hold);
                 this.lastMovedWasHand = true;
                 this.lastMovedHandLeft = true;
-                return;
+                return true;
             }
         }
         if (!this.rightHand.anchored && this.rightHand.cooldownTicks == 0) {
-            Vec3 hold = this.sampleHandTarget(level, pos, scale, false);
+            Vec3 hold = this.sampleHandTarget(level, pos, scale, false, true);
             if (hold != null) {
                 this.rightHand.startReach(hold);
                 this.lastMovedWasHand = true;
                 this.lastMovedHandLeft = false;
-                return;
+                return true;
             }
         }
 
         if (!wantsClimbUp) {
-            return;
+            return false;
         }
 
         // 2. 评估四肢各自的“滞后紧迫度”：
-        //    - 手落后到肩/胸以下（cur.y < pos.y + scale * 1.12）或距躯干过远 -> 需换手抓更高
-        //    - 脚落后到脚踝以下（cur.y < pos.y + scale * 0.04）或落后另一只脚太多 -> 需抬腿踩更高
-        double leftHandUrgency = computeHandUrgency(this.leftHand, pos, scale, this.rightHand, !this.lastMovedWasHand, !this.lastMovedHandLeft);
-        double rightHandUrgency = computeHandUrgency(this.rightHand, pos, scale, this.leftHand, !this.lastMovedWasHand, this.lastMovedHandLeft);
-        double leftFootUrgency = computeFootUrgency(this.leftFoot, pos, scale, this.rightFoot, this.lastMovedWasHand, !this.lastMovedFootLeft);
-        double rightFootUrgency = computeFootUrgency(this.rightFoot, pos, scale, this.leftFoot, this.lastMovedWasHand, this.lastMovedFootLeft);
+        //    - 手落后到肩/胸以下（cur.y < pos.y + scale * 1.18）或距躯干过远 -> 需换手抓更高或更靠前
+        //    - 脚落后到脚踝以下（cur.y < pos.y + scale * 0.08）或水平落后 -> 需抬腿换踩更高或更靠前
+        double leftHandUrgency = computeHandUrgency(this.leftHand, pos, forward, scale, this.rightHand,
+                !this.lastMovedWasHand, !this.lastMovedHandLeft);
+        double rightHandUrgency = computeHandUrgency(this.rightHand, pos, forward, scale, this.leftHand,
+                !this.lastMovedWasHand, this.lastMovedHandLeft);
+        double leftFootUrgency = computeFootUrgency(this.leftFoot, pos, forward, scale, this.rightFoot,
+                this.lastMovedWasHand, !this.lastMovedFootLeft);
+        double rightFootUrgency = computeFootUrgency(this.rightFoot, pos, forward, scale, this.leftFoot,
+                this.lastMovedWasHand, this.lastMovedFootLeft);
 
         // 按紧迫度依次尝试，保证若首选肢体前方暂时无合适岩点，次选肢体立刻顶上不卡顿
         int[] order = sortFourByScore(leftHandUrgency, rightHandUrgency, leftFootUrgency, rightFootUrgency);
         double[] scores = {leftHandUrgency, rightHandUrgency, leftFootUrgency, rightFootUrgency};
+        double minStepAdvance = Math.max(0.45D, scale * 0.06D);
 
         for (int idx : order) {
             if (scores[idx] <= 0.0D) {
@@ -649,59 +732,93 @@ public class GiantessClimbController {
             }
             switch (idx) {
                 case 0 -> {
-                    Vec3 hold = this.sampleHandTarget(level, pos, scale, true);
-                    if (hold != null && hold.y > this.leftHand.curPos.y + Math.max(0.8D, scale * 0.08D)) {
+                    boolean allowFlat = isLimbBehindBody(pos, this.leftHand.curPos, forward, scale * HAND_FLAT_REGRIP_RATIO);
+                    Vec3 hold = this.sampleHandTarget(level, pos, scale, true, allowFlat);
+                    if (hold != null && isHandTargetProgress(this.leftHand.curPos, hold, forward, scale, allowFlat, minStepAdvance)) {
                         this.leftHand.startReach(hold);
                         this.lastMovedWasHand = true;
                         this.lastMovedHandLeft = true;
-                        return;
+                        return true;
                     }
                 }
                 case 1 -> {
-                    Vec3 hold = this.sampleHandTarget(level, pos, scale, false);
-                    if (hold != null && hold.y > this.rightHand.curPos.y + Math.max(0.8D, scale * 0.08D)) {
+                    boolean allowFlat = isLimbBehindBody(pos, this.rightHand.curPos, forward, scale * HAND_FLAT_REGRIP_RATIO);
+                    Vec3 hold = this.sampleHandTarget(level, pos, scale, false, allowFlat);
+                    if (hold != null && isHandTargetProgress(this.rightHand.curPos, hold, forward, scale, allowFlat, minStepAdvance)) {
                         this.rightHand.startReach(hold);
                         this.lastMovedWasHand = true;
                         this.lastMovedHandLeft = false;
-                        return;
+                        return true;
                     }
                 }
                 case 2 -> {
-                    Vec3 hold = this.sampleFootTarget(level, pos, scale, true);
-                    if (hold != null && hold.y > this.leftFoot.curPos.y + Math.max(0.6D, scale * 0.06D)) {
-                        this.leftFoot.startReach(hold);
-                        this.lastMovedWasHand = false;
-                        this.lastMovedFootLeft = true;
-                        return;
+                    boolean allowFlat = leftFootLag > scale * (FOOT_RECOVERY_TRIGGER_RATIO * 0.78D);
+                    if (this.tryScheduleFootAdvance(level, pos, forward, leftDir, scale, true, allowFlat)) {
+                        return true;
                     }
                 }
                 case 3 -> {
-                    Vec3 hold = this.sampleFootTarget(level, pos, scale, false);
-                    if (hold != null && hold.y > this.rightFoot.curPos.y + Math.max(0.6D, scale * 0.06D)) {
-                        this.rightFoot.startReach(hold);
-                        this.lastMovedWasHand = false;
-                        this.lastMovedFootLeft = false;
-                        return;
+                    boolean allowFlat = rightFootLag > scale * (FOOT_RECOVERY_TRIGGER_RATIO * 0.78D);
+                    if (this.tryScheduleFootAdvance(level, pos, forward, leftDir, scale, false, allowFlat)) {
+                        return true;
                     }
                 }
             }
         }
+        return false;
     }
 
-    private static double computeHandUrgency(LimbAnchor hand, Vec3 pos, float scale, LimbAnchor otherHand,
+    private boolean tryScheduleFootAdvance(Level level, Vec3 pos, Vec3 forward, Vec3 leftDir,
+                                           float scale, boolean isLeft, boolean allowFlatStep) {
+        LimbAnchor foot = isLeft ? this.leftFoot : this.rightFoot;
+        double minHigher = Math.max(0.6D, scale * 0.06D);
+        double minAdvance = Math.max(0.45D, scale * 0.06D);
+
+        Vec3 hold = this.sampleFootTarget(level, pos, scale, isLeft, allowFlatStep);
+        if (hold != null) {
+            double forwardGain = computeForwardGain(foot.curPos, hold, forward);
+            boolean higherEnough = hold.y > foot.curPos.y + minHigher;
+            boolean flatForwardEnough = allowFlatStep && forwardGain > minAdvance && hold.y >= foot.curPos.y - scale * 0.25D;
+            if (higherEnough || flatForwardEnough) {
+                foot.startReach(hold);
+                this.lastMovedWasHand = false;
+                this.lastMovedFootLeft = isLeft;
+                return true;
+            }
+        }
+
+        // 若因水平前移/缓坡台地导致常规岩点搜索失败，启用前方地面兜底采样确保滞后脚能迈上来
+        if (allowFlatStep) {
+            Vec3 fallback = sampleFlatFootFallback(level, pos, forward, leftDir, scale, isLeft, foot.curPos);
+            double fallbackGain = computeForwardGain(foot.curPos, fallback, forward);
+            if (fallbackGain > minAdvance || fallback.y > foot.curPos.y + minHigher) {
+                foot.startReach(fallback);
+                this.lastMovedWasHand = false;
+                this.lastMovedFootLeft = isLeft;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static double computeHandUrgency(LimbAnchor hand, Vec3 pos, Vec3 forward, float scale, LimbAnchor otherHand,
                                              boolean preferHandTurn, boolean preferThisSide) {
         if (hand.cooldownTicks > 0) {
             return -1.0D;
         }
         double relY = (hand.curPos.y - pos.y) / scale;
-        double horizDist = Math.hypot(hand.curPos.x - pos.x, hand.curPos.z - pos.z) / scale;
-        // 手低于胸部 (relY < 1.18) 或拉得过远时触发换手
+        double horizDist = computeHorizDist(hand.curPos, pos) / scale;
+        double behindNorm = computeBehindDist(pos, hand.curPos, forward) / scale;
+        // 手低于胸部 (relY < 1.18) 或拉得过远/甩在身后时触发换手
         double urgency = 0.0D;
         if (relY < 1.18D) {
             urgency += (1.18D - relY) * 140.0D;
         }
         if (horizDist > 0.72D) {
             urgency += (horizDist - 0.72D) * 110.0D;
+        }
+        if (behindNorm > HAND_FLAT_REGRIP_RATIO) {
+            urgency += (behindNorm - HAND_FLAT_REGRIP_RATIO) * 140.0D;
         }
         if (otherHand.anchored && otherHand.curPos.y > hand.curPos.y + scale * 0.14D) {
             urgency += 24.0D;
@@ -718,20 +835,24 @@ public class GiantessClimbController {
         return urgency;
     }
 
-    private static double computeFootUrgency(LimbAnchor foot, Vec3 pos, float scale, LimbAnchor otherFoot,
+    private static double computeFootUrgency(LimbAnchor foot, Vec3 pos, Vec3 forward, float scale, LimbAnchor otherFoot,
                                              boolean preferFootTurn, boolean preferThisSide) {
         if (foot.cooldownTicks > 0) {
             return -1.0D;
         }
         double relY = (foot.curPos.y - pos.y) / scale;
-        double horizDist = Math.hypot(foot.curPos.x - pos.x, foot.curPos.z - pos.z) / scale;
-        // 脚低于当前身体基准面 (relY < 0.06) 或水平落后时触发抬腿换踩更高岩阶
+        double horizDist = computeHorizDist(foot.curPos, pos) / scale;
+        double lagNorm = computeFootLag(pos, foot.curPos, forward) / scale;
+        // 脚低于当前身体基准面 (relY < 0.08) 或水平落后时触发抬腿换踩更高/更靠前岩阶
         double urgency = 0.0D;
         if (relY < 0.08D) {
             urgency += (0.08D - relY) * 165.0D;
         }
-        if (horizDist > 0.62D) {
-            urgency += (horizDist - 0.62D) * 105.0D;
+        if (lagNorm > FOOT_RECOVERY_TRIGGER_RATIO * 0.85D) {
+            urgency += (lagNorm - FOOT_RECOVERY_TRIGGER_RATIO * 0.85D) * 180.0D;
+        }
+        if (horizDist > 0.48D) {
+            urgency += (horizDist - 0.48D) * 115.0D;
         }
         if (otherFoot.anchored && otherFoot.curPos.y > foot.curPos.y + scale * 0.14D) {
             urgency += 28.0D;
@@ -764,27 +885,106 @@ public class GiantessClimbController {
     }
 
     @Nullable
-    private Vec3 sampleHandTarget(Level level, Vec3 pos, float scale, boolean isLeft) {
+    private Vec3 sampleHandTarget(Level level, Vec3 pos, float scale, boolean isLeft, boolean allowFlatRegrip) {
         LimbAnchor cur = isLeft ? this.leftHand : this.rightHand;
-        double minHY = Math.max(pos.y + scale * 0.92D, cur.anchored ? cur.curPos.y + scale * 0.12D : pos.y + scale * 0.65D);
+        double minHY = allowFlatRegrip
+                ? pos.y + scale * 0.72D
+                : Math.max(pos.y + scale * 0.92D, cur.anchored ? cur.curPos.y + scale * 0.12D : pos.y + scale * 0.65D);
         double maxHY = pos.y + scale * 1.94D;
         double idealHY = Mth.clamp(pos.y + scale * 1.56D, minHY, maxHY);
         return findRockHold(level, pos, this.climbYaw, scale, isLeft, minHY, maxHY, idealHY, true);
     }
 
     @Nullable
-    private Vec3 sampleFootTarget(Level level, Vec3 pos, float scale, boolean isLeft) {
+    private Vec3 sampleFootTarget(Level level, Vec3 pos, float scale, boolean isLeft, boolean allowFlatStep) {
         LimbAnchor cur = isLeft ? this.leftFoot : this.rightFoot;
         double lowHandY = Math.min(
                 this.leftHand.anchored ? this.leftHand.curPos.y : pos.y + scale * 1.2D,
                 this.rightHand.anchored ? this.rightHand.curPos.y : pos.y + scale * 1.2D);
-        double minFY = Math.max(pos.y + scale * 0.10D, cur.curPos.y + Math.max(0.8D, scale * 0.10D));
+        double minFY = allowFlatStep
+                ? Math.min(pos.y - scale * 0.15D, cur.curPos.y - scale * 0.10D)
+                : Math.max(pos.y + scale * 0.10D, cur.curPos.y + Math.max(0.8D, scale * 0.10D));
         double maxFY = Math.min(pos.y + scale * 0.68D, lowHandY - scale * 0.28D);
         if (maxFY < minFY) {
             maxFY = minFY + Math.max(1.5D, scale * 0.16D);
         }
-        double idealFY = Mth.lerp(0.65D, minFY, maxFY);
+        double idealFY = allowFlatStep
+                ? Mth.clamp(pos.y + scale * 0.08D, minFY, maxFY)
+                : Mth.lerp(0.65D, minFY, maxFY);
         return findRockHold(level, pos, this.climbYaw, scale, isLeft, minFY, maxFY, idealFY, false);
+    }
+
+    private static Vec3 sampleFlatFootFallback(Level level, Vec3 bodyPos, Vec3 forward, Vec3 leftDir,
+                                               float scale, boolean isLeft, Vec3 currentFootPos) {
+        double footLat = Mth.clamp(scale * 0.14D, 0.4D, 6.2D) * (isLeft ? 1.0D : -1.0D);
+        double fx = bodyPos.x + forward.x * (scale * 0.16D) + leftDir.x * footLat;
+        double fz = bodyPos.z + forward.z * (scale * 0.16D) + leftDir.z * footLat;
+        double fy = GiantessMacroLocomotion.sampleFootSurfaceY(level, fx, fz, bodyPos.y, scale);
+        // 避免前方是悬崖边缘时把脚直接垂到极深处
+        double minSafeY = Math.min(bodyPos.y, currentFootPos.y) - scale * 0.25D;
+        if (fy < minSafeY) {
+            fy = Math.max(bodyPos.y - scale * 0.08D, minSafeY);
+        }
+        return new Vec3(fx, fy, fz);
+    }
+
+    private static boolean hasValidHandAnchor(Level level, LimbAnchor hand, Vec3 bodyPos,
+                                              Vec3 forward, float scale, int activeTicks) {
+        if (!hasSolidRockNear(level, hand.curPos, scale)) {
+            return false;
+        }
+        if (activeTicks <= 12) {
+            return true;
+        }
+        double horizDist = computeHorizDist(hand.curPos, bodyPos);
+        double behind = computeBehindDist(bodyPos, hand.curPos, forward);
+        return horizDist <= scale * HAND_MAX_HORIZ_RATIO
+                && behind <= scale * HAND_MAX_BEHIND_RATIO
+                && hand.curPos.y >= bodyPos.y + scale * HAND_MIN_REL_Y_RATIO;
+    }
+
+    private static boolean isHandTargetProgress(Vec3 curPos, Vec3 candidate, Vec3 forward,
+                                                float scale, boolean allowFlatRegrip, double minForwardGain) {
+        if (candidate.y > curPos.y + Math.max(0.8D, scale * 0.08D)) {
+            return true;
+        }
+        return allowFlatRegrip
+                && computeForwardGain(curPos, candidate, forward) > minForwardGain
+                && candidate.y >= curPos.y - scale * 0.25D;
+    }
+
+    private static double computeHorizDist(Vec3 a, Vec3 b) {
+        return Math.hypot(a.x - b.x, a.z - b.z);
+    }
+
+    private static double computeBehindDist(Vec3 bodyPos, Vec3 limbPos, Vec3 forward) {
+        return (bodyPos.x - limbPos.x) * forward.x + (bodyPos.z - limbPos.z) * forward.z;
+    }
+
+    private static double computeForwardGain(Vec3 from, Vec3 to, Vec3 forward) {
+        return (to.x - from.x) * forward.x + (to.z - from.z) * forward.z;
+    }
+
+    private static double computeFootLag(Vec3 bodyPos, Vec3 footPos, Vec3 forward) {
+        double behind = computeBehindDist(bodyPos, footPos, forward);
+        double horizDist = computeHorizDist(bodyPos, footPos);
+        return Math.max(behind, horizDist * 0.85D);
+    }
+
+    private static boolean isLimbBehindBody(Vec3 bodyPos, Vec3 limbPos, Vec3 forward, double threshold) {
+        return computeBehindDist(bodyPos, limbPos, forward) > threshold
+                || computeHorizDist(bodyPos, limbPos) > threshold * 1.65D;
+    }
+
+    private static double computeLagSpeedFactor(double lag, double slowStart, double hardStop, double minFactor) {
+        if (lag <= slowStart) {
+            return 1.0D;
+        }
+        if (lag >= hardStop) {
+            return minFactor;
+        }
+        double ratio = (lag - slowStart) / Math.max(1.0E-4D, hardStop - slowStart);
+        return Mth.lerp(ratio, 1.0D, minFactor);
     }
 
     private ClimbFrame buildExitFrame(GiantessDummyEntity entity, boolean finished) {
