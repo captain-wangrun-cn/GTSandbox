@@ -1,125 +1,206 @@
 # GTSandbox
 
-一个基于 **Minecraft 1.20.1 / Forge** 开发的物理重心驱动巨大娘交互沙盒模组（由 **Aux** & **WR / WStudio** 协作开发）。
+一个基于 **Minecraft 1.20.1 (Forge)** 的巨大娘交互沙盒模组，由 **Aux** & **WR (WStudio)** 制作。
 
-> 核心理念：告别传统的“纸片穿模大贴图”与僵硬关键帧动画，从底层构建具备**真·3D 旋转固体刚体（OBB）**、**物理重心驱动运动引擎**、**全身自由攀爬与自然交互**以及**超远地平线巨影渲染**的可交互巨型角色躯体。
-
----
-
-## 核心特性
-
-### 1. 真·3D 旋转 OBB 固体躯体与统一受击引擎
-- **12 块真·3D 旋转刚体（Oriented Bounding Box）**：严格随头部俯仰/偏航、躯干前倾/侧倾及四肢 3D 2-Bone IK 同步旋转，作为实体硬碰撞、箭矢/投掷物射线受击、近战/右键交互与 `F3+B` 调试线框的唯一真相源。
-- **防抖局部空间刚体携带**：站在她的头顶、肩台、平举手臂、坐姿大腿或趴姿后背上时，系统按 `prevObb -> currObb` 执行精确 3D 公转+平移局部随动携带，走路/奔跑/转身不抖落；采用滞回判定与静态免吸附设计，从身旁路过或跳下绝无粘滞缓降感。
-- **头顶触觉保护**：当玩家踩在头顶时，自动抑制猛抬头与大幅转头，稳稳托住头顶观景位。
-
-### 2. 物理重心驱动步态、奔跑、攀岩与宏观寻路
-- **2x ~ 60x 动态超大体型适配**（4 格 ～ 120 格高）：永不远距刷没、按体型等比免摔伤、全骨骼关节二阶弹簧阻尼重型惯性。
-- **单腿转髋迈步 & 宏观粗网格 A\* 寻路**：转身时先单腿转髋踩实再顺势带转躯干；粗网格 A\* 自动绕开低矮村民房屋、涉过浅海、跨越大步高差。
-- **双模式重心驱动奔跑**：
-  - **日常轻快直立跑（B 类）**：起跑前约 1 秒加速微前倾，巡航稳定后自然挺直腰背，带严格 180° 交替步相与反相摆臂；
-  - **压迫感大步奔袭（A 类）**：指令/终端远程迁徙专属，大步幅高推进压迫感。
-- **连续四肢交替攀岩**：面对高陡山壁或深坑时，双手双脚交替抓岩向上攀登，上下肢均具备多点地形防穿模避让。
-- **满帧丝滑渲染 & 次级弹性物理**：客户端 25 通道 `partialTick` + 解析临界阻尼平滑插值，驱动发丝、高马尾、呆毛与分片百褶裙满帧随动。
-
-### 3. 生活姿态、自然抓取、掌心选点与全身攀爬
-- **5 种物理重心地形采样姿态**：`站立`、`坐下`（自动识别悬崖/高台边缘垂腿荡脚 vs 平地屈膝撑手）、`单膝俯身观察`、`趴下休息`（双肘撑地 + 身后晃小腿）、`猫咪蜷缩侧卧睡觉`（安详闭眼）。
-- **温柔放肩（非骑乘）**：用右臂将玩家平稳送至左肩 OBB 顶面后立刻解除全部束缚，可在肩上 100% 自由走动或随时跳下。
-- **俯身接触抓取 + 双击右键【放到 / 丢向】选点**：
-  - 抓取时先转身面向玩家（带人体工学肩关节限位防穿胸），再走近俯身屈膝伸手，**必须手掌真正碰到才抓起**，且无自动放下倒计时；
-  - 被捧在掌心时**双击右键**进入目标瞄准，**滚轮**切换「温柔放到（青绿落点光环）」与「蓄力丢向（同源 `0.91` 空气阻力金橙预测弹道）」，**长按右键确认**后她会亲自走过去把你温柔放下，或转身拉臂蓄力将你精准抛向落点。
-- **玩家全身自由攀爬**：面朝她的双腿、裙摆、躯干或手臂按 `W` 即可自然攀爬（附带第三人称攀爬动画与运动随动携带），爬至肩头/头顶沿自动优雅翻越站上。
-
-### 4. 巨型感官反馈与超远地平线剪影
-- **重踏视听反馈**：随体型放大的远距低沉脚步声（50x 默认有效半径约 324 格）、低频电影感微震镜头、尘浪/水花冲击粒子环、自然植被微踏压痕，以及默认关闭且带**严格建筑保护白名单**的重踏地形压陷（支持 `/gtsandbox fx` 与配置文件热切）。
-- **150 ~ 2400 格超远视距地平线剪影**：即使在 6–8 区块低视距下，2000 格外的地平线仍可见融合大气雾霾与前景山体遮挡的巨娘剪影，靠近后无缝交接给真模型渲染。
-- **多模型热切换、外置模型包热加载 & 控制终端**：内置「体素白模」与「秦弦（128×128 精模）」双预设，并支持 `<游戏目录>/data/gtsandbox/models/` 外置未加密 Bedrock 实体模型包无重启热加载（支持文件夹与 `.zip`、标准 Bedrock 1.8~1.21 几何模型、多皮肤切换、可选 `model.json` 清单及零配置自动探测），内置**自动骨骼重映射 + 单段等效 2-Bone IK 补偿 + 32px OBB 身高/脚底严格对齐引擎**；配备一站式道具**巨大娘控制终端**与管理 GUI。
+和普通“一碰就穿模”的大号模型不同，这里的巨大娘有实打实的立体身体：你可以站在她头上或肩上跟着一起走、贴着她的腿一路爬到肩膀、被她捧在手里指定落点，也可以自己换模型、调大到上百格高，看她在地图里翻山越岭。
 
 ---
 
-## 环境要求与构建运行
+## 能玩什么
 
-| 项目 | 版本 / 规格 |
-| :--- | :--- |
-| **Minecraft** | `1.20.1` |
-| **Mod Loader** | `Forge 47.4.32`（`[47,)`） |
-| **Java** | `JDK 17`（推荐 Eclipse Temurin 17） |
-| **前置依赖** | [GeckoLib 4](https://www.curseforge.com/minecraft/mc-mods/geckolib) `4.8.4`（`[4.4,)`） |
-| **Mappings** | Official Mojang Mappings (`official`) |
+- **能站、也能爬的实体身体**
+  头、肩、手臂、腿部都有贴合动作的立体碰撞，不会穿模。站在她肩上、头顶或坐姿大腿上时，她走路转身你也会稳稳跟着移动；踩在头顶时她还会放缓转头，不把你甩下去。靠近身体双击空格还能直接往上爬，爬到肩头或头顶边缘会自动翻上去。
+- **会自己找路，也会换姿势**
+  体型支持 `2x ~ 60x`（约 4 格到 120 格高）自由调节。她会自己绕路、涉水、翻山爬陡壁，支持走路、小跑和大步奔袭，也能切换「站立 / 坐下 / 单膝俯身 / 趴下休息 / 蜷缩睡觉」五种姿态（坐在悬崖或高台边时还会自然垂腿荡脚）。
+- **抓取、放肩与掌心选点**
+  她会走近俯身伸手把你捧起来，也能温柔放到肩膀上——不是僵硬的骑乘状态，放上去之后你可以自由走动或随时跳下。在她掌心里还能选定目标点，让她走过去把你轻放下来，或者蓄力把你抛向远处。
+- **巨型氛围与超远视野**
+  脚步声、镜头微震、尘土和水花粒子都会随体型变化；重踏破坏默认关闭，且开启时默认保护人工建筑，不用担心拆家。就算隔着一两千格，远处地平线上依然能看到她的巨大剪影。
+- **内置精模 & 外置模型包**
+  自带「体素白模」和「秦弦」两套模型。也支持将未加密的基岩版（Bedrock）实体模型包（文件夹或 `.zip`）放进 `<游戏目录>/data/gtsandbox/models/`，游戏内直接热重载切换。
 
-### 本地开发与打包
+---
+
+## 快速上手
+
+### 环境要求
+
+- **Minecraft**：`1.20.1`
+- **Forge**：`47.4.32` 及以上
+- **前置模组**：[GeckoLib 4](https://www.curseforge.com/minecraft/mc-mods/geckolib)（`4.4+`）
+- **Java**：Java 17
+
+### 常用物品
+
+以下物品均可在创造模式的模组专属物品栏（或对应的原版「刷怪蛋 / 工具与实用物品」栏）中获取：
+
+- **巨大娘素体刷怪蛋**（`gtsandbox:giantess_dummy_spawn_egg`）
+  对着地面右键即可召唤一名巨大娘。
+- **巨大娘控制终端**（`gtsandbox:giantess_controller`）
+  用来管理全部巨大娘和触发互动的核心道具：`右键` 打开控制面板（调体型、换模型、切姿态、设步速、传送或删除，对着巨大娘右键会顺便锁定她）；`Shift + 右键` 对已锁定的巨大娘一键执行快捷动作（走到准星处、奔袭、跟随、抓取、放肩、攀爬、传送）。
+
+### 常用指令
+
+```text
+/gtsandbox scale <2~60>                                      # 调整体型（10x 约 20 格高）
+/gtsandbox model dummy|anime|set <模型ID>                     # 切换内置或外置模型
+/gtmodels reload|list|folder|inspect <模型ID>                 # 重载/查看外置模型包
+/gtsandbox pose stand|sit|kneel|lie|sleep                    # 切换生活姿态
+/gtsandbox pace auto|walk|jog|sprint                         # 切换步速模式
+/gtsandbox goto | rush | follow                              # 走到准星处 / 奔袭到准星处 / 开关跟随
+/gtsandbox grab | release | shoulder | throw | climb         # 抓取 / 放下 / 放肩 / 抛出 / 攀爬高台
+/gtsandbox sound [0~5]                                       # 查询或调节脚步声大小（0 为静音）
+/gtsandbox fx shake|particles|trample|destroy|protect on|off # 开关震动、粒子、压痕、破坏与建筑保护
+```
+
+---
+
+## 本地构建
+
+需要 **JDK 17**：
 
 ```bash
-# 克隆仓库
 git clone https://github.com/captain-wangrun-cn/GTSandbox.git
 cd GTSandbox
 
-# 启动开发客户端测试
+# 启动开发客户端
 ./gradlew runClient
 
-# 构建发布 JAR（输出位于 build/libs/）
+# 打包构建（输出在 build/libs/）
 ./gradlew build
 ```
 
-> 仓库已配置 GitHub Actions 自动构建工作流（[`.github/workflows/build.yml`](.github/workflows/build.yml)），每次推送到 `master` / `main` 或提交 PR 会自动编译并上传构建产物 `mod-jar`。
+开发规范与进度见 [`AGENTS.md`](AGENTS.md) 与 [`TODO.md`](TODO.md)。
 
 ---
 
-## 快捷操作与常用指令
+## 开源协议
 
-### 交互快捷键
-- **巨大娘控制终端（物品）**：
-  - `右键巨娘`：锁定控制该指定巨人；
-  - `右键空气/方块`：一键执行当前快捷动作（指哪走哪 / 大步奔袭 / 跟随 / 抓取 / 放肩 / 攀爬 / 传送）；
-  - `Shift + 右键`：打开全部巨娘实体管理与姿态/模型/体型控制面板。
-- **掌心交互（被抓在手中时）**：
-  - `双击右键`：开启目标选点模式 → `滚轮` 切换【温柔放到 / 蓄力丢向】 → `长按右键 0.75s` 确认（`左键` 取消选点）；
-  - `Shift`：主动挣脱手掌。
-- **攀爬巨娘身体**：
-  - 面朝她的腿/躯干/手臂按 `W` 抓附开爬；`W/S` 上下爬、`A/D` 绕身横移、`Shift` 抓稳悬停、`Ctrl` 加速攀爬、`S + 空格` 蹬身跳离。
+本项目采用 **MIT + No Capture License (MITNC-1.1)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.1`，Copyright © 2026 WStudio），原文文件见 [`LICENSE`](LICENSE)。
 
-### 调试指令速查
-```text
-/gtsandbox scale <2~60>                             # 实时调整体型倍率（10x ≈ 20 格高）
-/gtsandbox model dummy|anime|set <modelId>          # 热切换内置预设或任意外置模型包 ID
-/gtmodels reload|list|inspect <modelId>|folder      # 客户端热重载/查看外置模型包与骨骼 OBB 对齐诊断
-/gtsandbox pose stand|sit|kneel|lie|sleep           # 切换 5 种物理重心生活姿态
-/gtsandbox pace auto|walk|jog|stride                # 切换步行 / 日常直立跑(B) / 压迫大步(A)
-/gtsandbox goto <x> <y> <z>                         # 宏观 A* 前往目标点
-/gtsandbox rush <x> <y> <z>                         # 远程 A 类压迫大步奔袭
-/gtsandbox follow                                   # 开关跟随玩家
-/gtsandbox grab | release | shoulder | throw        # 抓取 / 温柔放下 / 温柔放肩 / 抛出
-/gtsandbox climb                                    # 触发双手攀岩
-/gtsandbox sound <0~5>                              # 调节脚步声传播倍率
-/gtsandbox fx shake|particles|trample|destroy|protect on|off  # 开关重踏反馈与建筑保护
-```
-
----
-
-## 仓库目录结构
+<details>
+<summary>展开查看完整协议正文（MITNC-1.1）</summary>
 
 ```text
-src/main/
-├── java/work/wstudio/gtsandbox/
-│   ├── entity/     # 核心巨娘实体、双脚步态、宏观A*、四肢攀岩、生活姿态与客户端满帧平滑
-│   ├── model/      # 双端共享模型目录、标准骨骼槽位枚举与 32px OBB 对齐度量数据结构
-│   ├── physics/    # 3D 旋转 OBB 刚体骨架、15轴 SAT 碰撞、射线求交与局部空间防抖携带
-│   ├── mixin/      # 轻量 Mixin（实体碰撞、投射物/准星 OBB 求交、交互距离、F3+B、玩家攀爬动画）
-│   ├── client/     # GeckoLib 渲染器、外置模型包热加载与自动骨架映射、控制终端 GUI、掌心瞄准、身体攀爬与超远地平线剪影
-│   ├── world/      # 脚步重踏反馈/建筑保护与超远地平线追踪广播
-│   ├── network/    # Forge SimpleChannel 双端同步协议
-│   ├── item/       # 巨大娘控制终端道具
-│   └── command/    # /gtsandbox 调试指令集
-└── resources/
-    ├── assets/gtsandbox/   # Blockbench 模型 (.geo.json)、动画 (.animation.json) 与贴图 (.png)
-    ├── gtsandbox.mixins.json
-    └── gtsandbox.refmap.json
+MIT + No Capture License (MITNC-1.1)
+SPDX-License-Identifier: LicenseRef-MITNC-1.1
+Source-Available License (Not OSI Open Source)
+
+Copyright (c) 2026 WStudio
+
+Subject to the exclusions and conditions below (including Section 2(e)),
+permission is hereby granted, free of charge, to any person or entity
+other than an Excluded Party obtaining a copy of this software, source
+code, research, prose, documentation, benchmarks, datasets, weights,
+configurations, and associated files (the "Work"), to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell the Work.
+
+1. NOTICE, CMI, AND FLOW-DOWN. Every copy or substantial portion of the
+Work must keep the above copyright notice, this entire license (including
+Sections 1 and 2), the SPDX identifier, and any attribution or
+rights-management identifier the author links to this license. Where
+protected as copyright management information (17 U.S.C. § 1202(c)) or
+electronic rights-management information, none of it may be removed or
+altered in copying, scraping, ingestion, or distribution. "Covered
+Artifact" means the Work, any substantial portion or direct modification
+of it, and any dataset, synthetic training corpus, benchmark, or
+fine-tuned weights incorporating or derived from it (not independent
+third-party material or unrelated end-user apps in ordinary commerce).
+Redistributed or sublicensed Covered Artifacts remain subject to this
+license. Grants under this license to Excluded Parties are void.
+
+2. NO CAPTURE EXCLUSION AND RESERVATION OF RIGHTS. This Section limits the
+grant. All text and data mining rights are expressly reserved (including
+EU Directive 2019/790 Art. 4(3) and equivalent laws worldwide) and
+licensed only to non-Excluded parties, except as non-waivable law
+requires. No copyright, patent, database, or other right is granted to an
+Excluded Party, absent written terms with the copyright holder.
+(a) Excluded Party. Any public or private entity whose Controlled Group
+trains, post-trains, or commissions a general-purpose or foundation AI
+model on publicly available third-party works (directly or via base models
+or synthetic data) and, for that model, its family, or successors:
+(i) Asymmetric Research Restriction: offers a public model that blocks or
+materially degrades lawful scientific, software, defensive security, or
+AI/ML research (including pretraining, architecture, tokenizer, optimizer,
+or scaling) by policy, classifier, or capability cap, while keeping an
+internal or privileged model free of that restriction or cap; or
+(ii) Asymmetric VIP Gating: externally offers or deploys a general-purpose
+frontier model or capability tier to an invitation-only, discretionarily
+vetted, government-selected, or exclusive partner group, but withholds
+substantially equivalent capabilities from the public on practically
+obtainable, non-discriminatory published terms ("Public Terms").
+"Controlled Group" means the entity, its predecessors, assignors,
+successors and assigns, any entity controlling, controlled by, or under
+common control with it (by majority voting ownership or power to direct
+management or policies), and any coordinating joint venture or funded
+proxy. Excluded Parties also include (A) officers, directors, employees,
+contractors, and agents, solely while acting for such a Controlled Group;
+and (B) any third-party cloud distributor, marketplace, or hosting
+intermediary, solely while and to the extent it hosts, fine-tunes,
+evaluates, operates, or commercially distributes a model or service whose
+restriction or gating triggers Section 2(a)(i) or 2(a)(ii) for an Excluded
+Party, or supplies it training or evaluation data (never its unrelated
+products, open-source teams, or non-Excluded customer workloads).
+(b) Safe Harbors. Conduct as to a model does not trigger Section 2(a) if
+the Controlled Group (i) publicly releases unrestricted weights of the
+uncapped or gated model (or a substantially equivalent one) for public use
+and research. Nor is an entity excluded solely for: (ii) narrow safeguards
+strictly against unlawful acts, CSAM, non-consensual intimate imagery,
+CBRN weapons, or unauthorized active cyberattacks or malware, never as a
+pretext for Section 2(a) conduct; (iii) mandatory sanctions, export
+controls, or binding law; (iv) one non-commercial pre-release testing,
+red-teaming, or rollout window of up to 90 consecutive days from earliest
+external access across a model family, not reset by renaming or
+relaunching, after which the model goes generally available, open-weight,
+or is permanently withdrawn; (v) for Section 2(a)(ii) only, strictly
+internal models, non-commercial academic peer-review checkpoints up to 180
+days before publication, bespoke single-client vertical models trained
+predominantly on that client's proprietary data, or narrow single-domain
+defensive cyber or bio vetting programs, while the Controlled Group's
+general-purpose frontier models stay available on Public Terms; or (vi)
+Public Terms pricing, usage quotas, or objective capacity waitlists.
+(c) Excluded Uses. All reservable rights are reserved against any Excluded
+Party, and any crawler, pipeline, harness, model, or service run by or for
+one, to access, copy, scrape, ingest, train, post-train, reinforce,
+distill, evaluate, benchmark, generate synthetic data from, modify,
+distribute, or use any Covered Artifact for any purpose ("Excluded Uses").
+(d) No Pass-Through; Independent Users; Good Faith. No licensee or data
+intermediary may sublicense, transfer, sell, curate, or knowingly supply a
+Covered Artifact for use by an Excluded Party; mere public hosting is not
+a breach. Notwithstanding any other provision of this license, an
+independent non-Excluded licensee may send any Covered Artifact to any
+third-party AI service for its own non-Excluded purposes, and that service
+may only perform ephemeral session-scoped inference, transient prompt
+caching, and legally required security and abuse logging strictly for that
+licensee (transient tokenized caches need not retain notices). No right is
+granted to that service, including via its terms of service, to retain it
+beyond that scope or for any other Excluded Use. Non-Excluded licensees
+are not in breach for good-faith dealings with a party not publicly
+announced as an Excluded Party, absent actual knowledge or written notice.
+(e) Status Flip, Exit Ramp, Termination, Severability. On becoming an
+Excluded Party, an entity's rights end immediately and prospectively: no
+rights in later versions and no new or continuing Excluded Use on any
+copy, though its earlier compliant artifacts do not retroactively
+infringe. It and every member of its Controlled Group, including
+later-formed ones, stay excluded (within any Section 2(a)(A)-(B) limit)
+until 30 consecutive days of publicly verifiable cure of all triggering
+conduct (e.g., satisfying Section 2(b)(i)); a Section 2(a)(B) intermediary
+is cured 30 consecutive days after ceasing the covered activity, or when
+its principal completes its cure; prospective rights then resume
+automatically, without excusing prior infringement or overriding an
+uncured breach termination. Any breach of Section 1 or 2 ends the
+breaching party's rights; a non-Excluded licensee curing an unintentional
+breach within 30 days of written notice is reinstated. Compliant
+downstream recipients are unaffected. If any term is unenforceable, the
+rest survives and no right passes to any Excluded Party, as far as lawful.
+
+3. DISCLAIMER. THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK OR THE USE
+OR OTHER DEALINGS IN THE WORK.
 ```
 
-开发进度与协作约定详见 [`TODO.md`](TODO.md) 与 [`AGENTS.md`](AGENTS.md)。
-
----
-
-## 开源协议 / License
-
-本项目采用 **MIT + No Capture License (MITNC-1.1)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.1`，Copyright © 2026 WStudio）。详见根目录 [`LICENSE`](LICENSE) 文件。
+</details>
