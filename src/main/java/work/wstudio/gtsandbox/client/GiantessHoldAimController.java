@@ -4,8 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -32,6 +30,8 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.gui.KeyHintHudCard;
+import work.wstudio.gtsandbox.client.gui.KeyHintHudCard.KeyHintRow;
 import work.wstudio.gtsandbox.client.gui.SilverKeyIcons;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessMacroLocomotion;
@@ -275,9 +275,6 @@ public final class GiantessHoldAimController {
         }
     }
 
-    private record KeyHintRow(Component key, Component desc) {
-    }
-
     /**
      * 被抓起来期间始终在屏幕右侧居中偏下展示清晰的半透明按键提示面板（不遮挡准星与快捷栏）。
      */
@@ -296,7 +293,6 @@ public final class GiantessHoldAimController {
         }
 
         int grabState = grabber.getGrabState();
-        Font font = mc.font;
         List<KeyHintRow> rows = new ArrayList<>();
         String title;
         int accentColor;
@@ -379,53 +375,16 @@ public final class GiantessHoldAimController {
             }
         }
 
-        // 计算面板自适应宽高（右对齐、位于快捷栏上方偏下，避免遮挡中央视野）
-        int keyColW = 0;
-        int descColW = 0;
-        for (KeyHintRow row : rows) {
-            keyColW = Math.max(keyColW, font.width(row.key()));
-            descColW = Math.max(descColW, font.width(row.desc()));
-        }
-        int contentW = Math.max(font.width(title), keyColW + 10 + descColW);
-        int padX = 7;
-        int padY = 6;
-        int lineH = 14; // Silver 鼠标图标高 14px，留足行高防止上下贴边或重叠
-        int boxW = contentW + padX * 2;
-        int boxH = padY * 2 + 13 + rows.size() * lineH + (showProgress ? 8 : 0);
-
-        int screenW = event.getWindow().getGuiScaledWidth();
-        int screenH = event.getWindow().getGuiScaledHeight();
-        int boxX = screenW - boxW - 10;
-        int boxY = Math.max(10, screenH - boxH - 36);
-
-        GuiGraphics graphics = event.getGuiGraphics();
-        // 半透明深色卡片 + 左侧彩色强调条
-        graphics.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0xB8141824);
-        graphics.renderOutline(boxX, boxY, boxW, boxH, 0x904F5D7A);
-        graphics.fill(boxX, boxY, boxX + 2, boxY + boxH, accentColor);
-
-        int textX = boxX + padX;
-        int textY = boxY + padY;
-        graphics.drawString(font, title, textX, textY, 0xFFFFFF);
-        textY += 13;
-
-        for (KeyHintRow row : rows) {
-            graphics.drawString(font, row.key(), textX, textY, 0xFFFFFF);
-            graphics.drawString(font, row.desc(), textX + keyColW + 10, textY, 0xE6E6E6);
-            textY += lineH;
-        }
-
-        if (showProgress) {
-            int barX = textX;
-            int barY = textY + 1;
-            int barW = boxW - padX * 2;
-            int barH = 5;
-            graphics.fill(barX, barY, barX + barW, barY + barH, 0xAA262E40);
-            int filledW = Math.round(barW * progress);
-            if (filledW > 0) {
-                graphics.fill(barX, barY, barX + filledW, barY + barH, accentColor);
-            }
-        }
+        KeyHintHudCard.render(
+                event.getGuiGraphics(),
+                event.getWindow().getGuiScaledWidth(),
+                event.getWindow().getGuiScaledHeight(),
+                title,
+                accentColor,
+                rows,
+                showProgress,
+                progress
+        );
     }
 
     @SubscribeEvent

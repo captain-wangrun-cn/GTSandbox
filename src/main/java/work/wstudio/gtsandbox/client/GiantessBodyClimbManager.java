@@ -1,8 +1,8 @@
 package work.wstudio.gtsandbox.client;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -10,12 +10,17 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.RenderGuiOverlayEvent;
+import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.gui.KeyHintHudCard;
+import work.wstudio.gtsandbox.client.gui.KeyHintHudCard.KeyHintRow;
+import work.wstudio.gtsandbox.client.gui.SilverKeyIcons;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.network.ModNetwork;
@@ -32,8 +37,8 @@ import java.util.List;
  *   <li>面向巨娘任意垂面/陡坡部位（小腿、大腿、衣摆、躯干、手臂、脸侧）贴近时显示提示，
  *       双击空格即可自然抓附开爬；从身旁路过不面向她时绝不误触吸附！</li>
  *   <li>支持在巨娘行走、转身、挥手、坐起等动态动作中通过 {@code prevObb -> currObb} 精确局部空间随动携带；</li>
- *   <li>操作直观：W 向上爬（低头看地时顺势向下）/ S 向下爬 / A·D 绕身横移 / Shift 抓稳停驻 /
- *       Ctrl(疾跑键) 加速攀爬 / S+空格 蹬墙跳离 / 爬至肩膀、头顶或手臂顶沿自动优雅翻越站上！</li>
+ *   <li>键位直观顺手：双击空格抓附起攀 / W 上爬（低头俯视时顺势下爬）· S 下爬 / A·D 绕身横移 /
+ *       Ctrl(疾跑键) 加速 / 空格 蹬身跳离（配 S 向后大跳）/ Shift 单按松手脱离；松开方向键自动稳稳停驻！</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
@@ -44,8 +49,6 @@ public final class GiantessBodyClimbManager {
     private static final double SURFACE_STANDOFF = 0.40D;
     private static final double LATCH_FACING_DOT = 0.40D;       // 面向表面最小点积（约 ±66°）
     private static final long DOUBLE_SPACE_WINDOW_MS = 420L;    // 双击空格开始攀爬时间窗
-    private static final long DOUBLE_SHIFT_WINDOW_MS = 420L;    // 双击 Shift 主动松手时间窗
-    private static final int HINT_REFRESH_TICKS = 20;           // 贴近提示刷新间隔（1 秒）
 
     private static boolean climbing = false;
     private static int climbedGiantessId = -1;
@@ -57,11 +60,10 @@ public final class GiantessBodyClimbManager {
     private static float lastSoundPhase = 0.0F;
     private static float climbSurfaceYaw = 0.0F;
     private static boolean prevShiftDown = false;
-    private static long lastShiftTapMs = 0L;
     private static boolean prevJumpDown = false;
     private static long lastJumpTapMs = 0L;
     private static boolean prevFlying = false;
-    private static int hintCooldownTicks = 0;
+    private static boolean showClimbPrompt = false;
 
     private GiantessBodyClimbManager() {
     }
@@ -77,12 +79,67 @@ public final class GiantessBodyClimbManager {
         climbedPartId = null;
         relatchCooldown = 0;
         prevShiftDown = false;
-        lastShiftTapMs = 0L;
         prevJumpDown = false;
         lastJumpTapMs = 0L;
         prevFlying = false;
-        hintCooldownTicks = 0;
+        showClimbPrompt = false;
         BodyClimbStateRegistry.clearClient();
+    }
+
+    /**
+     * 在屏幕右下角绘制统一风格的攀爬 HUD 提示卡片（贴近准备起攀 / 攀爬中键位）。
+     */
+    @SubscribeEvent
+    public static void onRenderClimbHudOverlay(RenderGuiOverlayEvent.Post event) {
+        if (event.getOverlay() != VanillaGuiOverlay.HOTBAR.type()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null || mc.screen != null || mc.options.hideGui) {
+            return;
+        }
+        if (!climbing && !showClimbPrompt) {
+            return;
+        }
+
+        int screenW = event.getWindow().getGuiScaledWidth();
+        int screenH = event.getWindow().getGuiScaledHeight();
+
+        if (!climbing) {
+            List<KeyHintRow> rows = List.of(new KeyHintRow(
+                    SilverKeyIcons.doubleTap(SilverKeyIcons.keyCapForMapping(mc.options.keyJump)),
+                    SilverKeyIcons.text("开始攀爬", ChatFormatting.WHITE)
+            ));
+            KeyHintHudCard.render(
+                    event.getGuiGraphics(), screenW, screenH,
+                    "§e● 可攀爬表面", 0xFFFFD866, rows, false, 0.0F);
+            return;
+        }
+
+        List<KeyHintRow> rows = List.of(
+                new KeyHintRow(
+                        SilverKeyIcons.pair(
+                                SilverKeyIcons.keyCapForMapping(mc.options.keyUp),
+                                SilverKeyIcons.keyCapForMapping(mc.options.keyDown)),
+                        SilverKeyIcons.text("上下攀爬", ChatFormatting.WHITE)),
+                new KeyHintRow(
+                        SilverKeyIcons.pair(
+                                SilverKeyIcons.keyCapForMapping(mc.options.keyLeft),
+                                SilverKeyIcons.keyCapForMapping(mc.options.keyRight)),
+                        SilverKeyIcons.text("绕身横移", ChatFormatting.WHITE)),
+                new KeyHintRow(
+                        SilverKeyIcons.keyCapForMapping(mc.options.keySprint),
+                        SilverKeyIcons.text("加速攀爬", ChatFormatting.WHITE)),
+                new KeyHintRow(
+                        SilverKeyIcons.keyCapForMapping(mc.options.keyJump),
+                        SilverKeyIcons.text("蹬身跳离", ChatFormatting.WHITE)),
+                new KeyHintRow(
+                        SilverKeyIcons.keyCapForMapping(mc.options.keyShift),
+                        SilverKeyIcons.text("松手脱离", ChatFormatting.WHITE))
+        );
+        KeyHintHudCard.render(
+                event.getGuiGraphics(), screenW, screenH,
+                "§b● 攀爬巨娘中", 0xFF38D9FF, rows, false, 0.0F);
     }
 
     @SubscribeEvent
@@ -98,9 +155,6 @@ public final class GiantessBodyClimbManager {
 
         if (relatchCooldown > 0) {
             relatchCooldown--;
-        }
-        if (hintCooldownTicks > 0) {
-            hintCooldownTicks--;
         }
 
         // 旁观、乘骑或正被巨娘抓握时，立刻退出攀爬
@@ -140,7 +194,7 @@ public final class GiantessBodyClimbManager {
     private static void resetJumpTapState(LocalPlayer player) {
         prevJumpDown = player.input.jumping;
         lastJumpTapMs = 0L;
-        hintCooldownTicks = 0;
+        showClimbPrompt = false;
     }
 
     private static boolean isHeldByAnyGiantess(Minecraft mc, LocalPlayer player) {
@@ -217,7 +271,7 @@ public final class GiantessBodyClimbManager {
         if (mc.screen != null || relatchCooldown > 0 || player.isShiftKeyDown()
                 || GiantessObbCollisionManager.isInAnyThrowGrace(player)) {
             prevJumpDown = player.input.jumping;
-            hintCooldownTicks = 0;
+            showClimbPrompt = false;
             return;
         }
 
@@ -241,15 +295,8 @@ public final class GiantessBodyClimbManager {
             }
         }
 
-        // 贴近且面向可攀爬表面时给出操作提示（只要提示出现，双击空格就能触发）
-        if (hit != null && facingSurface && !wasFlying && !player.getAbilities().flying) {
-            if (hintCooldownTicks <= 0) {
-                player.displayClientMessage(Component.literal("§e[攀爬] §f贴近时双击空格开始攀爬"), true);
-                hintCooldownTicks = HINT_REFRESH_TICKS;
-            }
-        } else {
-            hintCooldownTicks = 0;
-        }
+        // 贴近且面向可攀爬表面时显示右下角 GUI 提示卡片（只要提示出现，双击空格就能触发）
+        showClimbPrompt = hit != null && facingSurface && !wasFlying && !player.getAbilities().flying;
 
         if (!jumpEdge) {
             return;
@@ -276,7 +323,7 @@ public final class GiantessBodyClimbManager {
         }
 
         lastJumpTapMs = 0L;
-        hintCooldownTicks = 0;
+        showClimbPrompt = false;
         climbing = true;
         climbedGiantessId = hit.giantess().getId();
         climbedPartId = hit.box().partId;
@@ -289,10 +336,8 @@ public final class GiantessBodyClimbManager {
         player.fallDistance = 0.0F;
         player.playSound(GiantessModelCatalog.isSoftClothStyle(hit.giantess().getModelPreset())
                 ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP, 0.55F, 1.05F);
-        player.displayClientMessage(Component.literal(
-                "§b[攀爬巨娘中] §fW/S 上下 · A/D 绕身 · Shift 停驻 · 双击Shift 松手 · S+空格 蹬离 · Ctrl 加速"), true);
         prevShiftDown = player.isShiftKeyDown();
-        lastShiftTapMs = 0L;
+        prevJumpDown = player.input.jumping;
 
         syncClimbState(player, true);
     }
@@ -365,49 +410,44 @@ public final class GiantessBodyClimbManager {
             climbSurfaceYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
         }
 
-        // 3. 解析玩家攀爬输入（打开 GUI / 聊天框时保持抓稳停驻，不响应移动或跳离）
+        // 3. 解析玩家攀爬输入（松开方向键自动稳稳停驻；打开 GUI / 聊天框时暂停响应）
         boolean screenOpen = mc.screen != null;
         float fwd = screenOpen ? 0.0F : player.input.forwardImpulse;
         float left = screenOpen ? 0.0F : player.input.leftImpulse;
-        boolean jump = !screenOpen && player.input.jumping;
-        boolean sneak = !screenOpen && player.isShiftKeyDown();
+        boolean rawJump = player.input.jumping;
+        boolean jumpEdge = !screenOpen && rawJump && !prevJumpDown;
+        prevJumpDown = rawJump;
+        boolean rawSneak = player.isShiftKeyDown();
+        boolean shiftEdge = !screenOpen && rawSneak && !prevShiftDown;
+        prevShiftDown = rawSneak;
         boolean boost = !screenOpen && mc.options.keySprint.isDown();
 
-        // 双击 Shift：主动松手自由脱落
-        if (!screenOpen && sneak && !prevShiftDown) {
-            long now = System.currentTimeMillis();
-            if (now - lastShiftTapMs <= DOUBLE_SHIFT_WINDOW_MS) {
-                stopClimbing(player, 14);
-                player.playSound(SoundEvents.WOOL_STEP, 0.4F, 0.85F);
-                player.displayClientMessage(Component.literal("§7[攀爬巨娘] 已松手脱离"), true);
-                return;
-            }
-            lastShiftTapMs = now;
+        // 单按 Shift：立即松手脱离（与掌心挣脱键位统一，零双击误触）
+        if (shiftEdge) {
+            stopClimbing(player, 14);
+            player.playSound(SoundEvents.WOOL_STEP, 0.4F, 0.85F);
+            return;
         }
-        prevShiftDown = sneak;
 
-        // S + 空格：爽快蹬身跳离！
-        if (jump && fwd < -0.15F) {
-            Vec3 kickVel = new Vec3(horizNormal.x * 0.44D, 0.48D, horizNormal.z * 0.44D);
-            stopClimbing(player, 10);
+        // 单按空格：爽快蹬身跳离（配 S 向后大跳，中性或配 W 偏向上跳越棱）
+        if (jumpEdge) {
+            boolean kickBack = fwd < -0.15F;
+            double outPower = kickBack ? 0.52D : 0.36D;
+            double upPower = kickBack ? 0.46D : 0.54D;
+            Vec3 kickVel = new Vec3(horizNormal.x * outPower, upPower, horizNormal.z * outPower);
+            stopClimbing(player, 12);
             player.setDeltaMovement(kickVel);
             player.playSound(SoundEvents.PLAYER_ATTACK_NODAMAGE, 0.45F, 1.25F);
             return;
         }
 
-        // 垂直攀爬意图（W 上爬；低头俯视 > 52° 按 W 顺势下爬；S 下爬；空格快爬；Shift 无方向键稳稳停驻）
+        // 垂直攀爬意图（W 上爬；低头俯视 > 52° 按 W 顺势下爬；S 下爬；松开键自动停驻）
         double speed = boost ? 0.27D : 0.175D;
         double verticalMove = 0.0D;
         if (fwd > 0.05F) {
             verticalMove = (player.getXRot() > 52.0F ? -speed : speed) * fwd;
         } else if (fwd < -0.05F) {
             verticalMove = speed * fwd; // fwd < 0 -> 下爬
-        }
-        if (jump && !sneak) {
-            verticalMove = Math.max(verticalMove, boost ? 0.28D : 0.21D);
-        }
-        if (sneak && Math.abs(fwd) < 0.05F && Math.abs(left) < 0.05F && !jump) {
-            verticalMove = 0.0D;
         }
 
         // 绕身横移向量（相对面朝墙面的右方/左方）
@@ -751,7 +791,6 @@ public final class GiantessBodyClimbManager {
         climbedPartId = null;
         relatchCooldown = cooldownTicks;
         prevShiftDown = false;
-        lastShiftTapMs = 0L;
         resetJumpTapState(player);
         BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F);
     }
