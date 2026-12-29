@@ -177,6 +177,13 @@ public final class ModNetwork {
                 C2SSyncModelRigPacket::decode,
                 C2SSyncModelRigPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SCommandMoveToPosPacket.class,
+                C2SCommandMoveToPosPacket::encode,
+                C2SCommandMoveToPosPacket::decode,
+                C2SCommandMoveToPosPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 
     public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId, Vec3 launchPos, Vec3 launchVel) {
@@ -520,9 +527,6 @@ public final class ModNetwork {
                                     "§c" + tag + " 生存契约模式不支持快捷传送"), true);
                         } else {
                             GiantessControllerItem.setQuickMode(controller, mode);
-                            player.displayClientMessage(Component.literal(
-                                    "§b" + tag + " Shift+右键快捷模式已切换为："
-                                            + GiantessControllerItem.getQuickModeName(mode)), true);
                         }
                     } else {
                         player.displayClientMessage(Component.literal("§c" + tag + " 请先手持控制器后再切换快捷模式"), true);
@@ -536,9 +540,6 @@ public final class ModNetwork {
                 if (msg.actionId == ACTION_TOGGLE_THROW_FALL_DAMAGE) {
                     boolean nextState = !GiantessDummyEntity.enableThrowFallDamage;
                     Config.setThrowFallDamage(nextState);
-                    player.displayClientMessage(Component.literal(nextState
-                            ? "§c[创造终端] 投掷摔落伤害已开启（靠近预计落点范围时按当前高度结算）"
-                            : "§a[创造终端] 投掷摔落伤害已关闭（玩闹抛飞免摔）"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -588,14 +589,12 @@ public final class ModNetwork {
                         if (!controller.isEmpty()) {
                             GiantessControllerItem.setSelected(controller, target.getUUID(), label);
                         }
-                        player.displayClientMessage(Component.literal("§b" + tag + " 已锁定控制目标：" + label), true);
                     }
                     case ACTION_CLAIM_OWNER -> {
                         if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
                             player.displayClientMessage(Component.literal("§c[控制终端] 该实体已绑定其他主人（需 OP 权限转让）"), true);
                         } else {
                             target.setOwnerUuid(player.getUUID());
-                            player.displayClientMessage(Component.literal("§a[控制终端] 你已成为 " + label + " 的主人"), true);
                         }
                     }
                     case ACTION_SET_SCALE -> {
@@ -606,33 +605,20 @@ public final class ModNetwork {
                                     : String.format("巨人(%.0fx)", target.getGiantessScale());
                             GiantessControllerItem.setSelected(controller, target.getUUID(), updated);
                         }
-                        player.displayClientMessage(Component.literal(String.format(
-                                "§d[控制终端] 体型已设为 %.1fx（约 %d 格高）",
-                                target.getGiantessScale(), Math.round(target.getGiantessScale() * 2.0F))), true);
                     }
                     case ACTION_SET_SOUND -> {
                         target.setFootstepSoundScale(msg.floatValue);
-                        player.displayClientMessage(Component.literal(msg.floatValue <= 0.001F
-                                ? "§7[控制终端] 已静音该实体脚步声"
-                                : String.format("§a[控制终端] 脚步声倍率设为 %.1fx（传播半径约 %.0f 格）",
-                                target.getFootstepSoundScale(), target.getFootstepHearingRadiusBlocks())), true);
                     }
                     case ACTION_GOTO_LOOK -> {
                         HitResult hit = player.pick(600.0D, 0.0F, false);
                         Vec3 dest = hit.getLocation();
                         target.setCommandGotoTarget(dest);
-                        player.displayClientMessage(Component.literal(String.format(
-                                "§b[控制终端] %s 正在大步前往 (%.0f, %.0f, %.0f)", label, dest.x, dest.y, dest.z)), true);
                     }
                     case ACTION_TOGGLE_FOLLOW -> {
-                        boolean following = target.toggleFollowPlayer(player);
-                        player.displayClientMessage(Component.literal(following
-                                ? "§a[控制终端] " + label + " 已开启跟随"
-                                : "§7[控制终端] " + label + " 已关闭跟随"), true);
+                        target.toggleFollowPlayer(player);
                     }
                     case ACTION_STOP -> {
                         target.stopMovement();
-                        player.displayClientMessage(Component.literal("§e[控制终端] " + label + " 已停止移动"), true);
                     }
                     case ACTION_GRAB -> {
                         target.startGrabbing(player);
@@ -642,13 +628,12 @@ public final class ModNetwork {
                     }
                     case ACTION_THROW -> {
                         target.releaseImmediately(true);
-                        player.displayClientMessage(Component.literal("§b[控制终端] " + label + " 已将你抛出！"), true);
                     }
                     case ACTION_CLIMB -> {
                         boolean ok = target.tryStartMantleClimb(target.yBodyRot);
-                        player.displayClientMessage(Component.literal(ok
-                                ? "§6[控制终端] " + label + " 正在双手撑地爬上高台..."
-                                : "§7[控制终端] 周围未找到手臂可达的实心高地台沿"), true);
+                        if (!ok) {
+                            player.displayClientMessage(Component.literal("§7[控制终端] 周围未找到手臂可达的实心高地台沿"), true);
+                        }
                     }
                     case ACTION_TP_TO_PLAYER -> {
                         Vec3 look = Vec3.directionFromRotation(0.0F, player.getYRot());
@@ -656,7 +641,6 @@ public final class ModNetwork {
                         double tx = player.getX() + look.x * offset;
                         double tz = player.getZ() + look.z * offset;
                         target.teleportSafelyTo(tx, player.getY(), tz);
-                        player.displayClientMessage(Component.literal("§a[控制终端] 已将 " + label + " 传送到你前方"), true);
                     }
                     case ACTION_TP_PLAYER_TO_HER -> {
                         Vec3 front = Vec3.directionFromRotation(0.0F, target.yBodyRot);
@@ -665,7 +649,6 @@ public final class ModNetwork {
                         double py = target.getY() + target.getGiantessScale() * 0.85D;
                         double pz = target.getZ() + front.z * dist;
                         player.teleportTo(level, px, py, pz, player.getYRot(), player.getXRot());
-                        player.displayClientMessage(Component.literal("§b[控制终端] 已将你传送至 " + label + " 前方观察位"), true);
                     }
                     case ACTION_DELETE -> {
                         target.releaseImmediately(false);
@@ -673,36 +656,23 @@ public final class ModNetwork {
                         if (!controller.isEmpty() && target.getUUID().equals(GiantessControllerItem.getSelectedUuid(controller))) {
                             GiantessControllerItem.clearSelected(controller);
                         }
-                        player.displayClientMessage(Component.literal("§c[控制终端] 已删除实体：" + label), true);
                     }
                     case ACTION_SET_MODEL -> {
                         String preset = GiantessDummyEntity.getModelPresetByIndex(Math.round(msg.floatValue));
                         target.setModelPreset(preset);
-                        player.displayClientMessage(Component.literal(
-                                "§d[控制终端] " + label + " 模型外观已切换为："
-                                        + GiantessDummyEntity.getModelPresetDisplayName(preset)), true);
                     }
                     case ACTION_SET_PACE -> {
                         int pace = Math.round(msg.floatValue);
                         target.setPaceMode(pace);
-                        player.displayClientMessage(Component.literal(
-                                "§b[控制终端] " + label + " 步伐模式已切换为："
-                                        + GiantessDummyEntity.getPaceModeDisplayName(target.getPaceMode())), true);
                     }
                     case ACTION_RUSH_LOOK -> {
                         HitResult hit = player.pick(800.0D, 0.0F, false);
                         Vec3 dest = hit.getLocation();
                         target.setCommandRushTarget(dest);
-                        player.displayClientMessage(Component.literal(String.format(
-                                "§6[控制终端] %s 正在以压迫大步(A类)全力奔袭前往 (%.0f, %.0f, %.0f)",
-                                label, dest.x, dest.y, dest.z)), true);
                     }
                     case ACTION_SET_POSTURE -> {
                         int posture = Math.round(msg.floatValue);
                         target.setPosture(posture);
-                        player.displayClientMessage(Component.literal(
-                                "§d[控制终端] " + label + " 姿态已切换为："
-                                        + GiantessDummyEntity.getPostureDisplayName(target.getPosture())), true);
                     }
                     case ACTION_PLACE_SHOULDER -> {
                         target.startPlacingOnShoulder(player);
@@ -764,8 +734,6 @@ public final class ModNetwork {
                     if (!controller.isEmpty()) {
                         GiantessControllerItem.setSelected(controller, entry.uuid(), label);
                     }
-                    player.displayClientMessage(Component.literal(String.format(
-                            "§e%s 已选中未加载目标：%s（距 %.0fm）", tag, label, dist)), true);
                 }
                 case ACTION_TP_PLAYER_TO_HER -> {
                     Vec3 front = Vec3.directionFromRotation(0.0F, entry.bodyYawDeg());
@@ -774,8 +742,6 @@ public final class ModNetwork {
                     double py = entry.y() + entry.scale() * 0.85D;
                     double pz = entry.z() + front.z * offset;
                     player.teleportTo(level, px, py, pz, player.getYRot(), player.getXRot());
-                    player.displayClientMessage(Component.literal(
-                            "§b" + tag + " 已传送至未加载目标 " + label + " 附近（正在加载区块）"), true);
                 }
                 case ACTION_TP_TO_PLAYER -> {
                     GiantessDummyEntity loaded = GiantessRegistrySavedData.forceLoadAndResolve(level, entry);
@@ -791,8 +757,6 @@ public final class ModNetwork {
                                 player.getY(),
                                 player.getZ() + look.z * offset);
                         registry.record(loaded);
-                        player.displayClientMessage(Component.literal(
-                                "§a" + tag + " 已从远距区块取回并传送 " + label + " 到你前方"), true);
                     }
                 }
                 case ACTION_DELETE -> {
@@ -805,8 +769,6 @@ public final class ModNetwork {
                     if (!controller.isEmpty() && entry.uuid().equals(GiantessControllerItem.getSelectedUuid(controller))) {
                         GiantessControllerItem.clearSelected(controller);
                     }
-                    player.displayClientMessage(Component.literal(
-                            "§c" + tag + " 已删除远距记录与实体：" + label), true);
                 }
                 default -> {
                     String hint = survivalMode
@@ -850,43 +812,21 @@ public final class ModNetwork {
         private static boolean handleSandboxRuleAction(ServerPlayer player, int actionId,
                                                        float floatValue, boolean refreshGui) {
             if (actionId == ACTION_TOGGLE_VISION) {
-                boolean next = !GiantessVisionSystem.enabled;
-                Config.setVisionSystemEnabled(next);
-                player.displayClientMessage(Component.literal(next
-                        ? "§a[控制终端] 真实头骨视锥视觉已开启（需转头看到目标，支持 LOS 遮挡与短期记忆）"
-                        : "§7[控制终端] 真实视觉已关闭（回退原版全图雷达注视）"), true);
+                Config.setVisionSystemEnabled(!GiantessVisionSystem.enabled);
             } else if (actionId == ACTION_SET_AVOIDANCE_MODE) {
                 FootstepSafetyAvoidance.AvoidanceMode next =
                         FootstepSafetyAvoidance.AvoidanceMode.byId(Math.round(floatValue));
                 Config.setFootstepAvoidanceMode(next);
-                player.displayClientMessage(Component.literal(
-                        "§b[控制终端] 落脚避让模式已切换为：" + next.getDisplayName()
-                                + " §7（" + next.getDescription() + "）"), true);
             } else if (actionId == ACTION_SET_DESTRUCTION_LEVEL) {
                 GiantessDestructionEngine.DestructionLevel next =
                         GiantessDestructionEngine.DestructionLevel.byLevel(Math.round(floatValue));
                 Config.setDestructionLevel(next);
-                player.displayClientMessage(Component.literal(
-                        "§6[控制终端] 地形破坏等级已切换为：" + next.getDisplayName()
-                                + " §7（" + next.getDescription() + "）"), true);
             } else if (actionId == ACTION_TOGGLE_PROTECT_BUILDINGS) {
-                boolean next = !GiantessStompFeedback.protectBuildings;
-                Config.setProtectBuildings(next);
-                player.displayClientMessage(Component.literal(next
-                        ? "§a[控制终端] 人工建筑严格保护已开启（村庄与人造建筑不受破坏）"
-                        : "§c[控制终端] 人工建筑保护已关闭（崩塌/天崩地裂将拆毁沿途建筑！）"), true);
+                Config.setProtectBuildings(!GiantessStompFeedback.protectBuildings);
             } else if (actionId == ACTION_TOGGLE_FULL_BODY_DESTRUCTION) {
-                boolean next = !GiantessDestructionEngine.enableFullBodyDestruction;
-                Config.setFullBodyDestructionEnabled(next);
-                player.displayClientMessage(Component.literal(next
-                        ? "§6[控制终端] 全身破坏扩展已开启（全身 OBB 扫掠 / 姿态压痕 / 攀爬抓岩 / 高空重坠）"
-                        : "§7[控制终端] 全身破坏扩展已关闭（仅保留脚印破坏）"), true);
+                Config.setFullBodyDestructionEnabled(!GiantessDestructionEngine.enableFullBodyDestruction);
             } else if (actionId == ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL) {
-                boolean next = !GiantessDestructionEngine.directedStompFollowGlobal;
-                Config.setDirectedStompFollowGlobal(next);
-                player.displayClientMessage(Component.literal(next
-                        ? "§b[控制终端] 定点破坏已设为：沿用全局破坏等级与建筑保护"
-                        : "§c[控制终端] 定点破坏已设为：强力拆迁（明确下令重踏/连踩/掌拍时无视日常保护）"), true);
+                Config.setDirectedStompFollowGlobal(!GiantessDestructionEngine.directedStompFollowGlobal);
             } else {
                 return false;
             }
@@ -1153,12 +1093,6 @@ public final class ModNetwork {
                 if (msg.rigProportions != null) {
                     target.setRigProportions(msg.rigProportions);
                 }
-                String label = target.hasCustomName() && target.getCustomName() != null
-                        ? target.getCustomName().getString()
-                        : String.format("巨人(%.0fx)", target.getGiantessScale());
-                player.displayClientMessage(Component.literal(
-                        "§d[控制终端] " + label + " 模型已切换为："
-                                + GiantessDummyEntity.getModelPresetDisplayName(normalized)), true);
                 if (msg.refreshGui) {
                     sendGiantessListTo(player, false);
                 }
@@ -1203,6 +1137,86 @@ public final class ModNetwork {
                 String normalized = GiantessDummyEntity.normalizeModelPreset(msg.modelId);
                 if (normalized.equals(target.getModelPreset())) {
                     target.setRigProportions(msg.rigProportions);
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端在主面板点击「走到 / 奔袭」并选定世界坐标后发往服务端执行。
+     */
+    public record C2SCommandMoveToPosPacket(
+            UUID targetUuid,
+            boolean rush,
+            double x,
+            double y,
+            double z
+    ) {
+        public static void encode(C2SCommandMoveToPosPacket msg, FriendlyByteBuf buf) {
+            buf.writeUUID(msg.targetUuid);
+            buf.writeBoolean(msg.rush);
+            buf.writeDouble(msg.x);
+            buf.writeDouble(msg.y);
+            buf.writeDouble(msg.z);
+        }
+
+        public static C2SCommandMoveToPosPacket decode(FriendlyByteBuf buf) {
+            return new C2SCommandMoveToPosPacket(
+                    buf.readUUID(),
+                    buf.readBoolean(),
+                    buf.readDouble(),
+                    buf.readDouble(),
+                    buf.readDouble()
+            );
+        }
+
+        public static void handle(C2SCommandMoveToPosPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null
+                        || !Double.isFinite(msg.x)
+                        || !Double.isFinite(msg.y)
+                        || !Double.isFinite(msg.z)) {
+                    return;
+                }
+                ServerLevel level = player.serverLevel();
+                ItemStack controller = findHeldController(player);
+                boolean survivalMode = isSurvivalController(controller);
+                String tag = getControllerTag(survivalMode);
+
+                GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
+                if (target == null) {
+                    GiantessRegistrySavedData.Entry entry = GiantessRegistrySavedData.get(level).getEntry(msg.targetUuid);
+                    if (entry != null && (!survivalMode || entry.isOwner(player.getUUID()))) {
+                        double dist = Math.sqrt(
+                                (entry.x() - player.getX()) * (entry.x() - player.getX())
+                                        + (entry.y() - player.getY()) * (entry.y() - player.getY())
+                                        + (entry.z() - player.getZ()) * (entry.z() - player.getZ())
+                        );
+                        String label = entry.resolveDisplayName(1);
+                        String hint = survivalMode
+                                ? String.format("§e%s 伙伴 %s 位于未加载区块（距 %.0fm），靠近后即可互动", tag, label, dist)
+                                : String.format("§e%s %s 位于未加载区块（距 %.0fm），请先传送到她身边或将其传送过来", tag, label, dist);
+                        player.displayClientMessage(Component.literal(hint), true);
+                    } else {
+                        player.displayClientMessage(Component.literal("§c" + tag + " 指定的巨人实体不存在或已被移除"), true);
+                    }
+                    return;
+                }
+
+                if (survivalMode && !target.isOwner(player)) {
+                    player.displayClientMessage(Component.literal(
+                            "§c" + tag + " 你尚未与该实体建立契约，无法控制"), true);
+                    return;
+                }
+
+                Vec3 dest = new Vec3(msg.x, msg.y, msg.z);
+                if (msg.rush) {
+                    target.setCommandRushTarget(dest);
+                } else {
+                    target.setCommandGotoTarget(dest);
                 }
             });
             ctx.setPacketHandled(true);

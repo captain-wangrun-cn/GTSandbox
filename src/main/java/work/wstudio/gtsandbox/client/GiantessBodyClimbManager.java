@@ -72,6 +72,10 @@ public final class GiantessBodyClimbManager {
         return climbing;
     }
 
+    public static boolean isShowingHud() {
+        return climbing || showClimbPrompt;
+    }
+
     @SubscribeEvent
     public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         climbing = false;
@@ -99,6 +103,9 @@ public final class GiantessBodyClimbManager {
             return;
         }
         if (!climbing && !showClimbPrompt) {
+            return;
+        }
+        if (GiantessPointSelectController.isSelecting()) {
             return;
         }
 

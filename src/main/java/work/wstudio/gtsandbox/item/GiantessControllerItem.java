@@ -140,21 +140,14 @@ public class GiantessControllerItem extends Item {
                 HitResult hit = player.pick(240.0D, 0.0F, false);
                 Vec3 dest = hit.getLocation();
                 target.setCommandGotoTarget(dest);
-                player.displayClientMessage(Component.literal(String.format(
-                        "§b[快捷·前往] %s -> (%.0f, %.0f, %.0f)", label, dest.x, dest.y, dest.z)), true);
             }
             case MODE_RUSH -> {
                 HitResult hit = player.pick(320.0D, 0.0F, false);
                 Vec3 dest = hit.getLocation();
                 target.setCommandRushTarget(dest);
-                player.displayClientMessage(Component.literal(String.format(
-                        "§6[快捷·压迫大步奔袭] %s 全力奔向 (%.0f, %.0f, %.0f)", label, dest.x, dest.y, dest.z)), true);
             }
             case MODE_FOLLOW -> {
-                boolean following = target.toggleFollowPlayer(player);
-                player.displayClientMessage(Component.literal(following
-                        ? "§a[快捷·跟随] " + label + " 已开启跟随"
-                        : "§7[快捷·跟随] " + label + " 已关闭跟随"), true);
+                target.toggleFollowPlayer(player);
             }
             case MODE_GRAB -> {
                 int grabState = target.getGrabState();
@@ -169,16 +162,14 @@ public class GiantessControllerItem extends Item {
             }
             case MODE_CLIMB -> {
                 boolean ok = target.tryStartMantleClimb(target.yBodyRot);
-                player.displayClientMessage(Component.literal(ok
-                        ? "§6[快捷·攀爬] " + label + " 正在双手撑地爬上高台..."
-                        : "§7[快捷·攀爬] 周围未找到手臂可达的实心高地台沿"), true);
+                if (!ok) {
+                    player.displayClientMessage(Component.literal("§7[快捷·攀爬] 周围未找到手臂可达的实心高地台沿"), true);
+                }
             }
             case MODE_TP_LOOK -> {
                 HitResult hit = player.pick(240.0D, 0.0F, false);
                 Vec3 dest = hit.getLocation();
                 target.teleportSafelyTo(dest.x, dest.y, dest.z);
-                player.displayClientMessage(Component.literal(String.format(
-                        "§a[快捷·传送] 已将 %s 传送到 (%.0f, %.0f, %.0f)", label, dest.x, dest.y, dest.z)), true);
             }
             case MODE_STOMP -> issueDirectedAttackFromLook(
                     player, target, label, GiantessDirectedAttackController.MODE_STOMP_SINGLE, 260.0D);
@@ -203,16 +194,6 @@ public class GiantessControllerItem extends Item {
     ) {
         DirectedAimResult aim = raycastDirectedTarget(player, maxRange, giantess);
         giantess.startDirectedAttack(attackMode, aim.targetPos(), aim.targetEntity());
-        String modeName = GiantessDirectedAttackController.getModeDisplayName(attackMode);
-        if (aim.targetEntity() != null) {
-            String targetName = aim.targetEntity().getDisplayName().getString();
-            player.displayClientMessage(Component.literal(String.format(
-                    "§c[%s] %s 已锁定目标 %s！", modeName, label, targetName)), true);
-        } else {
-            Vec3 dest = aim.targetPos();
-            player.displayClientMessage(Component.literal(String.format(
-                    "§c[%s] %s 目标 -> (%.0f, %.0f, %.0f)", modeName, label, dest.x, dest.y, dest.z)), true);
-        }
     }
 
     /**
@@ -293,10 +274,9 @@ public class GiantessControllerItem extends Item {
             }
         } else {
             ModNetwork.sendGiantessListTo(player, true);
-            String tip = newlyClaimed && survival
-                    ? "§d" + tag + " 已与 " + label + " 建立契约！"
-                    : "§b" + tag + " 已锁定指定目标：" + label;
-            player.displayClientMessage(Component.literal(tip), true);
+            if (newlyClaimed && survival) {
+                player.displayClientMessage(Component.literal("§d" + tag + " 已与 " + label + " 建立契约！"), true);
+            }
         }
     }
 

@@ -2,11 +2,9 @@ package work.wstudio.gtsandbox.client.renderer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -14,9 +12,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
@@ -24,16 +20,11 @@ import org.joml.Matrix4f;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.GiantessHoldAimController;
-import work.wstudio.gtsandbox.client.gui.KeyHintHudCard;
-import work.wstudio.gtsandbox.client.gui.KeyHintHudCard.KeyHintRow;
-import work.wstudio.gtsandbox.client.gui.SilverKeyIcons;
+import work.wstudio.gtsandbox.client.GiantessPointSelectController;
 import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
-import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 
 /**
@@ -104,7 +95,7 @@ public final class GiantessStompPreviewRenderer {
         }
 
         // 2. 玩家手持控制器且快捷模式为重踏 / 连踩 / 掌拍时，实时渲染准星落点脚印/掌拍预览轮廓
-        if (mc.screen == null && !GiantessHoldAimController.isInAimMode()) {
+        if (mc.screen == null && !GiantessHoldAimController.isInAimMode() && !GiantessPointSelectController.isSelecting()) {
             ItemStack controller = findHeldController(mc.player);
             if (!controller.isEmpty()) {
                 int quickMode = GiantessControllerItem.getQuickMode(controller);
@@ -137,92 +128,6 @@ public final class GiantessStompPreviewRenderer {
             poseStack.popPose();
             buffers.endBatch(RenderType.debugQuads());
         }
-    }
-
-    /**
-     * 当玩家手持控制器且处于指哪踩哪快捷模式时，在屏幕右侧展示不遮挡视野的简洁按键提示卡。
-     */
-    @SubscribeEvent
-    public static void onRenderHudHint(RenderGuiOverlayEvent.Post event) {
-        if (event.getOverlay() != VanillaGuiOverlay.HOTBAR.type()) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || mc.screen != null || mc.options.hideGui) {
-            return;
-        }
-        if (GiantessHoldAimController.isInAimMode()
-                || BodyClimbStateRegistry.isClimbing(mc.player)
-                || isPlayerBeingGrabbed(mc)) {
-            return;
-        }
-
-        ItemStack controller = findHeldController(mc.player);
-        if (controller.isEmpty()) {
-            return;
-        }
-        int quickMode = GiantessControllerItem.getQuickMode(controller);
-        if (!GiantessControllerItem.isDirectedAttackQuickMode(quickMode)) {
-            return;
-        }
-        GiantessDummyEntity bound = resolvePreviewGiantess(mc, controller);
-        if (bound == null) {
-            return;
-        }
-
-        int attackMode = GiantessControllerItem.quickModeToDirectedAttackMode(quickMode);
-        GiantessControllerItem.DirectedAimResult aim =
-                GiantessControllerItem.raycastDirectedTarget(mc.player, PREVIEW_RAYCAST_RANGE, bound);
-        double dist = aim.targetPos().distanceTo(bound.position());
-
-        String title;
-        int accent;
-        switch (attackMode) {
-            case GiantessDirectedAttackController.MODE_STOMP_MULTI -> {
-                title = "§6● 指哪踩哪 · 连续踩扁";
-                accent = 0xFFFF7B24;
-            }
-            case GiantessDirectedAttackController.MODE_PALM_SLAM -> {
-                title = "§d● 指哪踩哪 · 俯身掌拍";
-                accent = 0xFFE84DFF;
-            }
-            default -> {
-                title = "§c● 指哪踩哪 · 定点重踏";
-                accent = 0xFFFF4252;
-            }
-        }
-
-        Component shiftKey = SilverKeyIcons.keyCapForMapping(mc.options.keyShift);
-        Component useKey = SilverKeyIcons.keyCapForMapping(mc.options.keyUse);
-
-        List<KeyHintRow> rows = new ArrayList<>();
-        if (aim.targetEntity() != null) {
-            rows.add(new KeyHintRow(
-                    SilverKeyIcons.text("锁定", ChatFormatting.RED),
-                    SilverKeyIcons.text(aim.targetEntity().getDisplayName().getString()
-                            + String.format(" (%.0f格)", dist), ChatFormatting.WHITE)));
-        } else {
-            rows.add(new KeyHintRow(
-                    SilverKeyIcons.text("落点", ChatFormatting.GOLD),
-                    SilverKeyIcons.text(String.format("距巨娘约 %.0f 格", dist), ChatFormatting.WHITE)));
-        }
-        rows.add(new KeyHintRow(
-                SilverKeyIcons.combo(shiftKey, useKey),
-                SilverKeyIcons.text("立即下达破坏指令", ChatFormatting.WHITE)));
-        rows.add(new KeyHintRow(
-                useKey,
-                SilverKeyIcons.text("打开终端切换模式", ChatFormatting.GRAY)));
-
-        KeyHintHudCard.render(
-                event.getGuiGraphics(),
-                event.getWindow().getGuiScaledWidth(),
-                event.getWindow().getGuiScaledHeight(),
-                title,
-                accent,
-                rows,
-                false,
-                0.0F
-        );
     }
 
     // ==================== 3D 轮廓与锁定框绘制 ====================
@@ -536,19 +441,5 @@ public final class GiantessStompPreviewRenderer {
             }
         }
         return nearest;
-    }
-
-    private static boolean isPlayerBeingGrabbed(Minecraft mc) {
-        if (mc.level == null || mc.player == null) {
-            return false;
-        }
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (entity instanceof GiantessDummyEntity giantess && giantess.isAlive()
-                    && giantess.getGrabState() != GiantessDummyEntity.GRAB_IDLE
-                    && giantess.getGrabbedEntity() == mc.player) {
-                return true;
-            }
-        }
-        return false;
     }
 }

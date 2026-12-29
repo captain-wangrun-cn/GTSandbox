@@ -340,11 +340,7 @@ public final class GiantessHoldAimController {
                         SilverKeyIcons.text("挣脱手掌", ChatFormatting.WHITE)));
                 if (holdingController) {
                     rows.add(new KeyHintRow(
-                            Component.empty().append(SilverKeyIcons.text("终端 ", ChatFormatting.AQUA)).append(useKey),
-                            SilverKeyIcons.text("打开控制面板", ChatFormatting.WHITE)));
-                    rows.add(new KeyHintRow(
-                            Component.empty().append(SilverKeyIcons.text("终端 ", ChatFormatting.AQUA))
-                                    .append(SilverKeyIcons.combo(shiftKey, useKey)),
+                            SilverKeyIcons.combo(shiftKey, useKey),
                             SilverKeyIcons.text("执行快捷动作", ChatFormatting.WHITE)));
                 }
             }

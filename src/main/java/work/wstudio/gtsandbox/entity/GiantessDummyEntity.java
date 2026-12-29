@@ -1288,15 +1288,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         this.entityData.set(DATA_CLIMB_STATE, this.climbController.getStage());
         this.setDeltaMovement(Vec3.ZERO);
-
-        if (this.level() instanceof ServerLevel serverLevel) {
-            double notifyDist = Math.max(96.0D, this.getGiantessScale() * 4.0D);
-            for (Player p : serverLevel.players()) {
-                if (p.distanceToSqr(this) <= notifyDist * notifyDist) {
-                    p.displayClientMessage(Component.literal("§6[GTSandbox] 正在手脚交替攀岩向上攀登..."), true);
-                }
-            }
-        }
         return true;
     }
 
@@ -2771,7 +2762,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
             if (grabbed instanceof Player player && player.isShiftKeyDown() && this.grabStateTicks > 12) {
                 this.releaseImmediately(false);
-                player.displayClientMessage(Component.literal("§7[GTSandbox] 你挣脱了她的手掌！"), true);
                 return;
             }
         } else if (state == GRAB_WALK_AND_PLACE && grabbed != null && this.grabDestinationWorld != null) {
@@ -2819,9 +2809,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                     grabbed.teleportTo(dest.x, dest.y + 0.12D, dest.z);
                     grabbed.setDeltaMovement(Vec3.ZERO);
                     grabbed.fallDistance = 0.0F;
-                    if (grabbed instanceof Player p) {
-                        p.displayClientMessage(Component.literal("§a[GTSandbox] 她已将你温柔放到指定位置！"), true);
-                    }
                     this.releaseImmediately(false);
                     return;
                 }
@@ -2891,9 +2878,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                             // 传入 null 改由 predictThrowLanding 按实际受限速后的初速度求解真实预计落点
                             this.launchEntityWithThrowGrace(grabbed, clearLaunchPos, launchVel, null);
 
-                            if (grabbed instanceof Player p) {
-                                p.displayClientMessage(Component.literal("§6[GTSandbox] 呼——她蓄力将你抛向了指定方向！"), true);
-                            }
                             this.level().playSound(null, clearLaunchPos.x, clearLaunchPos.y, clearLaunchPos.z,
                                     SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.NEUTRAL,
                                     Mth.clamp(scale * 0.16F, 1.0F, 6.0F), 0.65F);
@@ -2943,9 +2927,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 grabbed.teleportTo(landPos.x, landPos.y, landPos.z);
                 grabbed.setDeltaMovement(Vec3.ZERO);
                 grabbed.fallDistance = 0.0F;
-                if (grabbed instanceof Player player) {
-                    player.displayClientMessage(Component.literal("§d[GTSandbox] 她将你轻轻放在了左肩上（可自由活动或随时走下！）"), true);
-                }
                 this.releaseImmediately(false);
                 return;
             }
