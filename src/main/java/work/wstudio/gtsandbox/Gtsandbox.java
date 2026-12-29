@@ -35,6 +35,7 @@ import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
 import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.item.GiantessSpawnEggItem;
+import work.wstudio.gtsandbox.item.SurvivalControllerItem;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
 
@@ -79,10 +80,16 @@ public class Gtsandbox {
             () -> new GiantessSpawnEggItem(ModEntities.GIANTESS_DUMMY, 0xF3E5D8, 0x6366F1, new Item.Properties())
     );
 
-    // 巨大娘控制终端：快速执行行为 + 指定目标 + 管理已放置实体（体型/TP/删除/音效）
+    // 巨大娘创造控制终端：全功能调试、传送、缩放、模型与全局规则管理
     public static final RegistryObject<Item> GIANTESS_CONTROLLER = ITEMS.register(
             "giantess_controller",
             () -> new GiantessControllerItem(new Item.Properties().stacksTo(1))
+    );
+
+    // 契约控制器（生存版）：仅控已认领伙伴，开放日常陪伴互动，禁止传送/缩放/改模/删除/规则修改
+    public static final RegistryObject<Item> SURVIVAL_CONTROLLER = ITEMS.register(
+            "survival_controller",
+            () -> new SurvivalControllerItem(new Item.Properties().stacksTo(1))
     );
 
     // 模组创造模式物品栏（位于战斗栏之后）
@@ -93,6 +100,7 @@ public class Gtsandbox {
                     .icon(() -> GIANTESS_CONTROLLER.get().getDefaultInstance())
                     .displayItems((parameters, output) -> {
                         output.accept(GIANTESS_CONTROLLER.get());
+                        output.accept(SURVIVAL_CONTROLLER.get());
                         output.accept(GIANTESS_DUMMY_SPAWN_EGG.get());
                         output.accept(EXAMPLE_ITEM.get());
                     })
@@ -135,6 +143,7 @@ public class Gtsandbox {
         }
         if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
             event.accept(GIANTESS_CONTROLLER);
+            event.accept(SURVIVAL_CONTROLLER);
         }
     }
 

@@ -184,11 +184,19 @@ public final class ModNetwork {
      */
     public static void sendGiantessListTo(ServerPlayer player, boolean openGui) {
         ServerLevel level = player.serverLevel();
+        ItemStack controller = findHeldController(player);
+        boolean survivalMode = isSurvivalController(controller);
+
         List<GiantessDummyEntity> found = new ArrayList<>();
         for (Entity entity : level.getAllEntities()) {
-            if (entity instanceof GiantessDummyEntity giantess && giantess.isAlive()) {
-                found.add(giantess);
+            if (!(entity instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
+                continue;
             }
+            // 生存契约控制器仅展示自己已认领的伙伴，不泄露他人或无主实体列表
+            if (survivalMode && !giantess.isOwner(player)) {
+                continue;
+            }
+            found.add(giantess);
         }
         found.sort(Comparator.comparingDouble(g -> g.distanceToSqr(player)));
 
@@ -218,9 +226,12 @@ public final class ModNetwork {
             ));
         }
 
-        ItemStack controller = findHeldController(player);
         UUID selected = controller.isEmpty() ? null : GiantessControllerItem.getSelectedUuid(controller);
         int quickMode = controller.isEmpty() ? GiantessControllerItem.MODE_GOTO : GiantessControllerItem.getQuickMode(controller);
+        if (survivalMode && quickMode == GiantessControllerItem.MODE_TP_LOOK) {
+            quickMode = GiantessControllerItem.MODE_GOTO;
+            GiantessControllerItem.setQuickMode(controller, quickMode);
+        }
 
         // 若当前未绑定或绑定实体已失效，自动高亮列表中的第一个实体
         boolean selectedStillExists = false;
@@ -234,8 +245,12 @@ public final class ModNetwork {
         }
         if (!selectedStillExists) {
             selected = summaries.isEmpty() ? null : summaries.get(0).uuid();
-            if (!controller.isEmpty() && selected != null) {
-                GiantessControllerItem.setSelected(controller, selected, summaries.get(0).label());
+            if (!controller.isEmpty()) {
+                if (selected != null) {
+                    GiantessControllerItem.setSelected(controller, selected, summaries.get(0).label());
+                } else if (survivalMode) {
+                    GiantessControllerItem.clearSelected(controller);
+                }
             }
         }
 
@@ -246,7 +261,8 @@ public final class ModNetwork {
                         GiantessVisionSystem.enabled,
                         FootstepSafetyAvoidance.globalMode.getId(),
                         GiantessDestructionEngine.destructionLevel.getLevel(),
-                        GiantessStompFeedback.protectBuildings));
+                        GiantessStompFeedback.protectBuildings,
+                        survivalMode));
     }
 
     public static ItemStack findHeldController(ServerPlayer player) {
@@ -257,6 +273,40 @@ public final class ModNetwork {
             return player.getOffhandItem();
         }
         return ItemStack.EMPTY;
+    }
+
+    /**
+     * 判断手持控制器是否为受限生存契约控制器。
+     */
+    public static boolean isSurvivalController(ItemStack stack) {
+        return stack.getItem() instanceof GiantessControllerItem controller && controller.isSurvivalMode();
+    }
+
+    /**
+     * 判断指定动作 ID 是否允许通过生存契约控制器触发。
+     */
+    private static boolean isActionAllowedInSurvival(int actionId) {
+        return switch (actionId) {
+            case ACTION_SELECT_BIND,
+                    ACTION_SET_QUICK_MODE,
+                    ACTION_SET_SOUND,
+                    ACTION_GOTO_LOOK,
+                    ACTION_TOGGLE_FOLLOW,
+                    ACTION_STOP,
+                    ACTION_GRAB,
+                    ACTION_RELEASE,
+                    ACTION_THROW,
+                    ACTION_CLIMB,
+                    ACTION_SET_PACE,
+                    ACTION_RUSH_LOOK,
+                    ACTION_SET_POSTURE,
+                    ACTION_PLACE_SHOULDER -> true;
+            default -> false;
+        };
+    }
+
+    private static String getControllerTag(boolean survivalMode) {
+        return survivalMode ? "[契约控制器]" : "[创造终端]";
     }
 
     @Nullable
@@ -308,7 +358,8 @@ public final class ModNetwork {
             boolean visionEnabled,
             int avoidanceModeId,
             int destructionLevelId,
-            boolean protectBuildings
+            boolean protectBuildings,
+            boolean survivalMode
     ) {
         public static void encode(S2CGiantessListPacket msg, FriendlyByteBuf buf) {
             buf.writeVarInt(msg.summaries.size());
@@ -327,6 +378,7 @@ public final class ModNetwork {
             buf.writeVarInt(msg.avoidanceModeId);
             buf.writeVarInt(msg.destructionLevelId);
             buf.writeBoolean(msg.protectBuildings);
+            buf.writeBoolean(msg.survivalMode);
         }
 
         public static S2CGiantessListPacket decode(FriendlyByteBuf buf) {
@@ -344,8 +396,9 @@ public final class ModNetwork {
             int avoidId = buf.readVarInt();
             int destrId = buf.readVarInt();
             boolean protect = buf.readBoolean();
+            boolean survival = buf.readBoolean();
             return new S2CGiantessListPacket(list, sel, mode, open, fallDamage, stomp,
-                    vision, avoidId, destrId, protect);
+                    vision, avoidId, destrId, protect, survival);
         }
 
         public static void handle(S2CGiantessListPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -389,15 +442,33 @@ public final class ModNetwork {
                 }
                 ServerLevel level = player.serverLevel();
                 ItemStack controller = findHeldController(player);
+                boolean survivalMode = isSurvivalController(controller);
+                String tag = getControllerTag(survivalMode);
+
+                // 服务端权威鉴权：生存契约控制器禁止一切调试、传送、缩放、改模、删除与全服规则修改
+                if (survivalMode && !isActionAllowedInSurvival(msg.actionId)) {
+                    player.displayClientMessage(Component.literal(
+                            "§c" + tag + " 当前为生存契约控制器，无法执行此操作（请使用创造终端）"), true);
+                    if (msg.refreshGui) {
+                        sendGiantessListTo(player, false);
+                    }
+                    return;
+                }
 
                 if (msg.actionId == ACTION_SET_QUICK_MODE) {
                     int mode = Math.round(msg.floatValue);
                     if (!controller.isEmpty()) {
-                        GiantessControllerItem.setQuickMode(controller, mode);
-                        player.displayClientMessage(Component.literal(
-                                "§b[控制终端] Shift+右键快捷模式已切换为：" + GiantessControllerItem.getQuickModeName(mode)), true);
+                        if (survivalMode && mode == GiantessControllerItem.MODE_TP_LOOK) {
+                            player.displayClientMessage(Component.literal(
+                                    "§c" + tag + " 生存契约模式不支持快捷传送"), true);
+                        } else {
+                            GiantessControllerItem.setQuickMode(controller, mode);
+                            player.displayClientMessage(Component.literal(
+                                    "§b" + tag + " Shift+右键快捷模式已切换为："
+                                            + GiantessControllerItem.getQuickModeName(mode)), true);
+                        }
                     } else {
-                        player.displayClientMessage(Component.literal("§c[控制终端] 请先手持控制终端后再切换快捷模式"), true);
+                        player.displayClientMessage(Component.literal("§c" + tag + " 请先手持控制器后再切换快捷模式"), true);
                     }
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
@@ -409,8 +480,8 @@ public final class ModNetwork {
                     boolean nextState = !GiantessDummyEntity.enableThrowFallDamage;
                     Config.setThrowFallDamage(nextState);
                     player.displayClientMessage(Component.literal(nextState
-                            ? "§c[控制终端] 投掷摔落伤害已开启（靠近预计落点范围时按当前高度结算）"
-                            : "§a[控制终端] 投掷摔落伤害已关闭（玩闹抛飞免摔）"), true);
+                            ? "§c[创造终端] 投掷摔落伤害已开启（靠近预计落点范围时按当前高度结算）"
+                            : "§a[创造终端] 投掷摔落伤害已关闭（玩闹抛飞免摔）"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -427,7 +498,7 @@ public final class ModNetwork {
 
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
-                    player.displayClientMessage(Component.literal("§c[控制终端] 指定的巨人实体不存在或已被卸载"), true);
+                    player.displayClientMessage(Component.literal("§c" + tag + " 指定的巨人实体不存在或已被卸载"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -438,13 +509,26 @@ public final class ModNetwork {
                         ? target.getCustomName().getString()
                         : String.format("巨人(%.0fx)", target.getGiantessScale());
 
+                // 生存契约控制器二次归属校验：仅允许操作已认领伙伴（选中绑定时允许认领无主实体）
+                if (survivalMode) {
+                    boolean canBindUnowned = msg.actionId == ACTION_SELECT_BIND && !target.hasOwner();
+                    if (!target.isOwner(player) && !canBindUnowned) {
+                        player.displayClientMessage(Component.literal(
+                                "§c" + tag + " 你尚未与 " + label + " 建立契约，无法控制该实体"), true);
+                        if (msg.refreshGui) {
+                            sendGiantessListTo(player, false);
+                        }
+                        return;
+                    }
+                }
+
                 switch (msg.actionId) {
                     case ACTION_SELECT_BIND -> {
                         target.assignOwnerIfAbsent(player);
                         if (!controller.isEmpty()) {
                             GiantessControllerItem.setSelected(controller, target.getUUID(), label);
                         }
-                        player.displayClientMessage(Component.literal("§b[控制终端] 已锁定控制目标：" + label), true);
+                        player.displayClientMessage(Component.literal("§b" + tag + " 已锁定控制目标：" + label), true);
                     }
                     case ACTION_CLAIM_OWNER -> {
                         if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
@@ -871,6 +955,14 @@ public final class ModNetwork {
             ctx.enqueueWork(() -> {
                 ServerPlayer player = ctx.getSender();
                 if (player == null) {
+                    return;
+                }
+                if (isSurvivalController(findHeldController(player))) {
+                    player.displayClientMessage(Component.literal(
+                            "§c[契约控制器] 生存契约模式下无法切换模型外观（请使用创造终端）"), true);
+                    if (msg.refreshGui) {
+                        sendGiantessListTo(player, false);
+                    }
                     return;
                 }
                 GiantessDummyEntity target = resolveTargetGiantess(player.serverLevel(), msg.targetUuid);

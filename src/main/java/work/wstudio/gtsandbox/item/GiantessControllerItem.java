@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 巨大娘控制终端（替代手打指令的一站式道具）：
+ * 巨大娘创造控制终端（上帝视角调试道具，生存限定版见 {@link SurvivalControllerItem}）：
  * - 普通右键空气/方块：直接打开完整的【巨人实体管理与快捷行为面板】；
  * - 普通右键巨人身体任意部位：立刻锁定该指定巨人实体并打开控制面板；
  * - 潜行(Shift) + 右键：对已绑定的巨人一键执行当前快捷动作（默认“指哪走哪 Goto”，要求她走过来！）。
@@ -47,6 +47,42 @@ public class GiantessControllerItem extends Item {
         super(properties);
     }
 
+    /**
+     * 是否为生存契约控制器（受归属与功能边界限制）。
+     */
+    public boolean isSurvivalMode() {
+        return false;
+    }
+
+    /**
+     * 判断指定 Shift+右键快捷动作在当前控制器档位下是否允许。
+     */
+    public boolean isQuickModeAllowed(int mode) {
+        return true;
+    }
+
+    /**
+     * 返回用于聊天/操作栏提示的控制器简称前缀。
+     */
+    public String getDisplayTag() {
+        return "[创造终端]";
+    }
+
+    /**
+     * 静态辅助：在允许的快捷模式集合内循环切换。
+     */
+    public static int cycleAllowedQuickMode(int currentMode, int delta, boolean survivalMode) {
+        int step = delta >= 0 ? 1 : -1;
+        int mode = Math.floorMod(currentMode, MODE_COUNT);
+        for (int i = 0; i < MODE_COUNT; i++) {
+            mode = Math.floorMod(mode + step, MODE_COUNT);
+            if (!survivalMode || mode != MODE_TP_LOOK) {
+                return mode;
+            }
+        }
+        return MODE_GOTO;
+    }
+
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
@@ -55,18 +91,22 @@ public class GiantessControllerItem extends Item {
                 // Shift + 右键：对已绑定目标一键执行当前快捷动作（默认要求走过来）
                 executeQuickAction(serverPlayer, stack);
             } else {
-                // 普通右键：默认打开完整巨人实体管理与快捷控制面板
+                // 普通右键：默认打开控制面板
                 ModNetwork.sendGiantessListTo(serverPlayer, true);
             }
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
 
-    private static void executeQuickAction(ServerPlayer player, ItemStack stack) {
+    private void executeQuickAction(ServerPlayer player, ItemStack stack) {
         ServerLevel level = player.serverLevel();
-        GiantessDummyEntity target = resolveOrAutoBind(level, player, stack);
+        String tag = this.getDisplayTag();
+        GiantessDummyEntity target = this.resolveOrAutoBind(level, player, stack);
         if (target == null) {
-            player.displayClientMessage(Component.literal("§c[控制终端] 当前世界没有已加载的巨大娘实体（可按 Shift+右键 打开管理面板）"), true);
+            String emptyMsg = this.isSurvivalMode()
+                    ? "§c" + tag + " 当前没有已认领的巨大娘伙伴（请先右键无主巨大娘建立契约）"
+                    : "§c" + tag + " 当前世界没有已加载的巨大娘实体（可按右键打开管理面板）";
+            player.displayClientMessage(Component.literal(emptyMsg), true);
             return;
         }
 
@@ -76,6 +116,11 @@ public class GiantessControllerItem extends Item {
         }
 
         int mode = getQuickMode(stack);
+        if (!this.isQuickModeAllowed(mode)) {
+            player.displayClientMessage(Component.literal(
+                    "§c" + tag + " 生存契约模式下不允许使用该快捷动作"), true);
+            return;
+        }
         switch (mode) {
             case MODE_GOTO -> {
                 HitResult hit = player.pick(240.0D, 0.0F, false);
@@ -128,33 +173,54 @@ public class GiantessControllerItem extends Item {
 
     /**
      * 右键巨人任意身体部件时调用：绑定该指定巨人实体（普通右键打开面板，Shift + 右键执行快捷动作）。
+     * 生存契约控制器仅允许认领无主实体或交互已认领伙伴，拒绝绑定他人实体。
      */
     public static void handleInteractWithGiantess(ServerPlayer player, ItemStack stack, GiantessDummyEntity target) {
-        target.assignOwnerIfAbsent(player);
+        GiantessControllerItem item = stack.getItem() instanceof GiantessControllerItem c ? c : null;
+        boolean survival = item != null && item.isSurvivalMode();
+        String tag = item != null ? item.getDisplayTag() : "[创造终端]";
         String label = formatLabel(target);
+
+        if (survival && target.hasOwner() && !target.isOwner(player)) {
+            player.displayClientMessage(Component.literal(
+                    "§c" + tag + " " + label + " 已与其他主人建立契约，无法绑定"), true);
+            return;
+        }
+
+        boolean newlyClaimed = !target.hasOwner();
+        target.assignOwnerIfAbsent(player);
         setSelected(stack, target.getUUID(), label);
         if (player.isShiftKeyDown()) {
-            executeQuickAction(player, stack);
+            if (item != null) {
+                item.executeQuickAction(player, stack);
+            }
         } else {
             ModNetwork.sendGiantessListTo(player, true);
-            player.displayClientMessage(Component.literal("§b[控制终端] 已锁定指定目标：" + label), true);
+            String tip = newlyClaimed && survival
+                    ? "§d" + tag + " 已与 " + label + " 建立契约！"
+                    : "§b" + tag + " 已锁定指定目标：" + label;
+            player.displayClientMessage(Component.literal(tip), true);
         }
     }
 
     @Nullable
-    private static GiantessDummyEntity resolveOrAutoBind(ServerLevel level, ServerPlayer player, ItemStack stack) {
-        // 1. 优先复用已绑定的目标实体
+    private GiantessDummyEntity resolveOrAutoBind(ServerLevel level, ServerPlayer player, ItemStack stack) {
+        boolean survival = this.isSurvivalMode();
+        // 1. 优先复用已绑定的目标实体（生存模式下必须仍归自己所有）
         UUID savedUuid = getSelectedUuid(stack);
         GiantessDummyEntity bound = ModNetwork.resolveTargetGiantess(level, savedUuid);
-        if (bound != null) {
+        if (bound != null && (!survival || bound.isOwner(player))) {
             return bound;
         }
 
-        // 2. 未绑定或原目标已删除：自动锁定最近的存活巨大娘
+        // 2. 未绑定或原目标已失效：自动锁定最近的符合条件存活巨大娘
         GiantessDummyEntity nearest = null;
         double bestDistSq = Double.MAX_VALUE;
         for (Entity entity : level.getAllEntities()) {
             if (!(entity instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
+                continue;
+            }
+            if (survival && !giantess.isOwner(player)) {
                 continue;
             }
             double distSq = giantess.distanceToSqr(player);
@@ -165,6 +231,8 @@ public class GiantessControllerItem extends Item {
         }
         if (nearest != null) {
             setSelected(stack, nearest.getUUID(), formatLabel(nearest));
+        } else if (survival && savedUuid != null) {
+            clearSelected(stack);
         }
         return nearest;
     }

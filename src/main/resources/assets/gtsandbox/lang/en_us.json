@@ -1,5 +1,6 @@
 {
   "entity.gtsandbox.giantess_dummy": "Giantess Dummy",
   "item.gtsandbox.giantess_dummy_spawn_egg": "Giantess Dummy Spawn Egg",
-  "item.gtsandbox.giantess_controller": "Giantess Control Terminal"
+  "item.gtsandbox.giantess_controller": "Giantess Creative Terminal",
+  "item.gtsandbox.survival_controller": "Contract Controller"
 }

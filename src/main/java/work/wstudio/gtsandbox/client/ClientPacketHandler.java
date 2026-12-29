@@ -22,13 +22,15 @@ public final class ClientPacketHandler {
             existing.updateSnapshot(msg.summaries(), msg.selectedUuid(), msg.quickMode(),
                     msg.throwFallDamage(), msg.stompRules(),
                     msg.visionEnabled(), msg.avoidanceModeId(),
-                    msg.destructionLevelId(), msg.protectBuildings());
+                    msg.destructionLevelId(), msg.protectBuildings(),
+                    msg.survivalMode());
         } else if (msg.openGui()) {
             mc.setScreen(new GiantessControlScreen(
                     msg.summaries(), msg.selectedUuid(), msg.quickMode(),
                     msg.throwFallDamage(), msg.stompRules(),
                     msg.visionEnabled(), msg.avoidanceModeId(),
-                    msg.destructionLevelId(), msg.protectBuildings()));
+                    msg.destructionLevelId(), msg.protectBuildings(),
+                    msg.survivalMode()));
         }
     }
 
