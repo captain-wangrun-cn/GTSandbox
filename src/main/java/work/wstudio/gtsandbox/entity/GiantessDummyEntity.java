@@ -1434,7 +1434,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.assignOwnerIfAbsent(player);
             if (state == GRAB_IDLE) {
                 this.startGrabbing(player);
-                player.displayClientMessage(Component.literal("§e[GTSandbox] 她俯下身伸手来抓你..."), true);
             }
         }
         return InteractionResult.sidedSuccess(this.level().isClientSide);
@@ -2392,9 +2391,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                     this.entityData.set(DATA_GRAB_STATE, GRAB_PLACING_SHOULDER);
                 } else {
                     this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
-                    if (grabbed instanceof Player p) {
-                        p.displayClientMessage(Component.literal("§d[GTSandbox] 已将你轻捧在掌心！（双击右键进入【放到/丢向】瞄准 · 按 Shift 挣脱）"), true);
-                    }
                 }
                 this.grabStateTicks = 0;
                 this.grabSubPhase = 0;

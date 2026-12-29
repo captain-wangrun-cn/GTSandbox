@@ -101,17 +101,12 @@ public class GiantessControllerItem extends Item {
                 int grabState = target.getGrabState();
                 if (grabState == GiantessDummyEntity.GRAB_IDLE) {
                     target.startGrabbing(player);
-                    player.displayClientMessage(Component.literal("§e[快捷·抓取] " + label + " 正在伸手抓你"), true);
-                } else if (grabState == GiantessDummyEntity.GRAB_WINDUP_THROW) {
-                    player.displayClientMessage(Component.literal("§6[快捷·抓取] " + label + " 正在蓄力抛出，请稍候"), true);
-                } else {
+                } else if (grabState != GiantessDummyEntity.GRAB_WINDUP_THROW) {
                     target.startPlacingDown();
-                    player.displayClientMessage(Component.literal("§a[快捷·放下] " + label + " 正在将你温柔放回地面"), true);
                 }
             }
             case MODE_SHOULDER -> {
                 target.startPlacingOnShoulder(player);
-                player.displayClientMessage(Component.literal("§d[快捷·放肩] " + label + " 正在将你温柔放到肩膀上（放上后自由活动）"), true);
             }
             case MODE_CLIMB -> {
                 boolean ok = target.tryStartMantleClimb(target.yBodyRot);

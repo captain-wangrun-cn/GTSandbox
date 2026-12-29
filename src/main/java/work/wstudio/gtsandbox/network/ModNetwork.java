@@ -492,11 +492,9 @@ public final class ModNetwork {
                     }
                     case ACTION_GRAB -> {
                         target.startGrabbing(player);
-                        player.displayClientMessage(Component.literal("§e[控制终端] " + label + " 正在伸手抓你"), true);
                     }
                     case ACTION_RELEASE -> {
                         target.startPlacingDown();
-                        player.displayClientMessage(Component.literal("§a[控制终端] " + label + " 正在将你温柔放下"), true);
                     }
                     case ACTION_THROW -> {
                         target.releaseImmediately(true);
@@ -564,8 +562,6 @@ public final class ModNetwork {
                     }
                     case ACTION_PLACE_SHOULDER -> {
                         target.startPlacingOnShoulder(player);
-                        player.displayClientMessage(Component.literal(
-                                "§d[控制终端] " + label + " 正在将你温柔放到肩膀上（放上后可自由活动！）"), true);
                     }
                     default -> {
                     }
@@ -687,12 +683,8 @@ public final class ModNetwork {
                 Vec3 dest = new Vec3(msg.targetX, msg.targetY, msg.targetZ);
                 if (msg.isThrow) {
                     giantess.startWindupThrowTo(dest);
-                    player.displayClientMessage(Component.literal("§6[GTSandbox] 她拉臂蓄力，准备将你抛向目标位置..."), true);
                 } else {
                     giantess.startWalkAndPlaceAt(dest);
-                    player.displayClientMessage(Component.literal(String.format(
-                            "§a[GTSandbox] 她捧着你走向 (%.0f, %.0f, %.0f) 准备温柔放下...",
-                            dest.x, dest.y, dest.z)), true);
                 }
             });
             ctx.setPacketHandled(true);
