@@ -25,7 +25,8 @@ public record GiantessSummary(
         int grabState,
         int climbState,
         boolean hasOwner,
-        boolean ownedByMe
+        boolean ownedByMe,
+        boolean loaded
 ) {
     public void write(FriendlyByteBuf buf) {
         buf.writeUUID(this.uuid);
@@ -46,6 +47,7 @@ public record GiantessSummary(
         buf.writeVarInt(this.climbState);
         buf.writeBoolean(this.hasOwner);
         buf.writeBoolean(this.ownedByMe);
+        buf.writeBoolean(this.loaded);
     }
 
     public static GiantessSummary read(FriendlyByteBuf buf) {
@@ -67,11 +69,15 @@ public record GiantessSummary(
                 buf.readVarInt(),
                 buf.readVarInt(),
                 buf.readBoolean(),
+                buf.readBoolean(),
                 buf.readBoolean()
         );
     }
 
     public String getStatusText() {
+        if (!this.loaded) {
+            return "未加载";
+        }
         if (this.climbState != 0) {
             return "攀爬中";
         }

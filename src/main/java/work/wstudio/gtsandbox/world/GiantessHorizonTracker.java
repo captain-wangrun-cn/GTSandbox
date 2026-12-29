@@ -17,8 +17,11 @@ import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.network.S2CHorizonGiantsPacket;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -51,8 +54,12 @@ public final class GiantessHorizonTracker {
         }
 
         List<S2CHorizonGiantsPacket.HorizonGiantSnapshot> snapshots = new ArrayList<>();
+        Set<UUID> loadedIds = new HashSet<>();
+        GiantessRegistrySavedData registry = GiantessRegistrySavedData.get(serverLevel);
+
         for (Entity entity : serverLevel.getAllEntities()) {
             if (entity instanceof GiantessDummyEntity g && g.isAlive()) {
+                loadedIds.add(g.getUUID());
                 float legSwingRad = (g.getLeftLegUpperRotX() - g.getRightLegUpperRotX()) * 0.5F * Mth.DEG_TO_RAD;
                 float armSwingRad = (g.getLeftArmIkUpperRotX() - g.getRightArmIkUpperRotX()) * 0.5F * Mth.DEG_TO_RAD;
                 snapshots.add(new S2CHorizonGiantsPacket.HorizonGiantSnapshot(
@@ -69,6 +76,26 @@ public final class GiantessHorizonTracker {
                         g.getPosture()
                 ));
             }
+        }
+
+        // 合并位于已卸载区块但仍登记在花名册的远距泰坦快照，确保 100x~500x 超远地平线剪影不断流
+        for (GiantessRegistrySavedData.Entry entry : registry.getEntries()) {
+            if (loadedIds.contains(entry.uuid())) {
+                continue;
+            }
+            snapshots.add(new S2CHorizonGiantsPacket.HorizonGiantSnapshot(
+                    entry.uuid(),
+                    entry.x(),
+                    entry.y(),
+                    entry.z(),
+                    entry.bodyYawDeg(),
+                    entry.scale(),
+                    entry.modelPreset(),
+                    0.0F,
+                    0.0F,
+                    0.0F,
+                    entry.posture()
+            ));
         }
 
         ResourceKey<Level> dimensionKey = serverLevel.dimension();

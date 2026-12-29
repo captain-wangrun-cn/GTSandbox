@@ -28,13 +28,16 @@ import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
+import work.wstudio.gtsandbox.world.GiantessRegistrySavedData;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -187,44 +190,79 @@ public final class ModNetwork {
         ItemStack controller = findHeldController(player);
         boolean survivalMode = isSurvivalController(controller);
 
-        List<GiantessDummyEntity> found = new ArrayList<>();
+        GiantessRegistrySavedData registry = GiantessRegistrySavedData.get(level);
+        Set<UUID> loadedIds = new HashSet<>();
+        List<GiantessSummary> summaries = new ArrayList<>();
+
         for (Entity entity : level.getAllEntities()) {
             if (!(entity instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
                 continue;
             }
+            registry.record(giantess);
+            loadedIds.add(giantess.getUUID());
             // 生存契约控制器仅展示自己已认领的伙伴，不泄露他人或无主实体列表
             if (survivalMode && !giantess.isOwner(player)) {
                 continue;
             }
-            found.add(giantess);
-        }
-        found.sort(Comparator.comparingDouble(g -> g.distanceToSqr(player)));
-
-        List<GiantessSummary> summaries = new ArrayList<>(found.size());
-        for (int i = 0; i < found.size(); i++) {
-            GiantessDummyEntity g = found.get(i);
-            String label = g.hasCustomName() && g.getCustomName() != null
-                    ? g.getCustomName().getString()
-                    : ("巨人 #" + (i + 1));
+            String label = giantess.hasCustomName() && giantess.getCustomName() != null
+                    ? giantess.getCustomName().getString()
+                    : ("巨人 #" + (summaries.size() + 1));
             summaries.add(new GiantessSummary(
-                    g.getUUID(),
+                    giantess.getUUID(),
                     label,
-                    g.getGiantessScale(),
-                    g.getFootstepSoundScale(),
-                    g.getModelPreset(),
-                    g.getPaceMode(),
-                    g.getPosture(),
-                    g.isOneShotRushActive(),
-                    g.getX(), g.getY(), g.getZ(),
-                    Math.sqrt(g.distanceToSqr(player)),
-                    g.isFollowingPlayer(),
-                    g.hasGotoTarget(),
-                    g.getGrabState(),
-                    g.getClimbState(),
-                    g.hasOwner(),
-                    g.isOwner(player)
+                    giantess.getGiantessScale(),
+                    giantess.getFootstepSoundScale(),
+                    giantess.getModelPreset(),
+                    giantess.getPaceMode(),
+                    giantess.getPosture(),
+                    giantess.isOneShotRushActive(),
+                    giantess.getX(), giantess.getY(), giantess.getZ(),
+                    Math.sqrt(giantess.distanceToSqr(player)),
+                    giantess.isFollowingPlayer(),
+                    giantess.hasGotoTarget(),
+                    giantess.getGrabState(),
+                    giantess.getClimbState(),
+                    giantess.hasOwner(),
+                    giantess.isOwner(player),
+                    true
             ));
         }
+
+        // 合并位于已卸载区块的持久化记录，防止玩家走远后终端误显示“没有巨人”
+        for (GiantessRegistrySavedData.Entry entry : registry.getEntries()) {
+            if (loadedIds.contains(entry.uuid())) {
+                continue;
+            }
+            if (survivalMode && !entry.isOwner(player.getUUID())) {
+                continue;
+            }
+            double dist = Math.sqrt(
+                    (entry.x() - player.getX()) * (entry.x() - player.getX())
+                            + (entry.y() - player.getY()) * (entry.y() - player.getY())
+                            + (entry.z() - player.getZ()) * (entry.z() - player.getZ())
+            );
+            summaries.add(new GiantessSummary(
+                    entry.uuid(),
+                    entry.resolveDisplayName(summaries.size() + 1),
+                    entry.scale(),
+                    entry.soundScale(),
+                    entry.modelPreset(),
+                    entry.paceMode(),
+                    entry.posture(),
+                    entry.rushing(),
+                    entry.x(), entry.y(), entry.z(),
+                    dist,
+                    entry.following(),
+                    entry.hasGoto(),
+                    GiantessDummyEntity.GRAB_IDLE,
+                    GiantessDummyEntity.CLIMB_NONE,
+                    entry.ownerUuid() != null,
+                    entry.isOwner(player.getUUID()),
+                    false
+            ));
+        }
+
+        summaries.sort(Comparator.comparingDouble(GiantessSummary::distance));
 
         UUID selected = controller.isEmpty() ? null : GiantessControllerItem.getSelectedUuid(controller);
         int quickMode = controller.isEmpty() ? GiantessControllerItem.MODE_GOTO : GiantessControllerItem.getQuickMode(controller);
@@ -498,7 +536,10 @@ public final class ModNetwork {
 
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
-                    player.displayClientMessage(Component.literal("§c" + tag + " 指定的巨人实体不存在或已被卸载"), true);
+                    if (handleUnloadedGiantessAction(player, level, controller, survivalMode, tag, msg)) {
+                        return;
+                    }
+                    player.displayClientMessage(Component.literal("§c" + tag + " 指定的巨人实体不存在或已被移除"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -656,6 +697,97 @@ public final class ModNetwork {
                 }
             });
             ctx.setPacketHandled(true);
+        }
+
+        /**
+         * 处理位于已卸载区块的远距巨大娘操作（来自 {@link GiantessRegistrySavedData}）：
+         * - 创造终端支持远程「传送到GTS」「临时加载源区块并将GTS传送到面前」「删除记录」「选中」；
+         * - 其余需要活体实时执行的操作给出友好距离提示，避免误报“实体不存在”。
+         */
+        private static boolean handleUnloadedGiantessAction(
+                ServerPlayer player,
+                ServerLevel level,
+                ItemStack controller,
+                boolean survivalMode,
+                String tag,
+                C2SGiantessActionPacket msg
+        ) {
+            GiantessRegistrySavedData registry = GiantessRegistrySavedData.get(level);
+            GiantessRegistrySavedData.Entry entry = registry.getEntry(msg.targetUuid);
+            if (entry == null) {
+                return false;
+            }
+            if (survivalMode && !entry.isOwner(player.getUUID())) {
+                return false;
+            }
+
+            String label = entry.resolveDisplayName(1);
+            double dist = Math.sqrt(
+                    (entry.x() - player.getX()) * (entry.x() - player.getX())
+                            + (entry.y() - player.getY()) * (entry.y() - player.getY())
+                            + (entry.z() - player.getZ()) * (entry.z() - player.getZ())
+            );
+
+            switch (msg.actionId) {
+                case ACTION_SELECT_BIND -> {
+                    if (!controller.isEmpty()) {
+                        GiantessControllerItem.setSelected(controller, entry.uuid(), label);
+                    }
+                    player.displayClientMessage(Component.literal(String.format(
+                            "§e%s 已选中未加载目标：%s（距 %.0fm）", tag, label, dist)), true);
+                }
+                case ACTION_TP_PLAYER_TO_HER -> {
+                    Vec3 front = Vec3.directionFromRotation(0.0F, entry.bodyYawDeg());
+                    double offset = Math.max(8.0D, entry.scale() * 1.35D);
+                    double px = entry.x() + front.x * offset;
+                    double py = entry.y() + entry.scale() * 0.85D;
+                    double pz = entry.z() + front.z * offset;
+                    player.teleportTo(level, px, py, pz, player.getYRot(), player.getXRot());
+                    player.displayClientMessage(Component.literal(
+                            "§b" + tag + " 已传送至未加载目标 " + label + " 附近（正在加载区块）"), true);
+                }
+                case ACTION_TP_TO_PLAYER -> {
+                    GiantessDummyEntity loaded = GiantessRegistrySavedData.forceLoadAndResolve(level, entry);
+                    if (loaded == null) {
+                        registry.remove(entry.uuid());
+                        player.displayClientMessage(Component.literal(
+                                "§c" + tag + " 源区块中已找不到 " + label + "，已自动清理失效记录"), true);
+                    } else {
+                        Vec3 look = Vec3.directionFromRotation(0.0F, player.getYRot());
+                        double offset = Math.max(8.0D, loaded.getGiantessScale() * 0.75D);
+                        loaded.teleportSafelyTo(
+                                player.getX() + look.x * offset,
+                                player.getY(),
+                                player.getZ() + look.z * offset);
+                        registry.record(loaded);
+                        player.displayClientMessage(Component.literal(
+                                "§a" + tag + " 已从远距区块取回并传送 " + label + " 到你前方"), true);
+                    }
+                }
+                case ACTION_DELETE -> {
+                    GiantessDummyEntity loaded = GiantessRegistrySavedData.forceLoadAndResolve(level, entry);
+                    if (loaded != null) {
+                        loaded.releaseImmediately(false);
+                        loaded.discard();
+                    }
+                    registry.remove(entry.uuid());
+                    if (!controller.isEmpty() && entry.uuid().equals(GiantessControllerItem.getSelectedUuid(controller))) {
+                        GiantessControllerItem.clearSelected(controller);
+                    }
+                    player.displayClientMessage(Component.literal(
+                            "§c" + tag + " 已删除远距记录与实体：" + label), true);
+                }
+                default -> {
+                    String hint = survivalMode
+                            ? String.format("§e%s 伙伴 %s 位于未加载区块（距 %.0fm），靠近后即可互动", tag, label, dist)
+                            : String.format("§e%s %s 位于未加载区块（距 %.0fm），请先传送到她身边或将其传送过来", tag, label, dist);
+                    player.displayClientMessage(Component.literal(hint), true);
+                }
+            }
+            if (msg.refreshGui) {
+                sendGiantessListTo(player, false);
+            }
+            return true;
         }
 
         private static boolean handleStompRuleAction(ServerPlayer player, int actionId,

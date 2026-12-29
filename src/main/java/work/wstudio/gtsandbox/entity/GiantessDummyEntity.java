@@ -56,6 +56,7 @@ import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
 import work.wstudio.gtsandbox.physics.OrientedBox;
+import work.wstudio.gtsandbox.world.GiantessRegistrySavedData;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
 import java.util.EnumSet;
@@ -1553,6 +1554,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.updateAllSolidParts();
         if (!this.level().isClientSide) {
             this.visionSystem.tick(this);
+            // 低频刷新按维度持久化花名册（第 1 tick 或每 1 秒一次），确保走远卸载区块后终端仍能找到她
+            if (this.tickCount == 1 || (this.tickCount % 20) == 0) {
+                GiantessRegistrySavedData.recordIfServer(this);
+            }
         }
         this.syncGrabbedEntityPosition();
     }
@@ -2772,6 +2777,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Override
     public void remove(RemovalReason reason) {
         FootstepSafetyAvoidance.clearEntityModeOverride(this.getUUID());
+        if (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION) {
+            GiantessRegistrySavedData.removeIfServer(this);
+        } else {
+            // 仅区块卸载时保留并更新最新坐标/外观快照，方便远距终端显示与远程传送
+            GiantessRegistrySavedData.recordIfServer(this);
+        }
         super.remove(reason);
     }
 

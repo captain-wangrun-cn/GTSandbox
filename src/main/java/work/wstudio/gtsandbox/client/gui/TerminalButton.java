@@ -36,6 +36,8 @@ public class TerminalButton extends Button {
 
     private Variant variant;
     private boolean alignLeft;
+    private float barRatio = -1.0F;                                 // 底部进度条比例（<0 表示不绘制）
+    private int barColor = 0xFF38D996;                              // 底部进度条填充色
 
     public TerminalButton(int x, int y, int width, int height,
                           Component message, OnPress onPress,
@@ -72,6 +74,14 @@ public class TerminalButton extends Button {
         this.variant = variant;
     }
 
+    /**
+     * 设置按钮底部 2px 数值进度条（传负数则关闭绘制，不会遮挡 Tooltip）。
+     */
+    public void setProgressBar(float ratio, int color) {
+        this.barRatio = Mth.clamp(ratio, 0.0F, 1.0F);
+        this.barColor = color;
+    }
+
     @Override
     protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         int x = this.getX();
@@ -91,8 +101,17 @@ public class TerminalButton extends Button {
             graphics.renderOutline(x, y, w, h, border);
         }
 
-        // 2. 语义强调条（选中态底部亮条 / 列表选中态左侧亮条 / 标签页底部连接指示）
-        if (this.variant == Variant.LIST_ITEM_SELECTED) {
+        // 2. 语义强调条（进度条优先替代默认底条，选中态底部亮条 / 列表选中态左侧亮条 / 标签页底部连接指示）
+        if (this.barRatio >= 0.0F && w > 8) {
+            int barX = x + 2;
+            int barW = w - 4;
+            int barY = y + h - 3;
+            graphics.fill(barX, barY, barX + barW, barY + 2, 0x660C111C);
+            int fillW = Math.round(barW * this.barRatio);
+            if (fillW > 0) {
+                graphics.fill(barX, barY, barX + fillW, barY + 2, this.barColor);
+            }
+        } else if (this.variant == Variant.LIST_ITEM_SELECTED) {
             graphics.fill(x, y + 1, x + 2, y + h - 1, 0xFF45E6A8);
         } else if (this.variant == Variant.TAB_ACTIVE) {
             graphics.fill(x + 1, y + h - 2, x + w - 1, y + h, 0xFF55C2FF);
