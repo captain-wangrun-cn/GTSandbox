@@ -2,6 +2,7 @@ package work.wstudio.gtsandbox.entity;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -270,6 +271,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Nullable
     private UUID followPlayerUuid = null;
     @Nullable
+    private String followPlayerName = null;
+    @Nullable
     private Vec3 commandGotoTarget = null;
     // 一次性远程奔袭指令（A 类压迫感大步跑，抵达目标或停止后自动回归日常步伐）
     private boolean oneShotRushActive = false;
@@ -467,6 +470,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.followPlayerUuid != null) {
             tag.putUUID("FollowPlayerUUID", this.followPlayerUuid);
         }
+        if (this.followPlayerName != null && !this.followPlayerName.isBlank()) {
+            tag.putString("FollowPlayerName", this.followPlayerName);
+        }
         if (this.commandGotoTarget != null) {
             tag.putDouble("CommandGotoX", this.commandGotoTarget.x);
             tag.putDouble("CommandGotoY", this.commandGotoTarget.y);
@@ -505,6 +511,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.followPlayerUuid = tag.getUUID("FollowPlayerUUID");
         } else {
             this.followPlayerUuid = null;
+        }
+        if (tag.contains("FollowPlayerName", Tag.TAG_STRING)) {
+            String savedName = tag.getString("FollowPlayerName");
+            this.followPlayerName = savedName.isBlank() ? null : savedName;
+        } else {
+            this.followPlayerName = null;
         }
         if (tag.contains("CommandGotoX") && tag.contains("CommandGotoY") && tag.contains("CommandGotoZ")) {
             this.commandGotoTarget = new Vec3(
@@ -1048,18 +1060,31 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     // ==================== 导航、跟随与抓取控制 API ====================
 
+    private void clearFollowTarget() {
+        this.followPlayerUuid = null;
+        this.followPlayerName = null;
+    }
+
     public boolean toggleFollowPlayer(Player player) {
         this.assignOwnerIfAbsent(player);
         this.clearCommandGotoTarget();
         this.cancelDirectedAttack();
-        if (this.followPlayerUuid != null && this.followPlayerUuid.equals(player.getUUID())) {
-            this.followPlayerUuid = null;
+        boolean alreadyFollowingThisPlayer = this.isFollowingPlayer()
+                && ((this.followPlayerUuid != null && this.followPlayerUuid.equals(player.getUUID()))
+                        || (this.followPlayerName != null
+                                && this.followPlayerName.equalsIgnoreCase(player.getGameProfile().getName()))
+                        || this.getFollowPlayer() == player);
+        if (alreadyFollowingThisPlayer) {
+            this.clearFollowTarget();
+            GiantessRegistrySavedData.recordIfServer(this);
             return false;
         }
         if (this.getPosture() != POSTURE_STANDING) {
             this.setPosture(POSTURE_STANDING);
         }
         this.followPlayerUuid = player.getUUID();
+        this.followPlayerName = player.getGameProfile().getName();
+        GiantessRegistrySavedData.recordIfServer(this);
         return true;
     }
 
@@ -1068,13 +1093,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.setPosture(POSTURE_STANDING);
         }
         this.cancelDirectedAttack();
-        this.followPlayerUuid = null;
+        this.clearFollowTarget();
         this.oneShotRushActive = false;
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
         this.commandGotoTarget = target;
         this.syncGotoTargetData(target, false);
         this.macroLocomotion.clearMacroPath();
+        GiantessRegistrySavedData.recordIfServer(this);
     }
 
     /**
@@ -1085,13 +1111,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.setPosture(POSTURE_STANDING);
         }
         this.cancelDirectedAttack();
-        this.followPlayerUuid = null;
+        this.clearFollowTarget();
         this.oneShotRushActive = true;
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
         this.commandGotoTarget = target;
         this.syncGotoTargetData(target, true);
         this.macroLocomotion.clearMacroPath();
+        GiantessRegistrySavedData.recordIfServer(this);
     }
 
     /**
@@ -1110,13 +1137,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.getGrabState() != GRAB_IDLE) {
             this.releaseImmediately(false);
         }
-        this.followPlayerUuid = null;
+        this.clearFollowTarget();
         this.clearCommandGotoTarget();
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
         this.macroLocomotion.clearMacroPath();
         this.directedAttackController.start(attackMode, targetPos, targetEntity);
         this.syncDirectedAttackData();
+        GiantessRegistrySavedData.recordIfServer(this);
     }
 
     public void cancelDirectedAttack() {
@@ -1219,7 +1247,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     public void stopMovement() {
-        this.followPlayerUuid = null;
+        this.clearFollowTarget();
+        this.stopCurrentPathAndActions();
+        GiantessRegistrySavedData.recordIfServer(this);
+    }
+
+    private void stopCurrentPathAndActions() {
         this.clearCommandGotoTarget();
         this.cancelDirectedAttack();
         this.wanderJogging = false;
@@ -1240,7 +1273,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     public boolean isFollowingPlayer() {
-        return this.followPlayerUuid != null;
+        return this.followPlayerUuid != null
+                || (this.followPlayerName != null && !this.followPlayerName.isBlank());
     }
 
     public boolean hasGotoTarget() {
@@ -1248,10 +1282,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 安全传送至指定世界坐标（自动贴地、清空攀爬状态并重置双脚落点）。
+     * 安全传送至指定世界坐标（自动贴地、清空攀爬状态并重置双脚落点，保留既有跟随状态）。
      */
     public void teleportSafelyTo(double x, double y, double z) {
-        this.stopMovement();
+        this.stopCurrentPathAndActions();
         if (this.climbController.isClimbing()) {
             this.finishMantleClimb();
         }
@@ -1293,7 +1327,39 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Nullable
     public Player getFollowPlayer() {
-        return this.followPlayerUuid != null ? this.level().getPlayerByUUID(this.followPlayerUuid) : null;
+        if (!this.isFollowingPlayer()) {
+            return null;
+        }
+        // 1. 优先按 UUID 精准查找
+        if (this.followPlayerUuid != null) {
+            Player byUuid = this.level().getPlayerByUUID(this.followPlayerUuid);
+            if (byUuid != null) {
+                this.followPlayerName = byUuid.getGameProfile().getName();
+                return byUuid;
+            }
+        }
+        // 2. 兼容离线/在线 UUID 变化：按玩家名回退并自动刷新 UUID
+        if (this.followPlayerName != null && !this.followPlayerName.isBlank()) {
+            for (Player candidate : this.level().players()) {
+                if (this.followPlayerName.equalsIgnoreCase(candidate.getGameProfile().getName())) {
+                    this.followPlayerUuid = candidate.getUUID();
+                    GiantessRegistrySavedData.recordIfServer(this);
+                    return candidate;
+                }
+            }
+        }
+        // 3. 兼容单人本地/开发环境重启后随机开发用户名导致的 UUID 变更（仅限未开放局域网的纯单人世界）
+        if (this.level() instanceof ServerLevel serverLevel
+                && serverLevel.getServer().isSingleplayer()
+                && !serverLevel.getServer().isPublished()
+                && serverLevel.players().size() == 1) {
+            ServerPlayer soloPlayer = serverLevel.players().get(0);
+            this.followPlayerUuid = soloPlayer.getUUID();
+            this.followPlayerName = soloPlayer.getGameProfile().getName();
+            GiantessRegistrySavedData.recordIfServer(this);
+            return soloPlayer;
+        }
+        return null;
     }
 
     public void startGrabbing(Entity target) {
@@ -1901,7 +1967,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
             if (this.climbCooldownTicks == 0 && this.getGrabState() == GRAB_IDLE && this.onGround()) {
                 boolean hasNav = this.commandGotoTarget != null
-                        || this.followPlayerUuid != null
+                        || this.isFollowingPlayer()
                         || this.directedAttackController.isApproaching();
                 boolean steepMountainApproach = hasNav && this.macroLocomotion.getSteepApproachTicks() >= 14;
                 boolean navigatingHardStuck = hasNav && this.macroLocomotion.getStuckTicks() >= 40;
@@ -3383,6 +3449,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         public boolean canContinueToUse() {
             if (this.giantess.getGrabState() != GRAB_IDLE
                     || this.giantess.getClimbState() != CLIMB_NONE
+                    || this.giantess.isDirectedAttackActive()
                     || this.giantess.commandGotoTarget != null) {
                 return false;
             }
@@ -3433,7 +3500,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return this.giantess.getGrabState() == GRAB_IDLE
                     && this.giantess.getClimbState() == CLIMB_NONE
                     && this.giantess.getPosture() == POSTURE_STANDING
-                    && this.giantess.followPlayerUuid == null
+                    && !this.giantess.isFollowingPlayer()
                     && !this.giantess.isDirectedAttackActive()
                     && this.giantess.commandGotoTarget == null
                     && this.giantess.commandIdleHoldTicks <= 0
@@ -3464,7 +3531,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return this.giantess.getGrabState() == GRAB_IDLE
                     && this.giantess.getClimbState() == CLIMB_NONE
                     && this.giantess.getPosture() == POSTURE_STANDING
-                    && this.giantess.followPlayerUuid == null
+                    && !this.giantess.isFollowingPlayer()
                     && !this.giantess.isDirectedAttackActive()
                     && this.giantess.commandGotoTarget == null
                     && this.giantess.commandIdleHoldTicks <= 0

@@ -631,7 +631,7 @@ public class GiantessControlScreen extends Screen {
         TerminalButton gotoBtn = TerminalButton.of(
                 innerX, moveRowY, w4, moveRowH,
                 UiIcons.buttonLabel(this.font, w4, UiIcons.MOVE, ChatFormatting.AQUA, "走到", ChatFormatting.WHITE),
-                btn -> this.startMovePointSelection(selected, false),
+                btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.GOTO),
                 TerminalButton.Variant.ACCENT_AQUA,
                 Tooltip.create(Component.literal("点击后关闭面板，视角选择地点并左键确认前往"))
         );
@@ -641,7 +641,7 @@ public class GiantessControlScreen extends Screen {
         TerminalButton rushBtn = TerminalButton.of(
                 innerX + (w4 + gap), moveRowY, w4, moveRowH,
                 UiIcons.buttonLabel(this.font, w4, UiIcons.RUSH, ChatFormatting.GOLD, "奔袭", ChatFormatting.GOLD),
-                btn -> this.startMovePointSelection(selected, true),
+                btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.RUSH),
                 TerminalButton.Variant.ACCENT_GOLD,
                 Tooltip.create(Component.literal("点击后关闭面板，视角选择地点并左键确认全力奔袭"))
         );
@@ -658,26 +658,41 @@ public class GiantessControlScreen extends Screen {
                 TerminalButton.Variant.NORMAL,
                 "立即取消当前行走/跟随/奔袭/破坏指令", selected, ModNetwork.ACTION_STOP, false, true);
 
-        // 卡片 1：踩踏与袭击（三个踩踏/袭击动作独立区域）
+        // 卡片 1：踩踏与袭击（三个踩踏/袭击动作独立区域，点击关闭面板后选点确认）
         int atkHeader = this.mainAttackH < 34 ? 12 : 14;
         int atkRowH = Math.max(14, Math.min(19, this.mainAttackH - atkHeader - 4));
         int atkRowY = this.mainAttackY + atkHeader + Math.max(0, (this.mainAttackH - atkHeader - atkRowH - 3) / 2);
 
-        this.addActionButton(innerX, atkRowY, w3, atkRowH,
-                UiIcons.PACE, ChatFormatting.RED, "重踏", ChatFormatting.RED,
+        TerminalButton stompBtn = TerminalButton.of(
+                innerX, atkRowY, w3, atkRowH,
+                UiIcons.buttonLabel(this.font, w3, UiIcons.PACE, ChatFormatting.RED, "重踏", ChatFormatting.RED),
+                btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.STOMP),
                 TerminalButton.Variant.DANGER,
-                "指哪踩哪：走近高抬腿猛踩准星目标（瞄准生物时自动追踪）",
-                selected, ModNetwork.ACTION_STOMP_LOOK, true, true);
-        this.addActionButton(innerX + w3 + gap, atkRowY, w3, atkRowH,
-                UiIcons.RUSH, ChatFormatting.GOLD, "连踩", ChatFormatting.GOLD,
+                Tooltip.create(Component.literal("点击后关闭面板，选择地点或生物并左键确认重踏"))
+        );
+        stompBtn.active = hasSelection;
+        this.addRenderableWidget(stompBtn);
+
+        TerminalButton crushBtn = TerminalButton.of(
+                innerX + w3 + gap, atkRowY, w3, atkRowH,
+                UiIcons.buttonLabel(this.font, w3, UiIcons.RUSH, ChatFormatting.GOLD, "连踩", ChatFormatting.GOLD),
+                btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.CRUSH),
                 TerminalButton.Variant.ACCENT_GOLD,
-                "连续踩扁：左右脚交替猛踩准星建筑或追踪生物直到夷平/击杀",
-                selected, ModNetwork.ACTION_CRUSH_LOOK, true, true);
-        this.addActionButton(innerX + (w3 + gap) * 2, atkRowY, innerW - (w3 + gap) * 2, atkRowH,
-                UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "掌拍", ChatFormatting.LIGHT_PURPLE,
+                Tooltip.create(Component.literal("点击后关闭面板，选择地点或生物并左键确认连续踩扁"))
+        );
+        crushBtn.active = hasSelection;
+        this.addRenderableWidget(crushBtn);
+
+        TerminalButton palmSlamBtn = TerminalButton.of(
+                innerX + (w3 + gap) * 2, atkRowY, innerW - (w3 + gap) * 2, atkRowH,
+                UiIcons.buttonLabel(this.font, innerW - (w3 + gap) * 2,
+                        UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "掌拍", ChatFormatting.LIGHT_PURPLE),
+                btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.PALM_SLAM),
                 TerminalButton.Variant.ACCENT_PURPLE,
-                "俯身手掌拍砸：高举右手猛砸准星墙体、屋顶、树冠或小目标",
-                selected, ModNetwork.ACTION_PALM_SLAM_LOOK, true, true);
+                Tooltip.create(Component.literal("点击后关闭面板，选择地点或生物并左键确认俯身掌拍"))
+        );
+        palmSlamBtn.active = hasSelection;
+        this.addRenderableWidget(palmSlamBtn);
 
         // 卡片 2：肢体互动（第 1 行抓取/放肩/攀爬；第 2 行放下/抛出；第 3 行 5 种姿态）
         int intHeader = this.mainInteractH < 72 ? 12 : 14;
@@ -768,11 +783,12 @@ public class GiantessControlScreen extends Screen {
         }
     }
 
-    private void startMovePointSelection(@Nullable GiantessSummary selected, boolean isRush) {
+    private void startPointSelection(@Nullable GiantessSummary selected,
+                                     GiantessPointSelectController.SelectMode mode) {
         if (selected == null) {
             return;
         }
-        GiantessPointSelectController.startSelection(selected.uuid(), isRush);
+        GiantessPointSelectController.startSelection(selected.uuid(), mode);
         if (this.minecraft != null) {
             this.minecraft.setScreen(null);
         }

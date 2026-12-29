@@ -94,31 +94,56 @@ public final class GiantessStompPreviewRenderer {
                     yawDeg, mode, pulse, true, partialTick);
         }
 
-        // 2. 玩家手持控制器且快捷模式为重踏 / 连踩 / 掌拍时，实时渲染准星落点脚印/掌拍预览轮廓
-        if (mc.screen == null && !GiantessHoldAimController.isInAimMode() && !GiantessPointSelectController.isSelecting()) {
-            ItemStack controller = findHeldController(mc.player);
-            if (!controller.isEmpty()) {
-                int quickMode = GiantessControllerItem.getQuickMode(controller);
-                if (GiantessControllerItem.isDirectedAttackQuickMode(quickMode)) {
-                    GiantessDummyEntity bound = resolvePreviewGiantess(mc, controller);
-                    if (bound != null) {
-                        GiantessControllerItem.DirectedAimResult aim =
-                                GiantessControllerItem.raycastDirectedTarget(mc.player, PREVIEW_RAYCAST_RANGE, bound);
-                        Vec3 previewPos = aim.targetEntity() != null
-                                ? aim.targetEntity().getPosition(partialTick)
-                                : aim.targetPos();
-                        int attackMode = GiantessControllerItem.quickModeToDirectedAttackMode(quickMode);
-                        float yawDeg = computeApproachYaw(bound.position(), previewPos, bound.yBodyRot);
+        // 2. 实时渲染准星落点脚印/掌拍预览轮廓（优先响应主面板选点模式，其次响应快捷破坏模式）
+        if (mc.screen == null && !GiantessHoldAimController.isInAimMode()) {
+            int selectingAttackMode = GiantessPointSelectController.getSelectingDirectedAttackMode();
+            if (selectingAttackMode != GiantessDirectedAttackController.MODE_NONE) {
+                GiantessDummyEntity bound = resolveGiantessByUuidOrNearest(
+                        mc, GiantessPointSelectController.getSelectingTargetUuid());
+                GiantessControllerItem.DirectedAimResult aim =
+                        GiantessControllerItem.raycastDirectedTarget(mc.player, 320.0D, bound);
+                Vec3 previewPos = aim.targetEntity() != null
+                        ? aim.targetEntity().getPosition(partialTick)
+                        : aim.targetPos();
+                float scale = bound != null ? bound.getGiantessScale() : 10.0F;
+                float yawDeg = bound != null
+                        ? computeApproachYaw(bound.position(), previewPos, bound.yBodyRot)
+                        : mc.player.getYRot();
 
-                        if (consumer == null) {
-                            poseStack.pushPose();
-                            poseStack.translate(-cam.x, -cam.y, -cam.z);
-                            mat4 = poseStack.last().pose();
-                            consumer = buffers.getBuffer(RenderType.debugQuads());
+                if (consumer == null) {
+                    poseStack.pushPose();
+                    poseStack.translate(-cam.x, -cam.y, -cam.z);
+                    mat4 = poseStack.last().pose();
+                    consumer = buffers.getBuffer(RenderType.debugQuads());
+                }
+
+                drawAttackMarker(consumer, mat4, cam, previewPos, aim.targetEntity(),
+                        scale, yawDeg, selectingAttackMode, pulse, false, partialTick);
+            } else if (!GiantessPointSelectController.isSelecting()) {
+                ItemStack controller = findHeldController(mc.player);
+                if (!controller.isEmpty()) {
+                    int quickMode = GiantessControllerItem.getQuickMode(controller);
+                    if (GiantessControllerItem.isDirectedAttackQuickMode(quickMode)) {
+                        GiantessDummyEntity bound = resolvePreviewGiantess(mc, controller);
+                        if (bound != null) {
+                            GiantessControllerItem.DirectedAimResult aim =
+                                    GiantessControllerItem.raycastDirectedTarget(mc.player, PREVIEW_RAYCAST_RANGE, bound);
+                            Vec3 previewPos = aim.targetEntity() != null
+                                    ? aim.targetEntity().getPosition(partialTick)
+                                    : aim.targetPos();
+                            int attackMode = GiantessControllerItem.quickModeToDirectedAttackMode(quickMode);
+                            float yawDeg = computeApproachYaw(bound.position(), previewPos, bound.yBodyRot);
+
+                            if (consumer == null) {
+                                poseStack.pushPose();
+                                poseStack.translate(-cam.x, -cam.y, -cam.z);
+                                mat4 = poseStack.last().pose();
+                                consumer = buffers.getBuffer(RenderType.debugQuads());
+                            }
+
+                            drawAttackMarker(consumer, mat4, cam, previewPos, aim.targetEntity(),
+                                    bound.getGiantessScale(), yawDeg, attackMode, pulse, false, partialTick);
                         }
-
-                        drawAttackMarker(consumer, mat4, cam, previewPos, aim.targetEntity(),
-                                bound.getGiantessScale(), yawDeg, attackMode, pulse, false, partialTick);
                     }
                 }
             }
@@ -421,10 +446,14 @@ public final class GiantessStompPreviewRenderer {
 
     @Nullable
     private static GiantessDummyEntity resolvePreviewGiantess(Minecraft mc, ItemStack controller) {
+        return resolveGiantessByUuidOrNearest(mc, GiantessControllerItem.getSelectedUuid(controller));
+    }
+
+    @Nullable
+    private static GiantessDummyEntity resolveGiantessByUuidOrNearest(Minecraft mc, @Nullable UUID boundUuid) {
         if (mc.level == null || mc.player == null) {
             return null;
         }
-        UUID boundUuid = GiantessControllerItem.getSelectedUuid(controller);
         GiantessDummyEntity nearest = null;
         double bestDistSq = Double.MAX_VALUE;
         for (Entity entity : mc.level.entitiesForRendering()) {

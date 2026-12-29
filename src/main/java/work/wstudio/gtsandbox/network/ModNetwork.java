@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -179,10 +180,10 @@ public final class ModNetwork {
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
 
         CHANNEL.registerMessage(nextPacketId++,
-                C2SCommandMoveToPosPacket.class,
-                C2SCommandMoveToPosPacket::encode,
-                C2SCommandMoveToPosPacket::decode,
-                C2SCommandMoveToPosPacket::handle,
+                C2SPointCommandPacket.class,
+                C2SPointCommandPacket::encode,
+                C2SPointCommandPacket::decode,
+                C2SPointCommandPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 
@@ -1144,34 +1145,43 @@ public final class ModNetwork {
     }
 
     /**
-     * 客户端在主面板点击「走到 / 奔袭」并选定世界坐标后发往服务端执行。
+     * 客户端在主面板点击「走到 / 奔袭 / 重踏 / 连踩 / 掌拍」并选定世界坐标或生物后发往服务端执行。
      */
-    public record C2SCommandMoveToPosPacket(
+    public record C2SPointCommandPacket(
             UUID targetUuid,
-            boolean rush,
+            int mode,
             double x,
             double y,
-            double z
+            double z,
+            int targetEntityId
     ) {
-        public static void encode(C2SCommandMoveToPosPacket msg, FriendlyByteBuf buf) {
+        public static final int MODE_GOTO = 0;
+        public static final int MODE_RUSH = 1;
+        public static final int MODE_STOMP = 2;
+        public static final int MODE_CRUSH = 3;
+        public static final int MODE_PALM_SLAM = 4;
+
+        public static void encode(C2SPointCommandPacket msg, FriendlyByteBuf buf) {
             buf.writeUUID(msg.targetUuid);
-            buf.writeBoolean(msg.rush);
+            buf.writeVarInt(msg.mode);
             buf.writeDouble(msg.x);
             buf.writeDouble(msg.y);
             buf.writeDouble(msg.z);
+            buf.writeVarInt(msg.targetEntityId);
         }
 
-        public static C2SCommandMoveToPosPacket decode(FriendlyByteBuf buf) {
-            return new C2SCommandMoveToPosPacket(
+        public static C2SPointCommandPacket decode(FriendlyByteBuf buf) {
+            return new C2SPointCommandPacket(
                     buf.readUUID(),
-                    buf.readBoolean(),
+                    buf.readVarInt(),
                     buf.readDouble(),
                     buf.readDouble(),
-                    buf.readDouble()
+                    buf.readDouble(),
+                    buf.readVarInt()
             );
         }
 
-        public static void handle(C2SCommandMoveToPosPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+        public static void handle(C2SPointCommandPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
             NetworkEvent.Context ctx = ctxSupplier.get();
             ctx.enqueueWork(() -> {
                 ServerPlayer player = ctx.getSender();
@@ -1213,13 +1223,46 @@ public final class ModNetwork {
                 }
 
                 Vec3 dest = new Vec3(msg.x, msg.y, msg.z);
-                if (msg.rush) {
-                    target.setCommandRushTarget(dest);
-                } else {
-                    target.setCommandGotoTarget(dest);
+                switch (msg.mode) {
+                    case MODE_GOTO -> target.setCommandGotoTarget(dest);
+                    case MODE_RUSH -> target.setCommandRushTarget(dest);
+                    case MODE_STOMP, MODE_CRUSH, MODE_PALM_SLAM -> {
+                        int attackMode = switch (msg.mode) {
+                            case MODE_CRUSH -> GiantessDirectedAttackController.MODE_STOMP_MULTI;
+                            case MODE_PALM_SLAM -> GiantessDirectedAttackController.MODE_PALM_SLAM;
+                            default -> GiantessDirectedAttackController.MODE_STOMP_SINGLE;
+                        };
+                        Entity tracked = resolveValidAttackEntity(level, msg.targetEntityId, player, target);
+                        Vec3 attackPos = tracked != null ? tracked.position() : dest;
+                        target.startDirectedAttack(attackMode, attackPos, tracked);
+                    }
+                    default -> {
+                    }
                 }
             });
             ctx.setPacketHandled(true);
+        }
+
+        @Nullable
+        private static Entity resolveValidAttackEntity(
+                ServerLevel level,
+                int entityId,
+                ServerPlayer player,
+                GiantessDummyEntity giantess
+        ) {
+            if (entityId < 0) {
+                return null;
+            }
+            Entity entity = level.getEntity(entityId);
+            if (entity instanceof LivingEntity living
+                    && living.isAlive()
+                    && !living.isSpectator()
+                    && living != player
+                    && living != giantess
+                    && !(living instanceof GiantessDummyEntity)) {
+                return living;
+            }
+            return null;
         }
     }
 }

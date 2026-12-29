@@ -32,37 +32,71 @@ import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.gui.KeyHintHudCard;
 import work.wstudio.gtsandbox.client.gui.KeyHintHudCard.KeyHintRow;
 import work.wstudio.gtsandbox.client.gui.SilverKeyIcons;
+import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessMacroLocomotion;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * 控制终端客户端选点与快捷操作 HUD 控制器：
  * <ul>
- *     <li>在主面板点击「走到」或「奔袭」后关闭面板，进入实时 3D 落点预览选点模式：
- *         左键确认前往/奔袭，右键或 Esc 取消选点；</li>
+ *     <li>在主面板点击「走到 / 奔袭 / 重踏 / 连踩 / 掌拍」后关闭面板，进入实时 3D 落点预览选点模式：
+ *         左键确认目标地点（踩踏/袭击支持锁定生物），右键或 Esc 取消选点；</li>
  *     <li>手持控制终端且绑定有快捷动作时，在屏幕右侧仅展示按键与快捷操作名称（不提示右键打开面板）。</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GiantessPointSelectController {
 
+    /** 主面板选点指令类型 */
+    public enum SelectMode {
+        GOTO(ModNetwork.C2SPointCommandPacket.MODE_GOTO, GiantessDirectedAttackController.MODE_NONE),
+        RUSH(ModNetwork.C2SPointCommandPacket.MODE_RUSH, GiantessDirectedAttackController.MODE_NONE),
+        STOMP(ModNetwork.C2SPointCommandPacket.MODE_STOMP, GiantessDirectedAttackController.MODE_STOMP_SINGLE),
+        CRUSH(ModNetwork.C2SPointCommandPacket.MODE_CRUSH, GiantessDirectedAttackController.MODE_STOMP_MULTI),
+        PALM_SLAM(ModNetwork.C2SPointCommandPacket.MODE_PALM_SLAM, GiantessDirectedAttackController.MODE_PALM_SLAM);
+
+        private final int packetMode;
+        private final int directedAttackMode;
+
+        SelectMode(int packetMode, int directedAttackMode) {
+            this.packetMode = packetMode;
+            this.directedAttackMode = directedAttackMode;
+        }
+
+        public int getPacketMode() {
+            return this.packetMode;
+        }
+
+        public int getDirectedAttackMode() {
+            return this.directedAttackMode;
+        }
+
+        public boolean isDirectedAttack() {
+            return this.directedAttackMode != GiantessDirectedAttackController.MODE_NONE;
+        }
+    }
+
     private static final double GOTO_MAX_RANGE = 600.0D;
     private static final double RUSH_MAX_RANGE = 800.0D;
+    private static final double ATTACK_MAX_RANGE = 320.0D;
     private static final double SKY_FALLBACK_DIST = 80.0D;
 
     private static boolean selecting = false;
     @Nullable
     private static UUID targetUuid = null;
-    private static boolean rushMode = false;
+    private static SelectMode selectMode = SelectMode.GOTO;
     private static boolean requireLeftRelease = false;
     @Nullable
     private static Vec3 previewTarget = null;
+    @Nullable
+    private static Entity previewTargetEntity = null;
 
     private GiantessPointSelectController() {
     }
@@ -71,27 +105,39 @@ public final class GiantessPointSelectController {
         return selecting;
     }
 
+    @Nullable
+    public static UUID getSelectingTargetUuid() {
+        return selecting ? targetUuid : null;
+    }
+
+    public static int getSelectingDirectedAttackMode() {
+        return selecting ? selectMode.getDirectedAttackMode() : GiantessDirectedAttackController.MODE_NONE;
+    }
+
     /**
-     * 进入「走到 / 奔袭」选点模式（由主面板点击按钮触发）。
+     * 进入选点模式（由主面板点击「走到 / 奔袭 / 重踏 / 连踩 / 掌拍」触发）。
      */
-    public static void startSelection(UUID giantessUuid, boolean isRush) {
+    public static void startSelection(UUID giantessUuid, SelectMode mode) {
         selecting = true;
         targetUuid = giantessUuid;
-        rushMode = isRush;
+        selectMode = mode;
         requireLeftRelease = true;
         previewTarget = null;
+        previewTargetEntity = null;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.7F, isRush ? 1.25F : 1.05F);
+            float pitch = mode == SelectMode.GOTO ? 1.05F : 1.25F;
+            mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.7F, pitch);
         }
     }
 
     public static void cancelSelection() {
         selecting = false;
         targetUuid = null;
-        rushMode = false;
+        selectMode = SelectMode.GOTO;
         requireLeftRelease = false;
         previewTarget = null;
+        previewTargetEntity = null;
     }
 
     @SubscribeEvent
@@ -128,11 +174,23 @@ public final class GiantessPointSelectController {
             if (requireLeftRelease) {
                 return;
             }
-            Vec3 dest = previewTarget != null ? previewTarget : sampleDestination(mc);
-            if (dest != null && targetUuid != null) {
-                ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SCommandMoveToPosPacket(
-                        targetUuid, rushMode, dest.x, dest.y, dest.z));
-                mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.65F, rushMode ? 1.2F : 1.0F);
+            if (previewTarget == null) {
+                sampleSelectionTarget(mc);
+            }
+            if (previewTarget != null && targetUuid != null) {
+                int entityId = (selectMode.isDirectedAttack() && previewTargetEntity != null && previewTargetEntity.isAlive())
+                        ? previewTargetEntity.getId()
+                        : -1;
+                ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SPointCommandPacket(
+                        targetUuid,
+                        selectMode.getPacketMode(),
+                        previewTarget.x,
+                        previewTarget.y,
+                        previewTarget.z,
+                        entityId
+                ));
+                mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.65F,
+                        selectMode == SelectMode.GOTO ? 1.0F : 1.2F);
                 cancelSelection();
             }
             return;
@@ -159,29 +217,44 @@ public final class GiantessPointSelectController {
         if (requireLeftRelease && !mc.options.keyAttack.isDown()) {
             requireLeftRelease = false;
         }
-        previewTarget = sampleDestination(mc);
+        sampleSelectionTarget(mc);
     }
 
-    @Nullable
-    private static Vec3 sampleDestination(Minecraft mc) {
+    private static void sampleSelectionTarget(Minecraft mc) {
         if (mc.level == null || mc.player == null) {
-            return null;
+            previewTarget = null;
+            previewTargetEntity = null;
+            return;
         }
-        double maxRange = rushMode ? RUSH_MAX_RANGE : GOTO_MAX_RANGE;
+        if (selectMode.isDirectedAttack()) {
+            GiantessDummyEntity bound = findClientGiantess(mc, targetUuid);
+            GiantessControllerItem.DirectedAimResult aim =
+                    GiantessControllerItem.raycastDirectedTarget(mc.player, ATTACK_MAX_RANGE, bound);
+            previewTargetEntity = aim.targetEntity();
+            previewTarget = aim.targetEntity() != null ? aim.targetEntity().position() : aim.targetPos();
+            return;
+        }
+
+        previewTargetEntity = null;
+        double maxRange = selectMode == SelectMode.RUSH ? RUSH_MAX_RANGE : GOTO_MAX_RANGE;
         HitResult hit = mc.player.pick(maxRange, 1.0F, false);
         if (hit.getType() == HitResult.Type.BLOCK) {
-            return hit.getLocation();
+            previewTarget = hit.getLocation();
+            return;
         }
         Vec3 eye = mc.player.getEyePosition(1.0F);
         Vec3 airPt = eye.add(mc.player.getLookAngle().scale(SKY_FALLBACK_DIST));
         double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(
                 mc.level, airPt.x, airPt.z, mc.player.getY(), 10.0F);
-        return new Vec3(airPt.x, groundY, airPt.z);
+        previewTarget = new Vec3(airPt.x, groundY, airPt.z);
     }
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES || !selecting || previewTarget == null) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES
+                || !selecting
+                || selectMode.isDirectedAttack()
+                || previewTarget == null) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -194,6 +267,7 @@ public final class GiantessPointSelectController {
         float pulse = 0.90F + 0.10F * Mth.sin(time * 0.24F);
         Vec3 target = previewTarget;
 
+        boolean rushMode = selectMode == SelectMode.RUSH;
         float r = rushMode ? 1.00F : 0.22F;
         float g = rushMode ? 0.62F : 0.82F;
         float b = rushMode ? 0.14F : 1.00F;
@@ -257,18 +331,51 @@ public final class GiantessPointSelectController {
         int screenW = event.getWindow().getGuiScaledWidth();
         int screenH = event.getWindow().getGuiScaledHeight();
 
-        // 1. 正在为「走到 / 奔袭」选择地点
+        // 1. 正在为「走到 / 奔袭 / 重踏 / 连踩 / 掌拍」选择地点或目标
         if (selecting) {
-            String title = rushMode ? "§6● 选择地点 · 奔袭" : "§b● 选择地点 · 走到";
-            int accent = rushMode ? 0xFFFFAA33 : 0xFF38D4FF;
-            List<KeyHintRow> rows = List.of(
-                    new KeyHintRow(
-                            attackKey,
-                            SilverKeyIcons.text(rushMode ? "确认奔袭地点" : "确认前往地点", ChatFormatting.WHITE)),
-                    new KeyHintRow(
-                            SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),
-                            SilverKeyIcons.text("取消选择", ChatFormatting.GRAY))
-            );
+            String title;
+            int accent;
+            String confirmText;
+            switch (selectMode) {
+                case RUSH -> {
+                    title = "§6● 选择地点 · 奔袭";
+                    accent = 0xFFFFAA33;
+                    confirmText = "确认奔袭地点";
+                }
+                case STOMP -> {
+                    title = "§c● 选择目标 · 重踏";
+                    accent = 0xFFFF4252;
+                    confirmText = "确认重踏目标";
+                }
+                case CRUSH -> {
+                    title = "§6● 选择目标 · 连踩";
+                    accent = 0xFFFF7B24;
+                    confirmText = "确认连踩目标";
+                }
+                case PALM_SLAM -> {
+                    title = "§d● 选择目标 · 掌拍";
+                    accent = 0xFFE84DFF;
+                    confirmText = "确认掌拍目标";
+                }
+                default -> {
+                    title = "§b● 选择地点 · 走到";
+                    accent = 0xFF38D4FF;
+                    confirmText = "确认前往地点";
+                }
+            }
+
+            List<KeyHintRow> rows = new ArrayList<>();
+            if (selectMode.isDirectedAttack() && previewTargetEntity != null && previewTargetEntity.isAlive()) {
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.text("锁定", ChatFormatting.RED),
+                        SilverKeyIcons.text(previewTargetEntity.getDisplayName().getString(), ChatFormatting.WHITE)));
+            }
+            rows.add(new KeyHintRow(
+                    attackKey,
+                    SilverKeyIcons.text(confirmText, ChatFormatting.WHITE)));
+            rows.add(new KeyHintRow(
+                    SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),
+                    SilverKeyIcons.text("取消选择", ChatFormatting.GRAY)));
             KeyHintHudCard.render(event.getGuiGraphics(), screenW, screenH, title, accent, rows, false, 0.0F);
             return;
         }
@@ -327,6 +434,20 @@ public final class GiantessPointSelectController {
             case GiantessControllerItem.MODE_PALM_SLAM -> 0xFFE84DFF;
             default -> 0xFF38D4FF;
         };
+    }
+
+    @Nullable
+    private static GiantessDummyEntity findClientGiantess(Minecraft mc, @Nullable UUID uuid) {
+        if (mc.level == null || uuid == null) {
+            return null;
+        }
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            if (entity instanceof GiantessDummyEntity giantess && giantess.isAlive()
+                    && uuid.equals(giantess.getUUID())) {
+                return giantess;
+            }
+        }
+        return null;
     }
 
     private static ItemStack findHeldController(Player player) {
