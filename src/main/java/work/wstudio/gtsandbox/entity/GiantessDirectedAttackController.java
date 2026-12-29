@@ -20,7 +20,7 @@ import java.util.UUID;
  *   <li>{@code PHASE_ALIGN}：刹车并转身正对目标点；</li>
  *   <li>{@code PHASE_WINDUP}：单腿高抬悬停蓄力（或右臂高举蓄力），低头紧盯目标、双臂配重稳重心；</li>
  *   <li>{@code PHASE_SLAM}：爆发加速踏下/拍砸，触地瞬间派发冲击反馈与分帧破坏；</li>
- *   <li>{@code PHASE_HOLD}：踩实/压手短暂压迫停顿；连踩模式则交替左右脚循环重踏直到夷平或击杀目标；</li>
+ *   <li>{@code PHASE_HOLD}：踩实/压手短暂压迫停顿；连踩模式保持同一只脚原地重复高抬猛踩同一目标点直到夷平或击杀目标；</li>
  *   <li>{@code PHASE_RECOVER}：平滑收势回正站姿并无缝交还双脚坐标给步态控制器。</li>
  * </ol>
  */
@@ -284,7 +284,7 @@ public final class GiantessDirectedAttackController {
 
             float yawErr = Math.abs(Mth.wrapDegrees(faceYaw - entity.yBodyRot));
             if (yawErr <= 24.0F || this.phaseTicks >= MAX_ALIGN_TICKS) {
-                this.beginStrikeCycle(entity, gait, tracked);
+                this.beginStrikeCycle(entity, gait, tracked, true);
             }
             return null;
         }
@@ -299,20 +299,27 @@ public final class GiantessDirectedAttackController {
         return this.tickFootStompPose(level, entity, gait, tracked);
     }
 
-    private void beginStrikeCycle(GiantessDummyEntity entity, BipedalGaitController gait, @Nullable Entity tracked) {
-        this.leftFootAnchorWorld = gait.getLeftFootWorldPos();
-        this.rightFootAnchorWorld = gait.getRightFootWorldPos();
-        if (this.leftFootAnchorWorld.lengthSqr() < 0.01D || this.rightFootAnchorWorld.lengthSqr() < 0.01D) {
-            this.leftFootAnchorWorld = GiantessKinematics.modelPxToWorld(entity, 2.2D, 0.0D, 0.0D);
-            this.rightFootAnchorWorld = GiantessKinematics.modelPxToWorld(entity, -2.2D, 0.0D, 0.0D);
+    private void beginStrikeCycle(
+            GiantessDummyEntity entity,
+            BipedalGaitController gait,
+            @Nullable Entity tracked,
+            boolean syncFeetFromGait
+    ) {
+        if (syncFeetFromGait
+                || this.leftFootAnchorWorld.lengthSqr() < 0.01D
+                || this.rightFootAnchorWorld.lengthSqr() < 0.01D) {
+            this.leftFootAnchorWorld = gait.getLeftFootWorldPos();
+            this.rightFootAnchorWorld = gait.getRightFootWorldPos();
+            if (this.leftFootAnchorWorld.lengthSqr() < 0.01D || this.rightFootAnchorWorld.lengthSqr() < 0.01D) {
+                this.leftFootAnchorWorld = GiantessKinematics.modelPxToWorld(entity, 2.2D, 0.0D, 0.0D);
+                this.rightFootAnchorWorld = GiantessKinematics.modelPxToWorld(entity, -2.2D, 0.0D, 0.0D);
+            }
         }
 
-        // 选取起脚侧：第一脚选离目标更近的一侧脚，连续踩踏则严格左右脚交替
+        // 选取起脚侧：仅在第一脚时选离目标更近的一只脚，后续连踩始终固定用同一只脚踩同一点
         if (this.completedHits == 0) {
             Vec3 localPx = GiantessKinematics.worldToModelPx(entity, this.anchorTargetPos);
             this.useLeftFoot = localPx.x >= 0.0D;
-        } else {
-            this.useLeftFoot = !this.useLeftFoot;
         }
 
         this.activeStrikePos = this.computeStrikePointForHit(entity, tracked);
@@ -325,34 +332,23 @@ public final class GiantessDirectedAttackController {
 
     /**
      * 为当前这一击计算精确落点：
-     * - 追踪生物时直指生物脚下；
-     * - 连踩建筑/区域时围绕目标中心小幅左右交错覆盖整片结构，砸出层层叠叠的毁灭脚印。
+     * - 追踪生物时直指生物当前位置；
+     * - 定点重踏/连踩/掌拍统一瞄准选定的同一个目标点（连踩随方块压碎自动刷新地表高度）。
      */
     private Vec3 computeStrikePointForHit(GiantessDummyEntity entity, @Nullable Entity tracked) {
-        float scale = entity.getGiantessScale();
         if (tracked != null) {
             double y = (this.mode == MODE_PALM_SLAM)
                     ? tracked.getY() + tracked.getBbHeight() * 0.45D
                     : tracked.getY();
             return new Vec3(tracked.getX(), y, tracked.getZ());
         }
-        if (this.mode != MODE_STOMP_MULTI || this.completedHits == 0) {
-            return this.anchorTargetPos;
+        if (this.mode == MODE_STOMP_MULTI && this.completedHits > 0) {
+            double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                    entity.level(), this.anchorTargetPos.x, this.anchorTargetPos.z,
+                    this.anchorTargetPos.y + 3.0D, entity.getGiantessScale());
+            return new Vec3(this.anchorTargetPos.x, groundY, this.anchorTargetPos.z);
         }
-        double spread = Mth.clamp(scale * 0.14D, 0.55D, 8.0D);
-        float yawRad = this.lockedYawDeg * Mth.DEG_TO_RAD;
-        double leftX = Mth.cos(yawRad);
-        double leftZ = Mth.sin(yawRad);
-        double fwdX = -Mth.sin(yawRad);
-        double fwdZ = Mth.cos(yawRad);
-
-        double sideSign = this.useLeftFoot ? 1.0D : -1.0D;
-        double fwdSign = (this.completedHits % 2 == 1) ? 0.55D : -0.45D;
-        double ox = this.anchorTargetPos.x + leftX * sideSign * spread + fwdX * fwdSign * spread * 0.65D;
-        double oz = this.anchorTargetPos.z + leftZ * sideSign * spread + fwdZ * fwdSign * spread * 0.65D;
-        double oy = GiantessMacroLocomotion.sampleFootSurfaceY(
-                entity.level(), ox, oz, this.anchorTargetPos.y + 3.0D, scale);
-        return new Vec3(ox, oy, oz);
+        return this.anchorTargetPos;
     }
 
     // ==================== 单脚重踏 / 连续踩扁 3D 2-Bone Leg IK ====================
@@ -373,12 +369,12 @@ public final class GiantessDirectedAttackController {
         int holdDur = (this.mode == MODE_STOMP_MULTI && this.completedHits + 1 < this.maxHits) ? 6 : 11;
         int recoverDur = 7;
 
-        // 将落点钳制到单脚自然可达的前方打击区，防止超距拉扯导致畸形劈叉
+        // 将落点钳制到单脚自然可达的前方打击区，允许单脚直踩身体正中选点
         Vec3 rawTargetPx = GiantessKinematics.worldToModelPx(entity, this.activeStrikePos);
         double sideSign = this.useLeftFoot ? 1.0D : -1.0D;
         double clampedTargetX = this.useLeftFoot
-                ? Mth.clamp(rawTargetPx.x, 0.4D, 5.8D)
-                : Mth.clamp(rawTargetPx.x, -5.8D, -0.4D);
+                ? Mth.clamp(rawTargetPx.x, -0.6D, 5.8D)
+                : Mth.clamp(rawTargetPx.x, -5.8D, 0.6D);
         double clampedTargetZ = Mth.clamp(rawTargetPx.z, -9.8D, 2.2D);
         double clampedTargetY = Mth.clamp(rawTargetPx.y, -2.6D, 4.2D);
         Vec3 strikeLandPx = new Vec3(clampedTargetX, clampedTargetY, clampedTargetZ);
@@ -464,7 +460,7 @@ public final class GiantessDirectedAttackController {
                         gait.syncFromExternalFeet(this.leftFootAnchorWorld, this.rightFootAnchorWorld, entity.yBodyRot);
                         this.enterPhase(PHASE_APPROACH);
                     } else {
-                        this.beginStrikeCycle(entity, gait, tracked);
+                        this.beginStrikeCycle(entity, gait, tracked, false);
                     }
                 } else {
                     this.enterPhase(PHASE_RECOVER);

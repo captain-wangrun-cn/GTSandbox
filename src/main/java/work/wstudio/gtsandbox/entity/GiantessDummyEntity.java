@@ -771,7 +771,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.refreshDimensions();
         }
         if (clamped != POSTURE_STANDING) {
-            this.stopMovement();
+            this.stopCurrentPathAndActions();
             if (this.climbController.isClimbing()) {
                 this.finishMantleClimb();
             }
@@ -1093,7 +1093,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.setPosture(POSTURE_STANDING);
         }
         this.cancelDirectedAttack();
-        this.clearFollowTarget();
         this.oneShotRushActive = false;
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
@@ -1111,7 +1110,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.setPosture(POSTURE_STANDING);
         }
         this.cancelDirectedAttack();
-        this.clearFollowTarget();
         this.oneShotRushActive = true;
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
@@ -1137,7 +1135,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.getGrabState() != GRAB_IDLE) {
             this.releaseImmediately(false);
         }
-        this.clearFollowTarget();
         this.clearCommandGotoTarget();
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
@@ -2597,21 +2594,26 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.footstepSoundScale <= 0.001F) {
             return;
         }
-        float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 1.55F;
-        float pitch = Mth.clamp(0.68F - scale * 0.0045F, 0.50F, 0.72F);
+        BlockPos below = BlockPos.containing(impactPos.x, impactPos.y - 0.3D, impactPos.z);
+        BlockState groundState = serverLevel.getBlockState(below);
+        if (groundState.isAir()) {
+            groundState = Blocks.STONE.defaultBlockState();
+        }
+        float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 1.45F;
+        float pitch = Mth.clamp(0.70F - scale * 0.0045F, 0.50F, 0.72F);
         if (isWater) {
             serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
                     SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, volume, pitch);
             serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
                     SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume, pitch);
         } else {
+            // 纯厚重踩踏音效：劫掠兽重步 + 脚下材质步声 + 监守者低频重响
             serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
                     SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume, pitch);
             serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, volume * 1.20F, 0.50F);
+                    groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume * 0.95F, pitch);
             serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    pose.impactIsPalm() ? SoundEvents.IRON_GOLEM_ATTACK : SoundEvents.ANVIL_LAND,
-                    SoundSource.NEUTRAL, Math.min(volume * 0.72F, 6.0F), 0.52F);
+                    SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, volume * 1.25F, 0.50F);
         }
     }
 
@@ -3433,6 +3435,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         public boolean canUse() {
             if (this.giantess.getGrabState() != GRAB_IDLE
                     || this.giantess.getClimbState() != CLIMB_NONE
+                    || this.giantess.getPosture() != POSTURE_STANDING
                     || this.giantess.isDirectedAttackActive()
                     || this.giantess.commandGotoTarget != null) {
                 return false;
@@ -3449,6 +3452,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         public boolean canContinueToUse() {
             if (this.giantess.getGrabState() != GRAB_IDLE
                     || this.giantess.getClimbState() != CLIMB_NONE
+                    || this.giantess.getPosture() != POSTURE_STANDING
                     || this.giantess.isDirectedAttackActive()
                     || this.giantess.commandGotoTarget != null) {
                 return false;
