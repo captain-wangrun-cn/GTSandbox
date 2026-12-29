@@ -47,6 +47,8 @@ public record GiantessRigProportions(
         float armLowerHalfW,
         float armLowerHalfD,
         float armCenterOutX,
+        float armElbowOutX,
+        float armElbowOffsetZ,
 
         // 双腿与髋关节（纯大腿/纯小腿柱体，不含鞋尖污染）
         float hipX,
@@ -60,6 +62,8 @@ public record GiantessRigProportions(
         float legLowerHalfD,
         float legCenterOutX,
         float legLowerOffsetZ,
+        float legKneeOutX,
+        float legKneeOffsetZ,
 
         // 独立脚掌/鞋子 OBB（存在独立 Foot 骨骼且有前伸鞋尖时启用，不拉胖小腿！）
         boolean hasFootObb,
@@ -75,8 +79,8 @@ public record GiantessRigProportions(
     public static final GiantessRigProportions STANDARD = new GiantessRigProportions(
             12.0F, 18.0F, 0.0F, 4.0F, 6.0F, 2.35F,
             24.0F, 0.0F, 4.0F, 0.0F, 4.0F, 4.0F, 4.0F,
-            5.5F, 23.0F, 0.0F, 5.0F, 6.0F, 1.75F, 1.75F, 1.75F, 1.75F, 0.0F,
-            2.0F, 12.0F, 0.0F, 6.0F, 6.0F, 2.05F, 2.05F, 2.05F, 2.20F, 0.0F, 0.0F,
+            5.5F, 23.0F, 0.0F, 5.0F, 6.0F, 1.75F, 1.75F, 1.75F, 1.75F, 0.0F, 0.0F, 0.0F,
+            2.0F, 12.0F, 0.0F, 6.0F, 6.0F, 2.05F, 2.05F, 2.05F, 2.20F, 0.0F, 0.0F, 0.0F, 0.0F,
             false, 2.0F, 1.5F, 2.5F, -0.5F,
             List.of()
     );
@@ -90,9 +94,11 @@ public record GiantessRigProportions(
                 this.torsoPivotY, this.torsoCenterY, this.torsoCenterZ, this.torsoHalfW, this.torsoHalfH, this.torsoHalfD,
                 this.neckY, this.neckZ, this.headCenterOffsetY, this.headCenterOffsetZ, this.headHalfW, this.headHalfH, this.headHalfD,
                 this.shoulderX, this.shoulderY, this.shoulderZ, this.armUpperLen, this.armLowerLen,
-                this.armUpperHalfW, this.armUpperHalfD, this.armLowerHalfW, this.armLowerHalfD, this.armCenterOutX,
+                this.armUpperHalfW, this.armUpperHalfD, this.armLowerHalfW, this.armLowerHalfD,
+                this.armCenterOutX, this.armElbowOutX, this.armElbowOffsetZ,
                 this.hipX, this.hipY, this.hipZ, this.legUpperLen, this.legLowerLen,
-                this.legUpperHalfW, this.legUpperHalfD, this.legLowerHalfW, this.legLowerHalfD, this.legCenterOutX, this.legLowerOffsetZ,
+                this.legUpperHalfW, this.legUpperHalfD, this.legLowerHalfW, this.legLowerHalfD,
+                this.legCenterOutX, this.legLowerOffsetZ, this.legKneeOutX, this.legKneeOffsetZ,
                 this.hasFootObb, this.footHalfW, this.footHalfH, this.footHalfD, this.footOffsetZ,
                 obbs != null ? List.copyOf(obbs) : List.of()
         ).clamped();
@@ -128,6 +134,8 @@ public record GiantessRigProportions(
                 Mth.clamp(this.armLowerHalfW, 0.60F, 3.0F),
                 Mth.clamp(this.armLowerHalfD, 0.60F, 3.0F),
                 Mth.clamp(this.armCenterOutX, -2.0F, 2.5F),
+                Mth.clamp(this.armElbowOutX, -3.5F, 3.5F),
+                Mth.clamp(this.armElbowOffsetZ, -3.5F, 3.5F),
 
                 Mth.clamp(this.hipX, 0.9F, 5.0F),
                 Mth.clamp(this.hipY, 5.0F, 22.0F),
@@ -140,6 +148,8 @@ public record GiantessRigProportions(
                 Mth.clamp(this.legLowerHalfD, 0.75F, 3.8F),
                 Mth.clamp(this.legCenterOutX, -2.0F, 2.0F),
                 Mth.clamp(this.legLowerOffsetZ, -2.5F, 2.5F),
+                Mth.clamp(this.legKneeOutX, -3.5F, 3.5F),
+                Mth.clamp(this.legKneeOffsetZ, -3.5F, 3.5F),
 
                 this.hasFootObb,
                 Mth.clamp(this.footHalfW, 0.80F, 3.8F),
@@ -196,6 +206,8 @@ public record GiantessRigProportions(
                 && diff(this.armLowerLen, other.armLowerLen)
                 && diff(this.armUpperHalfW, other.armUpperHalfW)
                 && diff(this.armCenterOutX, other.armCenterOutX)
+                && diff(this.armElbowOutX, other.armElbowOutX)
+                && diff(this.armElbowOffsetZ, other.armElbowOffsetZ)
                 && diff(this.hipX, other.hipX)
                 && diff(this.hipY, other.hipY)
                 && diff(this.legUpperLen, other.legUpperLen)
@@ -204,6 +216,8 @@ public record GiantessRigProportions(
                 && diff(this.legLowerHalfW, other.legLowerHalfW)
                 && diff(this.legLowerHalfD, other.legLowerHalfD)
                 && diff(this.legCenterOutX, other.legCenterOutX)
+                && diff(this.legKneeOutX, other.legKneeOutX)
+                && diff(this.legKneeOffsetZ, other.legKneeOffsetZ)
                 && diff(this.footHalfD, other.footHalfD)
                 && diff(this.footOffsetZ, other.footOffsetZ)
                 && bakedListApproxEquals(this.bakedObbs, other.bakedObbs);
@@ -231,7 +245,7 @@ public record GiantessRigProportions(
 
     public CompoundTag toNbt() {
         CompoundTag tag = new CompoundTag();
-        tag.putInt("v", 3);
+        tag.putInt("v", 4);
         tag.putFloat("tpY", this.torsoPivotY);
         tag.putFloat("tcY", this.torsoCenterY);
         tag.putFloat("tcZ", this.torsoCenterZ);
@@ -257,6 +271,8 @@ public record GiantessRigProportions(
         tag.putFloat("aLW", this.armLowerHalfW);
         tag.putFloat("aLD", this.armLowerHalfD);
         tag.putFloat("aOX", this.armCenterOutX);
+        tag.putFloat("aEOX", this.armElbowOutX);
+        tag.putFloat("aEOZ", this.armElbowOffsetZ);
 
         tag.putFloat("hpX", this.hipX);
         tag.putFloat("hpY", this.hipY);
@@ -269,6 +285,8 @@ public record GiantessRigProportions(
         tag.putFloat("lLD", this.legLowerHalfD);
         tag.putFloat("lOX", this.legCenterOutX);
         tag.putFloat("lLZ", this.legLowerOffsetZ);
+        tag.putFloat("lKOX", this.legKneeOutX);
+        tag.putFloat("lKOZ", this.legKneeOffsetZ);
 
         tag.putBoolean("hasFt", this.hasFootObb);
         tag.putFloat("fHW", this.footHalfW);
@@ -315,6 +333,8 @@ public record GiantessRigProportions(
                 getF(tag, "aLW", STANDARD.armLowerHalfW),
                 getF(tag, "aLD", getF(tag, "aLW", STANDARD.armLowerHalfD)),
                 getF(tag, "aOX", 0.0F),
+                getF(tag, "aEOX", 0.0F),
+                getF(tag, "aEOZ", 0.0F),
 
                 getF(tag, "hpX", STANDARD.hipX),
                 getF(tag, "hpY", STANDARD.hipY),
@@ -327,6 +347,8 @@ public record GiantessRigProportions(
                 getF(tag, "lLD", STANDARD.legLowerHalfD),
                 getF(tag, "lOX", 0.0F),
                 getF(tag, "lLZ", 0.0F),
+                getF(tag, "lKOX", 0.0F),
+                getF(tag, "lKOZ", 0.0F),
 
                 tag.getBoolean("hasFt"),
                 getF(tag, "fHW", STANDARD.footHalfW),
@@ -383,6 +405,8 @@ public record GiantessRigProportions(
         buf.writeFloat(this.armLowerHalfW);
         buf.writeFloat(this.armLowerHalfD);
         buf.writeFloat(this.armCenterOutX);
+        buf.writeFloat(this.armElbowOutX);
+        buf.writeFloat(this.armElbowOffsetZ);
 
         buf.writeFloat(this.hipX);
         buf.writeFloat(this.hipY);
@@ -395,6 +419,8 @@ public record GiantessRigProportions(
         buf.writeFloat(this.legLowerHalfD);
         buf.writeFloat(this.legCenterOutX);
         buf.writeFloat(this.legLowerOffsetZ);
+        buf.writeFloat(this.legKneeOutX);
+        buf.writeFloat(this.legKneeOffsetZ);
 
         buf.writeBoolean(this.hasFootObb);
         buf.writeFloat(this.footHalfW);
@@ -418,12 +444,13 @@ public record GiantessRigProportions(
 
         float sX = buf.readFloat(), sY = buf.readFloat(), sZ = buf.readFloat();
         float aUL = buf.readFloat(), aLL = buf.readFloat();
-        float aUW = buf.readFloat(), aUD = buf.readFloat(), aLW = buf.readFloat(), aLD = buf.readFloat(), aOX = buf.readFloat();
+        float aUW = buf.readFloat(), aUD = buf.readFloat(), aLW = buf.readFloat(), aLD = buf.readFloat();
+        float aOX = buf.readFloat(), aEOX = buf.readFloat(), aEOZ = buf.readFloat();
 
         float hpX = buf.readFloat(), hpY = buf.readFloat(), hpZ = buf.readFloat();
         float lUL = buf.readFloat(), lLL = buf.readFloat();
         float lUW = buf.readFloat(), lUD = buf.readFloat(), lLW = buf.readFloat(), lLD = buf.readFloat();
-        float lOX = buf.readFloat(), lLZ = buf.readFloat();
+        float lOX = buf.readFloat(), lLZ = buf.readFloat(), lKOX = buf.readFloat(), lKOZ = buf.readFloat();
 
         boolean hasFt = buf.readBoolean();
         float fHW = buf.readFloat(), fHH = buf.readFloat(), fHD = buf.readFloat(), fOZ = buf.readFloat();
@@ -437,8 +464,8 @@ public record GiantessRigProportions(
         return new GiantessRigProportions(
                 tpY, tcY, tcZ, tHW, tHH, tHD,
                 nY, nZ, hOY, hOZ, hHW, hHH, hHD,
-                sX, sY, sZ, aUL, aLL, aUW, aUD, aLW, aLD, aOX,
-                hpX, hpY, hpZ, lUL, lLL, lUW, lUD, lLW, lLD, lOX, lLZ,
+                sX, sY, sZ, aUL, aLL, aUW, aUD, aLW, aLD, aOX, aEOX, aEOZ,
+                hpX, hpY, hpZ, lUL, lLL, lUW, lUD, lLW, lLD, lOX, lLZ, lKOX, lKOZ,
                 hasFt, fHW, fHH, fHD, fOZ,
                 baked
         ).clamped();

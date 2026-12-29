@@ -324,7 +324,18 @@ public final class GiantessKinematics {
     public static LimbChainPx solveLimbChain(Vec3 pivotPx, double upperLenPx, double lowerLenPx,
                                              float upperRotXDeg, float upperRotYDeg, float upperRotZDeg,
                                              float lowerRotXDeg) {
-        Vec3 upperVec = rotateZGeo(rotateY(rotateX(new Vec3(0.0D, -upperLenPx, 0.0D), upperRotXDeg), upperRotYDeg), upperRotZDeg);
+        return solveLimbChain(pivotPx, new Vec3(0.0D, -upperLenPx, 0.0D), lowerLenPx,
+                upperRotXDeg, upperRotYDeg, upperRotZDeg, lowerRotXDeg);
+    }
+
+    /**
+     * 支持真实下段关节（肘/膝）相对上段关节（肩/髋）3D 偏移的双段肢体正向运动学：
+     * 消除外置模型膝/肘枢轴前后或左右错位（如坐姿屈膝 130° 时产生的 1~2px 整段小腿/鞋掌偏移）。
+     */
+    public static LimbChainPx solveLimbChain(Vec3 pivotPx, Vec3 lowerOffsetFromUpperPx, double lowerLenPx,
+                                             float upperRotXDeg, float upperRotYDeg, float upperRotZDeg,
+                                             float lowerRotXDeg) {
+        Vec3 upperVec = rotateZGeo(rotateY(rotateX(lowerOffsetFromUpperPx, upperRotXDeg), upperRotYDeg), upperRotZDeg);
         Vec3 midJoint = pivotPx.add(upperVec);
 
         Vec3 lowerVec = rotateZGeo(rotateY(rotateX(new Vec3(0.0D, -lowerLenPx, 0.0D), upperRotXDeg + lowerRotXDeg), upperRotYDeg), upperRotZDeg);

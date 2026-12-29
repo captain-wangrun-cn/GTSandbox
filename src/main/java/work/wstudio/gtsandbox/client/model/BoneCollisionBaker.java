@@ -141,13 +141,25 @@ public final class BoneCollisionBaker {
         o[BakedBoneObb.BONE_TORSO] = new Vector3f(0.0F, p.torsoPivotY(), 0.0F);
         o[BakedBoneObb.BONE_HEAD] = new Vector3f(0.0F, p.neckY(), p.neckZ());
         o[BakedBoneObb.BONE_LEFT_ARM_UPPER] = new Vector3f(p.shoulderX(), p.shoulderY(), p.shoulderZ());
-        o[BakedBoneObb.BONE_LEFT_ARM_LOWER] = new Vector3f(p.shoulderX(), p.shoulderY() - p.armUpperLen(), p.shoulderZ());
+        o[BakedBoneObb.BONE_LEFT_ARM_LOWER] = new Vector3f(
+                p.shoulderX() + p.armElbowOutX(),
+                p.shoulderY() - p.armUpperLen(),
+                p.shoulderZ() + p.armElbowOffsetZ());
         o[BakedBoneObb.BONE_RIGHT_ARM_UPPER] = new Vector3f(-p.shoulderX(), p.shoulderY(), p.shoulderZ());
-        o[BakedBoneObb.BONE_RIGHT_ARM_LOWER] = new Vector3f(-p.shoulderX(), p.shoulderY() - p.armUpperLen(), p.shoulderZ());
+        o[BakedBoneObb.BONE_RIGHT_ARM_LOWER] = new Vector3f(
+                -p.shoulderX() - p.armElbowOutX(),
+                p.shoulderY() - p.armUpperLen(),
+                p.shoulderZ() + p.armElbowOffsetZ());
         o[BakedBoneObb.BONE_LEFT_LEG_UPPER] = new Vector3f(p.hipX(), p.hipY(), p.hipZ());
-        o[BakedBoneObb.BONE_LEFT_LEG_LOWER] = new Vector3f(p.hipX(), p.hipY() - p.legUpperLen(), p.hipZ());
+        o[BakedBoneObb.BONE_LEFT_LEG_LOWER] = new Vector3f(
+                p.hipX() + p.legKneeOutX(),
+                p.hipY() - p.legUpperLen(),
+                p.hipZ() + p.legKneeOffsetZ());
         o[BakedBoneObb.BONE_RIGHT_LEG_UPPER] = new Vector3f(-p.hipX(), p.hipY(), p.hipZ());
-        o[BakedBoneObb.BONE_RIGHT_LEG_LOWER] = new Vector3f(-p.hipX(), p.hipY() - p.legUpperLen(), p.hipZ());
+        o[BakedBoneObb.BONE_RIGHT_LEG_LOWER] = new Vector3f(
+                -p.hipX() - p.legKneeOutX(),
+                p.hipY() - p.legUpperLen(),
+                p.hipZ() + p.legKneeOffsetZ());
         return o;
     }
 

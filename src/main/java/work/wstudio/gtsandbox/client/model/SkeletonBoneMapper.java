@@ -793,13 +793,22 @@ public final class SkeletonBoneMapper {
         float armCenterAbsX = measureSymCenterAbsX(lArmUpBox, rArmUpBox, visualScale, shoulderX);
         float armCenterOutX = armCenterAbsX - shoulderX;
 
+        // 测量下段关节（肘/膝）相对上段关节（肩/髋）的真实 3D 水平偏移（解决屈膝坐姿/曲臂撑地时小腿/鞋掌整体错位 1~2px）
+        float xSign = -zSign; // 与 BoneCollisionBaker 严格同构：GeckoLib 加载时 X 取反
+        float armElbowOutX = measureSymJointOffsetX(pLArmUp, pLArmLow, pRArmUp, pRArmLow, visualScale, xSign);
+        float armElbowOffsetZ = measureSymJointOffsetZ(pLArmUp, pLArmLow, pRArmUp, pRArmLow, visualScale, zSign);
+        float legKneeOutX = measureSymJointOffsetX(pLLegUp, pLLegLow, pRLegUp, pRLegLow, visualScale, xSign);
+        float legKneeOffsetZ = measureSymJointOffsetZ(pLLegUp, pLLegLow, pRLegUp, pRLegLow, visualScale, zSign);
+
         GiantessRigProportions baseProportions = new GiantessRigProportions(
                 torsoPivotY, torsoCenterY, torsoCenterZ, torsoHalfW, torsoHalfH, torsoHalfD,
                 neckY, neckZ, headCenterOffsetY, headCenterOffsetZ, headHalfW, headHalfH, headHalfD,
                 shoulderX, shoulderY, shoulderZ, armUpperLen, armLowerLen,
-                armUpperHalfW, armUpperHalfD, armLowerHalfW, armLowerHalfD, armCenterOutX,
+                armUpperHalfW, armUpperHalfD, armLowerHalfW, armLowerHalfD,
+                armCenterOutX, armElbowOutX, armElbowOffsetZ,
                 hipX, hipY, hipZ, legUpperLen, legLowerLen,
-                legUpperHalfW, legUpperHalfD, legLowerHalfW, legLowerHalfD, legCenterOutX, legLowerOffsetZ,
+                legUpperHalfW, legUpperHalfD, legLowerHalfW, legLowerHalfD,
+                legCenterOutX, legLowerOffsetZ, legKneeOutX, legKneeOffsetZ,
                 hasFootObb, footHalfW, footHalfH, footHalfD, footOffsetZ,
                 List.of()
         ).clamped();
@@ -925,6 +934,54 @@ public final class SkeletonBoneMapper {
             return right.centerZ() * visualScale * zSign;
         }
         return fallback;
+    }
+
+    /**
+     * 测量对称关节链下段枢轴相对上段枢轴的横向偏移（左侧用 +outX，右侧镜像用 -outX）。
+     */
+    private static float measureSymJointOffsetX(
+            @Nullable Vector3f lUp,
+            @Nullable Vector3f lLow,
+            @Nullable Vector3f rUp,
+            @Nullable Vector3f rLow,
+            float visualScale,
+            float xSign
+    ) {
+        float sum = 0.0F;
+        int count = 0;
+        if (lUp != null && lLow != null) {
+            sum += (lLow.x - lUp.x) * visualScale * xSign;
+            count++;
+        }
+        if (rUp != null && rLow != null) {
+            sum -= (rLow.x - rUp.x) * visualScale * xSign;
+            count++;
+        }
+        return count > 0 ? (sum / count) : 0.0F;
+    }
+
+    /**
+     * 测量对称关节链下段枢轴相对上段枢轴的前后偏移（32px 模型空间，-Z 为前）。
+     */
+    private static float measureSymJointOffsetZ(
+            @Nullable Vector3f lUp,
+            @Nullable Vector3f lLow,
+            @Nullable Vector3f rUp,
+            @Nullable Vector3f rLow,
+            float visualScale,
+            float zSign
+    ) {
+        float sum = 0.0F;
+        int count = 0;
+        if (lUp != null && lLow != null) {
+            sum += (lLow.z - lUp.z) * visualScale * zSign;
+            count++;
+        }
+        if (rUp != null && rLow != null) {
+            sum += (rLow.z - rUp.z) * visualScale * zSign;
+            count++;
+        }
+        return count > 0 ? (sum / count) : 0.0F;
     }
 
     private static boolean isIkControlledLimbSlot(@Nullable GiantessBoneSlot slot) {

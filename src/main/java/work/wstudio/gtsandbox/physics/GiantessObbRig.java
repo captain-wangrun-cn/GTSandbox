@@ -315,9 +315,11 @@ public final class GiantessObbRig {
             GiantessRigProportions p, double shoulderPxX, double pelvisPx, double shiftX, double pelvisPivotY,
             float torsoPitch, float torsoRoll, float upX, float upY, float upZ, float lowX
     ) {
+        double sideSign = isLeft ? 1.0D : -1.0D;
+        Vec3 elbowOffset = new Vec3(sideSign * p.armElbowOutX(), -p.armUpperLen(), p.armElbowOffsetZ());
         GiantessKinematics.LimbChainPx local = GiantessKinematics.solveLimbChain(
                 new Vec3(shoulderPxX, p.shoulderY() + pelvisPx, p.shoulderZ()),
-                p.armUpperLen(), p.armLowerLen(), upX, upY, upZ, lowX);
+                elbowOffset, p.armLowerLen(), upX, upY, upZ, lowX);
         Vec3 p0 = pointFromTorsoPx(local.pivotPx().x, local.pivotPx().y, local.pivotPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
         Vec3 p1 = pointFromTorsoPx(local.midJointPx().x, local.midJointPx().y, local.midJointPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
 
@@ -343,9 +345,11 @@ public final class GiantessObbRig {
             GiantessRigProportions p, double hipPxX, double pelvisPx,
             float upX, float upY, float upZ, float lowX
     ) {
+        double sideSign = isLeft ? 1.0D : -1.0D;
+        Vec3 kneeOffset = new Vec3(sideSign * p.legKneeOutX(), -p.legUpperLen(), p.legKneeOffsetZ());
         GiantessKinematics.LimbChainPx chain = GiantessKinematics.solveLimbChain(
                 new Vec3(hipPxX, p.hipY() + pelvisPx, p.hipZ()),
-                p.legUpperLen(), p.legLowerLen(), upX, upY, upZ, lowX);
+                kneeOffset, p.legLowerLen(), upX, upY, upZ, lowX);
 
         int upIdx = isLeft ? BakedBoneObb.BONE_LEFT_LEG_UPPER : BakedBoneObb.BONE_RIGHT_LEG_UPPER;
         int lowIdx = isLeft ? BakedBoneObb.BONE_LEFT_LEG_LOWER : BakedBoneObb.BONE_RIGHT_LEG_LOWER;
@@ -389,15 +393,16 @@ public final class GiantessObbRig {
                             float torsoPitch, float torsoRoll,
                             float upX, float upY, float upZ, float lowX) {
         String prefix = isLeft ? "arm_l" : "arm_r";
+        double sideSign = isLeft ? 1.0D : -1.0D;
+        Vec3 elbowOffset = new Vec3(sideSign * p.armElbowOutX(), -p.armUpperLen(), p.armElbowOffsetZ());
         GiantessKinematics.LimbChainPx local = GiantessKinematics.solveLimbChain(
                 new Vec3(shoulderPxX, p.shoulderY() + pelvisPx, p.shoulderZ()),
-                p.armUpperLen(), p.armLowerLen(), upX, upY, upZ, lowX);
+                elbowOffset, p.armLowerLen(), upX, upY, upZ, lowX);
 
         Vec3 p0 = pointFromTorsoPx(local.pivotPx().x, local.pivotPx().y, local.pivotPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
         Vec3 p1 = pointFromTorsoPx(local.midJointPx().x, local.midJointPx().y, local.midJointPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
         Vec3 p2 = pointFromTorsoPx(local.endPosPx().x, local.endPosPx().y, local.endPosPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
 
-        double sideSign = isLeft ? 1.0D : -1.0D;
         double armOutWorld = sideSign * p.armCenterOutX() * unit;
 
         Vec3 uMid = p0.lerp(p1, 0.5D);
@@ -432,11 +437,12 @@ public final class GiantessObbRig {
                             double hipPxX, double pelvisPx,
                             float upX, float upY, float upZ, float lowX) {
         String prefix = isLeft ? "leg_l" : "leg_r";
+        double sideSign = isLeft ? 1.0D : -1.0D;
+        Vec3 kneeOffset = new Vec3(sideSign * p.legKneeOutX(), -p.legUpperLen(), p.legKneeOffsetZ());
         GiantessKinematics.LimbChainPx chain = GiantessKinematics.solveLimbChain(
                 new Vec3(hipPxX, p.hipY() + pelvisPx, p.hipZ()),
-                p.legUpperLen(), p.legLowerLen(), upX, upY, upZ, lowX);
+                kneeOffset, p.legLowerLen(), upX, upY, upZ, lowX);
 
-        double sideSign = isLeft ? 1.0D : -1.0D;
         double legOutWorld = sideSign * p.legCenterOutX() * unit;
 
         Vec3 uMid = chain.pivotPx().lerp(chain.midJointPx(), 0.5D);
