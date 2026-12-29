@@ -49,6 +49,12 @@ public class GiantessMacroLocomotion {
             { 0.707D,  0.707D}, { 0.707D, -0.707D}, {-0.707D,  0.707D}, {-0.707D, -0.707D}
     };
 
+    // 跨沟壑桥接探测轴：优先正交轴匹配方块世界常见河沟/裂谷，补对角轴兼顾斜向沟缝
+    private static final double[][] BRIDGE_AXES = {
+            { 1.0D,  0.0D}, { 0.0D,  1.0D},
+            { 0.7071D,  0.7071D}, {-0.7071D,  0.7071D}
+    };
+
     private static final int[][] ASTAR_DIRS = {
             {1, 0}, {-1, 0}, {0, 1}, {0, -1},
             {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
@@ -297,7 +303,7 @@ public class GiantessMacroLocomotion {
             double nearRefY = (closeEval.hasRealGround() && !closeEval.blocked()) ? closeEval.groundY() : curGroundY;
             FootprintEval nearEval = evaluateFootprint(level, nearX, nearZ, nearRefY, scale, maxClimb, dir.x, dir.z);
             double midRefY = (nearEval.hasRealGround() && !nearEval.blocked()) ? nearEval.groundY() : nearRefY;
-            double midY = sampleFootSurfaceY(level, midX, midZ, midRefY, scale);
+            double midY = sampleBridgedNavSurfaceY(level, midX, midZ, midRefY, scale, maxClimb);
 
             double step1Climb = closeEval.groundY() - curGroundY;
             double step2Climb = nearEval.groundY() - nearRefY;
@@ -626,7 +632,7 @@ public class GiantessMacroLocomotion {
 
                 CellInfo info = cellCache.get(nKey);
                 if (info == null || Math.abs(info.refY - cur.groundY) > maxClimb) {
-                    double gy = sampleHighSlopeSurfaceY(level, wx, wz, cur.groundY, scale);
+                    double gy = sampleBridgedHighSlopeSurfaceY(level, wx, wz, cur.groundY, scale, maxClimb);
                     double wd = sampleWaterDepth(level, wx, wz, gy);
                     boolean lowStruct = hasLowStructureObstacle(level, wx, wz, cur.groundY, scale);
                     info = new CellInfo(cur.groundY, gy, wd, lowStruct);
@@ -906,19 +912,22 @@ public class GiantessMacroLocomotion {
             targetEval = curEval;
         }
 
-        // 计算行进方向真实地形坡度
+        // 计算行进方向真实地形坡度（忽略可一步跨过的狭窄沟缝，避免途中误判陡坡骤停切步）
         Vec3 heading = Vec3.directionFromRotation(0.0F, entity.yBodyRot);
         double slopeSpan = Mth.clamp(scale * 0.30D, 1.5D, 14.0D);
-        double aheadY = sampleFootSurfaceY(level, nextX + heading.x * slopeSpan, nextZ + heading.z * slopeSpan, pos.y, scale);
-        double behindY = sampleFootSurfaceY(level, nextX - heading.x * slopeSpan, nextZ - heading.z * slopeSpan, pos.y, scale);
+        double aheadY = sampleBridgedNavSurfaceY(
+                level, nextX + heading.x * slopeSpan, nextZ + heading.z * slopeSpan, pos.y, scale, maxClimb);
+        double behindY = sampleBridgedNavSurfaceY(
+                level, nextX - heading.x * slopeSpan, nextZ - heading.z * slopeSpan, pos.y, scale, maxClimb);
         float rawSlope = (float) Mth.clamp((aheadY - behindY) / (slopeSpan * 2.0D), -1.0D, 1.0D);
         this.smoothedForwardSlope = Mth.lerp(0.12F, this.smoothedForwardSlope, rawSlope);
 
         double rawGroundY = targetEval.groundY();
+        double instantDropThreshold = Math.max(1.5D, scale * 0.14D);
         if (Double.isNaN(this.smoothedGroundY) || !targetEval.hasRealGround()
                 || Math.abs(rawGroundY - this.smoothedGroundY) > maxClimb * 1.2D) {
             this.smoothedGroundY = rawGroundY;
-        } else if (rawGroundY < pos.y - 1.5D) {
+        } else if (rawGroundY < pos.y - instantDropThreshold) {
             this.smoothedGroundY = rawGroundY;
         } else {
             double alpha;
@@ -1124,8 +1133,17 @@ public class GiantessMacroLocomotion {
         if (ColossalTerrainSampler.shouldUseFastTerrainSampler(scale)) {
             ColossalTerrainSampler.MacroFootprint fp = ColossalTerrainSampler.sampleMacroFootprint(
                     level, cx, cz, refY, scale, moveDirX, moveDirZ);
-            double centerY = ColossalTerrainSampler.sampleFastGroundY(level, cx, cz, fp.groundY());
-            return new FootprintEval(fp.blocked(), fp.groundY(), centerY, fp.hasRealGround(), 0.0D, 0.0D);
+            double groundY = fp.groundY();
+            boolean hasRealGround = fp.hasRealGround();
+            if (!hasRealGround || groundY < refY - getBridgeDropTrigger(maxClimb)) {
+                double bridgedY = tryBridgeNarrowGap(level, cx, cz, refY, scale, maxClimb);
+                if (!Double.isNaN(bridgedY)) {
+                    groundY = bridgedY;
+                    hasRealGround = true;
+                }
+            }
+            double centerY = ColossalTerrainSampler.sampleFastGroundY(level, cx, cz, groundY);
+            return new FootprintEval(fp.blocked(), groundY, centerY, hasRealGround, 0.0D, 0.0D);
         }
         double stanceHalfW = Mth.clamp(scale * 0.18D, 0.45D, 8.5D);
         double centerRawY = sampleSolidGroundYOrNaN(level, cx, cz, refY, scale);
@@ -1170,6 +1188,15 @@ public class GiantessMacroLocomotion {
             Arrays.sort(heights, 0, validCount);
             int idx = Mth.clamp((int) Math.floor((validCount - 1) * 0.78D), 0, validCount - 1);
             groundY = heights[idx];
+        }
+
+        // 狭窄沟壑/水下裂缝桥接：两侧均存在高度相近的实心地岸且总跨度 <= 体型步幅时，视作可一步跨过而非跌入深沟
+        if (!hasRealGround || groundY < refY - getBridgeDropTrigger(maxClimb)) {
+            double bridgedY = tryBridgeNarrowGap(level, cx, cz, refY, scale, maxClimb);
+            if (!Double.isNaN(bridgedY)) {
+                groundY = bridgedY;
+                hasRealGround = true;
+            }
         }
 
         TorsoWallResult torsoRes = hasTorsoMountainCollision(
@@ -1359,6 +1386,120 @@ public class GiantessMacroLocomotion {
 
     public static double getMaxClimb(float scale) {
         return ColossalTerrainSampler.getMaxClimbForScale(scale);
+    }
+
+    /**
+     * 计算当前体型可自然跨步越过（或双足跨立通过）的狭窄沟壑/裂缝最大宽度（格）。
+     */
+    public static double getStepOverSpan(float scale) {
+        return ColossalTerrainSampler.isColossal(scale)
+                ? Mth.clamp(scale * 0.52D, 36.0D, 180.0D)
+                : Mth.clamp(scale * 0.52D, 1.5D, 36.0D);
+    }
+
+    private static double getBridgeDropTrigger(double maxClimb) {
+        return Math.max(1.5D, maxClimb * 0.40D);
+    }
+
+    private record BankProbe(double dist, double groundY) {
+    }
+
+    /**
+     * 寻路专用桥接采样：仅在单点落入狭窄沟壑时尝试按两侧近岸高程桥接，不影响真实落脚点采样。
+     */
+    private static double sampleBridgedNavSurfaceY(Level level, double x, double z,
+                                                   double refY, float scale, double maxClimb) {
+        double surfaceY = sampleFootSurfaceY(level, x, z, refY, scale);
+        if (surfaceY < refY - getBridgeDropTrigger(maxClimb)) {
+            double bridgedY = tryBridgeNarrowGap(level, x, z, refY, scale, maxClimb);
+            if (!Double.isNaN(bridgedY)) {
+                return bridgedY;
+            }
+        }
+        return surfaceY;
+    }
+
+    /**
+     * A* 高坡专用桥接采样：避免粗网格节点恰好落在细长沟缝内而误判成深水或不可通行断崖。
+     */
+    private static double sampleBridgedHighSlopeSurfaceY(Level level, double x, double z,
+                                                         double refY, float scale, double maxClimb) {
+        double surfaceY = sampleHighSlopeSurfaceY(level, x, z, refY, scale);
+        if (surfaceY < refY - getBridgeDropTrigger(maxClimb)) {
+            double bridgedY = tryBridgeNarrowGap(level, x, z, refY, scale, maxClimb);
+            if (!Double.isNaN(bridgedY)) {
+                return bridgedY;
+            }
+        }
+        return surfaceY;
+    }
+
+    /**
+     * 狭窄沟壑/水下裂谷桥接检测：
+     * 仅当探测点位于两侧高度相近的实心地岸之间、且两岸净距不超过 {@link #getStepOverSpan(float)} 时，
+     * 返回线性插值后的桥接高程；真悬崖、宽峡谷或深海一律返回 {@link Double#NaN}。
+     */
+    private static double tryBridgeNarrowGap(Level level, double cx, double cz,
+                                             double refY, float scale, double maxClimb) {
+        if (level == null || Double.isNaN(refY)) {
+            return Double.NaN;
+        }
+        double maxGap = getStepOverSpan(scale);
+        double rayStep = Math.max(0.75D, maxGap / 7.0D);
+        double bankDropTol = Math.max(1.5D, maxClimb * 0.55D);
+        double bankRiseTol = Math.max(2.0D, maxClimb * 0.80D);
+        double maxBankDiff = Math.max(2.0D, maxClimb * 0.75D);
+
+        double bestGapWidth = Double.MAX_VALUE;
+        double bestBridgedY = Double.NaN;
+
+        for (double[] axis : BRIDGE_AXES) {
+            BankProbe bankA = findNearestBank(
+                    level, cx, cz, axis[0], axis[1], maxGap, rayStep, refY, scale, bankDropTol, bankRiseTol);
+            if (bankA == null || bankA.dist() >= maxGap - 0.1D) {
+                continue;
+            }
+            double remBudget = maxGap - bankA.dist();
+            BankProbe bankB = findNearestBank(
+                    level, cx, cz, -axis[0], -axis[1], remBudget, rayStep, refY, scale, bankDropTol, bankRiseTol);
+            if (bankB == null) {
+                continue;
+            }
+            double totalSpan = bankA.dist() + bankB.dist();
+            if (totalSpan > maxGap || Math.abs(bankA.groundY() - bankB.groundY()) > maxBankDiff) {
+                continue;
+            }
+            if (totalSpan < bestGapWidth) {
+                bestGapWidth = totalSpan;
+                bestBridgedY = Mth.lerp(bankA.dist() / totalSpan, bankA.groundY(), bankB.groundY());
+            }
+        }
+        return bestBridgedY;
+    }
+
+    @Nullable
+    private static BankProbe findNearestBank(Level level, double cx, double cz, double ax, double az,
+                                             double maxDist, double rayStep, double refY, float scale,
+                                             double bankDropTol, double bankRiseTol) {
+        if (maxDist <= 0.05D) {
+            return null;
+        }
+        double minY = refY - bankDropTol;
+        double maxY = refY + bankRiseTol;
+        double d = Math.min(rayStep, maxDist);
+        while (d <= maxDist + 1.0E-4D) {
+            double clampedDist = Math.min(d, maxDist);
+            double sy = sampleSolidGroundYOrNaN(
+                    level, cx + ax * clampedDist, cz + az * clampedDist, refY, scale);
+            if (!Double.isNaN(sy) && sy >= minY && sy <= maxY) {
+                return new BankProbe(clampedDist, sy);
+            }
+            if (clampedDist >= maxDist - 1.0E-4D) {
+                break;
+            }
+            d += rayStep;
+        }
+        return null;
     }
 
     /**
