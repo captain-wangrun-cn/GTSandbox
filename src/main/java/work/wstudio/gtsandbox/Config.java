@@ -98,6 +98,10 @@ public class Config {
             .comment("Enable full-body OBB sweep, posture settle, climb grip, and heavy landing destruction")
             .define("enableFullBodyDestruction", true);
 
+    private static final ForgeConfigSpec.BooleanValue DIRECTED_STOMP_FOLLOW_GLOBAL = BUILDER
+            .comment("Whether directed stomp/crush/palm-slam follows global destructionLevel & protectBuildings (false = force strong demolition)")
+            .define("directedStompFollowGlobal", false);
+
     private static final ForgeConfigSpec.BooleanValue ENABLE_VISION_SYSTEM = BUILDER
             .comment("Enable true head-bone frustum vision & LOS awareness (replaces global radar LookAt)")
             .define("enableVisionSystem", true);
@@ -128,6 +132,7 @@ public class Config {
         GiantessDestructionEngine.setMaxBlocksPerTick(DESTRUCTION_MAX_BLOCKS_PER_TICK.get());
         GiantessDestructionEngine.enableDebrisEntities = ENABLE_DEBRIS_ENTITIES.get();
         GiantessDestructionEngine.enableFullBodyDestruction = ENABLE_FULL_BODY_DESTRUCTION.get();
+        GiantessDestructionEngine.directedStompFollowGlobal = DIRECTED_STOMP_FOLLOW_GLOBAL.get();
 
         // 同步真实视觉与落脚点避让默认模式
         GiantessVisionSystem.enabled = ENABLE_VISION_SYSTEM.get();
@@ -230,6 +235,14 @@ public class Config {
     public static void setFullBodyDestructionEnabled(boolean enabled) {
         GiantessDestructionEngine.enableFullBodyDestruction = enabled;
         saveBoolean(ENABLE_FULL_BODY_DESTRUCTION, enabled);
+    }
+
+    /**
+     * 更新并持久化定点踩踏/掌拍是否沿用全局破坏设置开关。
+     */
+    public static void setDirectedStompFollowGlobal(boolean followGlobal) {
+        GiantessDestructionEngine.directedStompFollowGlobal = followGlobal;
+        saveBoolean(DIRECTED_STOMP_FOLLOW_GLOBAL, followGlobal);
     }
 
     /**

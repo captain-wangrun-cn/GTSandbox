@@ -22,6 +22,7 @@ import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.ClientPacketHandler;
 import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
+import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
@@ -89,6 +90,10 @@ public final class ModNetwork {
     public static final int ACTION_SET_DESTRUCTION_LEVEL = 30;
     public static final int ACTION_TOGGLE_PROTECT_BUILDINGS = 31;
     public static final int ACTION_TOGGLE_FULL_BODY_DESTRUCTION = 32;
+    public static final int ACTION_STOMP_LOOK = 33;
+    public static final int ACTION_CRUSH_LOOK = 34;
+    public static final int ACTION_PALM_SLAM_LOOK = 35;
+    public static final int ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL = 36;
 
     private static int nextPacketId = 0;
 
@@ -223,6 +228,7 @@ public final class ModNetwork {
                     giantess.hasGotoTarget(),
                     giantess.getGrabState(),
                     giantess.getClimbState(),
+                    giantess.getDirectedAttackMode(),
                     giantess.hasOwner(),
                     giantess.isOwner(player),
                     true
@@ -257,6 +263,7 @@ public final class ModNetwork {
                     entry.hasGoto(),
                     GiantessDummyEntity.GRAB_IDLE,
                     GiantessDummyEntity.CLIMB_NONE,
+                    GiantessDirectedAttackController.MODE_NONE,
                     entry.ownerUuid() != null,
                     entry.isOwner(player.getUUID()),
                     false
@@ -301,6 +308,7 @@ public final class ModNetwork {
                         FootstepSafetyAvoidance.globalMode.getId(),
                         GiantessDestructionEngine.destructionLevel.getLevel(),
                         GiantessDestructionEngine.enableFullBodyDestruction,
+                        GiantessDestructionEngine.directedStompFollowGlobal,
                         GiantessStompFeedback.protectBuildings,
                         survivalMode));
     }
@@ -340,7 +348,10 @@ public final class ModNetwork {
                     ACTION_SET_PACE,
                     ACTION_RUSH_LOOK,
                     ACTION_SET_POSTURE,
-                    ACTION_PLACE_SHOULDER -> true;
+                    ACTION_PLACE_SHOULDER,
+                    ACTION_STOMP_LOOK,
+                    ACTION_CRUSH_LOOK,
+                    ACTION_PALM_SLAM_LOOK -> true;
             default -> false;
         };
     }
@@ -399,6 +410,7 @@ public final class ModNetwork {
             int avoidanceModeId,
             int destructionLevelId,
             boolean fullBodyDestruction,
+            boolean directedStompFollowGlobal,
             boolean protectBuildings,
             boolean survivalMode
     ) {
@@ -419,6 +431,7 @@ public final class ModNetwork {
             buf.writeVarInt(msg.avoidanceModeId);
             buf.writeVarInt(msg.destructionLevelId);
             buf.writeBoolean(msg.fullBodyDestruction);
+            buf.writeBoolean(msg.directedStompFollowGlobal);
             buf.writeBoolean(msg.protectBuildings);
             buf.writeBoolean(msg.survivalMode);
         }
@@ -438,10 +451,11 @@ public final class ModNetwork {
             int avoidId = buf.readVarInt();
             int destrId = buf.readVarInt();
             boolean fullBody = buf.readBoolean();
+            boolean directedFollowGlobal = buf.readBoolean();
             boolean protect = buf.readBoolean();
             boolean survival = buf.readBoolean();
             return new S2CGiantessListPacket(list, sel, mode, open, fallDamage, stomp,
-                    vision, avoidId, destrId, fullBody, protect, survival);
+                    vision, avoidId, destrId, fullBody, directedFollowGlobal, protect, survival);
         }
 
         public static void handle(S2CGiantessListPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -693,6 +707,18 @@ public final class ModNetwork {
                     case ACTION_PLACE_SHOULDER -> {
                         target.startPlacingOnShoulder(player);
                     }
+                    case ACTION_STOMP_LOOK -> {
+                        GiantessControllerItem.issueDirectedAttackFromLook(
+                                player, target, label, GiantessDirectedAttackController.MODE_STOMP_SINGLE, 320.0D);
+                    }
+                    case ACTION_CRUSH_LOOK -> {
+                        GiantessControllerItem.issueDirectedAttackFromLook(
+                                player, target, label, GiantessDirectedAttackController.MODE_STOMP_MULTI, 320.0D);
+                    }
+                    case ACTION_PALM_SLAM_LOOK -> {
+                        GiantessControllerItem.issueDirectedAttackFromLook(
+                                player, target, label, GiantessDirectedAttackController.MODE_PALM_SLAM, 320.0D);
+                    }
                     default -> {
                     }
                 }
@@ -855,6 +881,12 @@ public final class ModNetwork {
                 player.displayClientMessage(Component.literal(next
                         ? "§6[控制终端] 全身破坏扩展已开启（全身 OBB 扫掠 / 姿态压痕 / 攀爬抓岩 / 高空重坠）"
                         : "§7[控制终端] 全身破坏扩展已关闭（仅保留脚印破坏）"), true);
+            } else if (actionId == ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL) {
+                boolean next = !GiantessDestructionEngine.directedStompFollowGlobal;
+                Config.setDirectedStompFollowGlobal(next);
+                player.displayClientMessage(Component.literal(next
+                        ? "§b[控制终端] 定点破坏已设为：沿用全局破坏等级与建筑保护"
+                        : "§c[控制终端] 定点破坏已设为：强力拆迁（明确下令重踏/连踩/掌拍时无视日常保护）"), true);
             } else {
                 return false;
             }

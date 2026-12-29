@@ -21,6 +21,7 @@ import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
@@ -338,6 +339,86 @@ public final class StompDamageRules {
             if (target.hurt(source, finalDamage) && target.isAlive()) {
                 double horizDist = Math.hypot(dx, dz);
                 applyStompKnockback(target, dx, dz, horizDist, scale, isStrideRun);
+            }
+        }
+    }
+
+    /**
+     * 玩家明确下达「指哪踩哪 / 连续踩扁 / 俯身掌拍」时的强化冲击伤害结算：
+     * - 周围普通实体遵循常规踩踏分类规则，且伤害倍率随蓄力力度放大；
+     * - 玩家明确指认锁定的非玩家生物目标（{@code priorityTarget}）无视友好/中立保护开关直接受击，
+     *   避免玩家点名踩某个生物却踩不死；若锁定目标为玩家则仍遵守主人/其他玩家保护开关防误伤。
+     */
+    public static void applyDirectedImpactDamage(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 impactPos,
+            float scale,
+            float impactRadius,
+            float forceMultiplier,
+            boolean isWater,
+            @Nullable Entity priorityTarget
+    ) {
+        if (giantess == null || !giantess.isAlive()) {
+            return;
+        }
+        float effectiveMult = Math.max(0.5F, damageMultiplier > 0.001F ? damageMultiplier : 1.0F);
+        double searchR = Math.max(1.5D, impactRadius + 1.2D);
+        double minY = impactPos.y - Math.max(2.0D, scale * 0.14D);
+        double maxY = impactPos.y + Math.max(2.8D, scale * 0.24D);
+        AABB box = new AABB(
+                impactPos.x - searchR, minY, impactPos.z - searchR,
+                impactPos.x + searchR, maxY, impactPos.z + searchR
+        );
+
+        List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, box);
+        if (candidates.isEmpty()) {
+            return;
+        }
+
+        double volumeMass = Math.pow(Math.max(1.0F, scale) / BASE_SCALE, 3.0D);
+        double footAreaNorm = Math.max(0.18D, (Math.PI * impactRadius * impactRadius) / REF_FOOT_AREA);
+        double pressure = (volumeMass * forceMultiplier * (isWater ? 0.65D : 1.0D)) / Math.max(0.35D, Math.sqrt(footAreaNorm));
+        DamageSource source = level.damageSources().mobAttack(giantess);
+        Entity grabbed = giantess.getGrabbedEntity();
+
+        for (LivingEntity target : candidates) {
+            if (target == giantess
+                    || target instanceof GiantessDummyEntity
+                    || target instanceof ArmorStand
+                    || target == grabbed
+                    || !target.isAlive()
+                    || target.isSpectator()
+                    || target.isInvulnerable()) {
+                continue;
+            }
+
+            boolean isExplicitTarget = priorityTarget != null && target.getUUID().equals(priorityTarget.getUUID());
+            Category category = classify(target, giantess);
+            if (isExplicitTarget && !(target instanceof Player)) {
+                // 明确指认的非玩家目标在总开关开启时必定受击（即使未开启友好/中立误伤）
+                if (!enableStompDamage && damageMultiplier <= 0.001F) {
+                    continue;
+                }
+            } else {
+                if (!enableStompDamage || damageMultiplier <= 0.001F || !canDamageCategory(category)) {
+                    continue;
+                }
+            }
+
+            double dx = target.getX() - impactPos.x;
+            double dz = target.getZ() - impactPos.z;
+            double horizDist = Math.hypot(dx, dz);
+            double edgeRatio = Mth.clamp(horizDist / Math.max(0.5D, impactRadius + target.getBbWidth() * 0.5D), 0.0D, 1.0D);
+            if (edgeRatio >= 1.0D && !isExplicitTarget) {
+                continue;
+            }
+
+            double focus = isExplicitTarget ? 1.35D : Mth.lerp(edgeRatio, 1.25D, 0.55D);
+            double rawDamage = pressure * BASE_PRESSURE_DAMAGE * focus * effectiveMult;
+            float finalDamage = (float) Mth.clamp(rawDamage, isExplicitTarget ? 8.0D : 2.0D, MAX_STOMP_DAMAGE * 1.5F);
+            if (target.hurt(source, finalDamage) && target.isAlive()) {
+                applyStompKnockback(target, dx, dz, horizDist, scale, true);
             }
         }
     }

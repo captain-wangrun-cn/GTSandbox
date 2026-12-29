@@ -151,12 +151,37 @@ public final class GiantessDestructionEngine {
             boolean spawnParticles,
             boolean spawnDebris,
             @Nullable BlockState debrisState,
-            @Nullable Vec3 impulseDir
+            @Nullable Vec3 impulseDir,
+            boolean forceOverride,
+            @Nullable DestructionLevel overrideMode
     ) {
+        BlockOp(
+                BlockPos pos,
+                BlockState targetState,
+                OpType opType,
+                double distFromCenterSq,
+                boolean spawnParticles,
+                boolean spawnDebris,
+                @Nullable BlockState debrisState,
+                @Nullable Vec3 impulseDir
+        ) {
+            this(pos, targetState, opType, distFromCenterSq, spawnParticles, spawnDebris,
+                    debrisState, impulseDir, false, null);
+        }
+
         BlockOp withDebris(BlockState state, Vec3 impulse) {
             return new BlockOp(
                     this.pos, this.targetState, this.opType, this.distFromCenterSq,
-                    this.spawnParticles, true, state, impulse
+                    this.spawnParticles, true, state, impulse,
+                    this.forceOverride, this.overrideMode
+            );
+        }
+
+        BlockOp withForceOverride(DestructionLevel forcedMode) {
+            return new BlockOp(
+                    this.pos, this.targetState, this.opType, this.distFromCenterSq,
+                    this.spawnParticles, this.spawnDebris, this.debrisState, this.impulseDir,
+                    true, forcedMode
             );
         }
     }
@@ -247,6 +272,12 @@ public final class GiantessDestructionEngine {
     public static volatile boolean enableDebrisEntities = true;
     /** 是否启用全身 OBB 体积扫掠、姿态压痕、攀爬抓岩与高空重坠破坏扩展。 */
     public static volatile boolean enableFullBodyDestruction = true;
+    /**
+     * 定点踩踏/拍砸是否沿用全局破坏设置（destructionLevel 与 protectBuildings）：
+     * - false（默认）：明确下令「指哪踩哪 / 连踩 / 掌拍」时自动启用强力破坏（无视日常建筑保护与低档位）；
+     * - true：严格沿用全局破坏等级与建筑保护设置。
+     */
+    public static volatile boolean directedStompFollowGlobal = false;
 
     private static final Object QUEUE_LOCK = new Object();
     private static final Map<ResourceKey<Level>, DimensionQueue> DIMENSION_QUEUES = new HashMap<>();
@@ -398,10 +429,11 @@ public final class GiantessDestructionEngine {
     public static String formatSummary() {
         DestructionLevel level = destructionLevel;
         return String.format(
-                "破坏等级：%s(%d) | 全身破坏：%s | 分帧上限：%d/tick | 建筑保护：%s | 飞溅碎块：%s | 队列：%d",
+                "破坏等级：%s(%d) | 全身破坏：%s | 定点破坏：%s | 分帧上限：%d/tick | 建筑保护：%s | 飞溅碎块：%s | 队列：%d",
                 level.getDisplayName(),
                 level.getLevel(),
                 enableFullBodyDestruction ? "§a开§r" : "§7关§r",
+                directedStompFollowGlobal ? "§b沿用全局§r" : "§c强力拆迁§r",
                 maxBlocksPerTick,
                 GiantessStompFeedback.protectBuildings ? "§a开§r" : "§c关§r",
                 enableDebrisEntities ? "§c开§r" : "§a关§r",
@@ -440,7 +472,199 @@ public final class GiantessDestructionEngine {
             boolean isStrideRun,
             boolean isWater
     ) {
-        DestructionLevel mode = destructionLevel;
+        enqueueFootprintDestructionInternal(
+                level, footPos, footYawDeg, scale, isJog, isStrideRun, isWater,
+                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0
+        );
+    }
+
+    /**
+     * 玩家明确下令「指哪踩哪 / 连续踩扁」脚掌重踏落地瞬间调用：
+     * - 当 {@link #directedStompFollowGlobal} 为 {@code true} 时，严格沿用全局破坏等级与建筑保护；
+     * - 当 {@link #directedStompFollowGlobal} 为 {@code false} 时，强制启用拆迁/天崩破坏并解除建筑保护（仍绝对保护基岩等不可破坏块）。
+     */
+    public static void enqueueDirectedFootStomp(
+            ServerLevel level,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean heavyCrush,
+            boolean isWater
+    ) {
+        if (level == null || footPos == null) {
+            return;
+        }
+        if (directedStompFollowGlobal) {
+            enqueueFootprintDestructionInternal(
+                    level, footPos, footYawDeg, scale, true, true, isWater,
+                    destructionLevel, GiantessStompFeedback.protectBuildings, false, 0
+            );
+            return;
+        }
+        DestructionLevel forcedMode = (scale >= 16.0F || heavyCrush)
+                ? DestructionLevel.CATACLYSM
+                : DestructionLevel.COLLAPSE;
+        enqueueFootprintDestructionInternal(
+                level, footPos, footYawDeg, scale, true, true, isWater,
+                forcedMode, false, true, heavyCrush ? 2 : 1
+        );
+    }
+
+    /**
+     * 玩家明确下令「俯身手掌拍砸」命中瞬间调用：
+     * 兼顾高处墙体/树冠的 3D 球形粉碎与下方地表的冲击坑塑造，遵循 {@link #directedStompFollowGlobal} 开关。
+     */
+    public static void enqueueDirectedPalmSlam(
+            ServerLevel level,
+            Vec3 palmPos,
+            float radius,
+            float scale,
+            boolean isWater
+    ) {
+        if (level == null || palmPos == null || radius <= 0.1F) {
+            return;
+        }
+        boolean followGlobal = directedStompFollowGlobal;
+        DestructionLevel mode = followGlobal
+                ? destructionLevel
+                : (scale >= 18.0F ? DestructionLevel.CATACLYSM : DestructionLevel.COLLAPSE);
+        boolean protect = followGlobal && GiantessStompFeedback.protectBuildings;
+        boolean forceOverride = !followGlobal;
+        if (mode == DestructionLevel.OFF) {
+            return;
+        }
+        if (isWater) {
+            if (mode == DestructionLevel.CATACLYSM && scale >= 12.0F) {
+                spawnCataclysmPlume(level, palmPos, scale, true);
+            }
+            return;
+        }
+
+        // 1. 先规划以掌心为中心的 3D 球形结构砸碎（适合砸塌高墙、屋顶、树冠与岩石凸起）
+        if (mode.isAtLeast(DestructionLevel.FOOTPRINT)) {
+            planDirected3DSmash(level, palmPos, radius, scale, mode, protect, forceOverride);
+        }
+
+        // 2. 同步规划贴地冲击坑与放射裂纹
+        enqueueLocalizedImpactInternal(level, palmPos, radius, scale, true, mode, protect, forceOverride, 1);
+    }
+
+    private static void planDirected3DSmash(
+            ServerLevel level,
+            Vec3 center,
+            float radius,
+            float scale,
+            DestructionLevel mode,
+            boolean protect,
+            boolean forceOverride
+    ) {
+        double clampedR = Mth.clamp(radius, 1.2F, 28.0F);
+        int rCeil = Mth.ceil(clampedR);
+        int cx = Mth.floor(center.x);
+        int cy = Mth.floor(center.y);
+        int cz = Mth.floor(center.z);
+        int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
+        int maxWorldY = level.getMaxBuildHeight() - 1;
+        double rSq = clampedR * clampedR;
+
+        int maxOps = Math.min(1800, MAX_OPS_PER_FOOTPRINT / 2);
+        long estVoxels = (2L * rCeil + 1L) * (2L * rCeil + 1L) * (2L * rCeil + 1L);
+        int step = estVoxels > 28000L ? 3 : (estVoxels > 6400L ? 2 : 1);
+
+        List<BlockOp> planned = new ArrayList<>(Math.min(maxOps, 384));
+        Set<Long> seenPos = new HashSet<>(Math.min(maxOps * 2, 768));
+        List<Integer> debrisCandidates = new ArrayList<>(32);
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        RandomSource rng = level.random;
+        long seed = computeSpatialSeed(center.x, center.z, radius * 29.0F);
+
+        for (int dx = -rCeil; dx <= rCeil && planned.size() < maxOps; dx += step) {
+            for (int dz = -rCeil; dz <= rCeil && planned.size() < maxOps; dz += step) {
+                int wx = cx + dx;
+                int wz = cz + dz;
+                if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
+                    continue;
+                }
+                double horizSq = dx * dx + dz * dz;
+                if (horizSq > rSq) {
+                    continue;
+                }
+                for (int dy = rCeil; dy >= -Math.min(rCeil, 4) && planned.size() < maxOps; dy -= step) {
+                    int wy = cy + dy;
+                    if (wy < minSafeY || wy > maxWorldY) {
+                        continue;
+                    }
+                    double distSq = horizSq + dy * dy * 1.15D;
+                    if (distSq > rSq) {
+                        continue;
+                    }
+                    cursor.set(wx, wy, wz);
+                    BlockState state = level.getBlockState(cursor);
+                    if (state.isAir() || !state.getFluidState().isEmpty()
+                            || isIndestructible(level, cursor, state)) {
+                        continue;
+                    }
+                    if (protect && (isProtectedWithContext(level, cursor, state)
+                            || hasProtectedAboveDependency(level, cursor))) {
+                        continue;
+                    }
+
+                    boolean canBreak = isSoftCrushable(state, protect)
+                            || state.is(BlockTags.LEAVES)
+                            || (mode.isAtLeast(DestructionLevel.COLLAPSE)
+                                    && (state.is(BlockTags.LOGS)
+                                            || canCarveMaterial(state, scale, true, mode, protect)
+                                            || (!protect && !state.is(Blocks.OBSIDIAN) && !state.is(Blocks.CRYING_OBSIDIAN))));
+                    if (!canBreak) {
+                        continue;
+                    }
+
+                    BlockPos imm = cursor.immutable();
+                    boolean worthy = isDebrisWorthy(state);
+                    int idx = planned.size();
+                    if (tryAddOp(planned, seenPos, new BlockOp(
+                            imm, Blocks.AIR.defaultBlockState(), OpType.BREAK,
+                            tieDist(distSq, wy), (rng.nextInt(3) == 0),
+                            false, worthy ? state : null, null
+                    ), maxOps)) {
+                        if (worthy) {
+                            debrisCandidates.add(idx);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (planned.isEmpty()) {
+            return;
+        }
+        assignControlledDebris(planned, debrisCandidates, center, scale, mode, seed);
+        if (forceOverride) {
+            markForceOverride(planned, mode);
+        }
+        planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
+        pushOpsToQueue(level, planned);
+    }
+
+    private static void markForceOverride(List<BlockOp> planned, DestructionLevel forcedMode) {
+        for (int i = 0; i < planned.size(); i++) {
+            planned.set(i, planned.get(i).withForceOverride(forcedMode));
+        }
+    }
+
+    private static void enqueueFootprintDestructionInternal(
+            ServerLevel level,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean isJog,
+            boolean isStrideRun,
+            boolean isWater,
+            DestructionLevel mode,
+            boolean protect,
+            boolean forceOverride,
+            int extraDepthBoost
+    ) {
         if (level == null || footPos == null || mode == DestructionLevel.OFF) {
             return;
         }
@@ -472,13 +696,12 @@ public final class GiantessDestructionEngine {
                 halfW, halfL, rimWidth
         );
 
-        int maxDepth = computeMaxCarveDepth(clampedScale, mode, isJog, isStrideRun);
+        int maxDepth = Math.min(10, computeMaxCarveDepth(clampedScale, mode, isJog, isStrideRun) + extraDepthBoost);
         int fissureBudget = (mode == DestructionLevel.CATACLYSM && clampedScale >= 12.0F)
                 ? CATACLYSM_FISSURE_BUDGET
                 : 0;
         int mainBudget = MAX_OPS_PER_FOOTPRINT - fissureBudget;
 
-        boolean protect = GiantessStompFeedback.protectBuildings;
         int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
         int maxWorldY = level.getMaxBuildHeight() - 1;
         long seed = computeSpatialSeed(footPos.x, footPos.z, footYawDeg);
@@ -576,6 +799,9 @@ public final class GiantessDestructionEngine {
 
         // 6. 选取少量受控飞溅碎块并按脚心距离由近到远排序（形成地震波浪扩散效果）
         assignControlledDebris(planned, debrisCandidates, footPos, clampedScale, mode, seed);
+        if (forceOverride) {
+            markForceOverride(planned, mode);
+        }
         planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
         pushOpsToQueue(level, planned);
     }
@@ -596,7 +822,23 @@ public final class GiantessDestructionEngine {
             float scale,
             boolean heavy
     ) {
-        DestructionLevel mode = destructionLevel;
+        enqueueLocalizedImpactInternal(
+                level, center, radius, scale, heavy,
+                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0
+        );
+    }
+
+    private static void enqueueLocalizedImpactInternal(
+            ServerLevel level,
+            Vec3 center,
+            float radius,
+            float scale,
+            boolean heavy,
+            DestructionLevel mode,
+            boolean protect,
+            boolean forceOverride,
+            int extraDepthBoost
+    ) {
         if (level == null || center == null || radius <= 0.1F || mode == DestructionLevel.OFF) {
             return;
         }
@@ -606,7 +848,7 @@ public final class GiantessDestructionEngine {
                 ? Mth.clamp(clampedRadius * 0.28D, 0.90D, 5.5D)
                 : 0.20D;
 
-        int maxDepth = computeMaxCarveDepth(clampedScale, mode, heavy, heavy);
+        int maxDepth = Math.min(10, computeMaxCarveDepth(clampedScale, mode, heavy, heavy) + extraDepthBoost);
         if (!heavy) {
             maxDepth = Math.max(0, maxDepth - 1);
         }
@@ -615,7 +857,6 @@ public final class GiantessDestructionEngine {
                 ? Math.min(480, CATACLYSM_FISSURE_BUDGET)
                 : 0;
         int mainBudget = MAX_OPS_PER_FOOTPRINT - fissureBudget;
-        boolean protect = GiantessStompFeedback.protectBuildings;
         int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
         int maxWorldY = level.getMaxBuildHeight() - 1;
         long seed = computeSpatialSeed(center.x, center.z, radius * 17.0F);
@@ -696,6 +937,9 @@ public final class GiantessDestructionEngine {
         }
 
         assignControlledDebris(planned, debrisCandidates, center, clampedScale, mode, seed);
+        if (forceOverride) {
+            markForceOverride(planned, mode);
+        }
         planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
         pushOpsToQueue(level, planned);
     }
@@ -1324,11 +1568,6 @@ public final class GiantessDestructionEngine {
             return;
         }
         DestructionLevel activeMode = destructionLevel;
-        if (activeMode == DestructionLevel.OFF) {
-            clearAllQueues();
-            return;
-        }
-
         MinecraftServer server = event.getServer();
         if (server == null) {
             return;
@@ -1357,13 +1596,21 @@ public final class GiantessDestructionEngine {
 
             int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
             int maxWorldY = level.getMaxBuildHeight() - 1;
-            boolean protect = GiantessStompFeedback.protectBuildings;
-            boolean allowDebris = enableDebrisEntities && activeMode.isAtLeast(DestructionLevel.COLLAPSE);
+            boolean globalProtect = GiantessStompFeedback.protectBuildings;
             int debrisSpawned = 0;
             int particleBursts = 0;
 
             for (BlockOp op : batch) {
-                BlockState oldState = executeSingleOp(level, op, minSafeY, maxWorldY, protect, activeMode);
+                DestructionLevel opMode = op.forceOverride() && op.overrideMode() != null
+                        ? op.overrideMode()
+                        : activeMode;
+                if (opMode == DestructionLevel.OFF) {
+                    continue;
+                }
+                boolean opProtect = !op.forceOverride() && globalProtect;
+                boolean allowDebris = enableDebrisEntities && opMode.isAtLeast(DestructionLevel.COLLAPSE);
+
+                BlockState oldState = executeSingleOp(level, op, minSafeY, maxWorldY, opProtect, opMode);
                 if (oldState == null) {
                     continue;
                 }
@@ -2056,10 +2303,11 @@ public final class GiantessDestructionEngine {
         int maxColOps = 6;
         int added = 0;
 
-        // 优先从脚底向上拆解承重结构，同时顺带碾碎下方一层地基
-        for (int dy = 0; dy <= upHeight && added < maxColOps
-                && planned.size() < budgetLimit && counters.collapseOps < MAX_COLLAPSE_OPS_PER_FOOTPRINT; dy++) {
-            int y = Math.min(maxWorldY, Math.max(minSafeY, baseFloorY + dy));
+        // 从命中建筑表层向下碾碎并同步拆解上方承重墙体（兼容地面与高屋顶/高墙命中）
+        int startY = Math.max(minSafeY, Math.min(baseFloorY, basePos.getY() - 1));
+        int endY = Math.min(maxWorldY, Math.max(baseFloorY, basePos.getY()) + upHeight);
+        for (int y = startY; y <= endY && added < maxColOps
+                && planned.size() < budgetLimit && counters.collapseOps < MAX_COLLAPSE_OPS_PER_FOOTPRINT; y++) {
             BlockPos p = new BlockPos(basePos.getX(), y, basePos.getZ());
             if (!level.isLoaded(p)) {
                 break;

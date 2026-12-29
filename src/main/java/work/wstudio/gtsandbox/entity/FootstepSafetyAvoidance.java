@@ -683,6 +683,7 @@ public final class FootstepSafetyAvoidance {
                 || living instanceof GiantessDummyEntity
                 || living instanceof ArmorStand
                 || living == grabbed
+                || giantess.isDirectedAttackTarget(living)
                 || !living.isAlive()
                 || living.isSpectator()
                 || giantess.hasPassenger(living)) {

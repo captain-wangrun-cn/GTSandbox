@@ -20,8 +20,10 @@ import net.minecraftforge.fml.common.Mod;
 import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
+import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
+import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.StompDamageRules;
@@ -270,6 +272,19 @@ public class ModCommands {
                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                             "§7[GTSandbox][破坏] 全身破坏扩展已关闭（仅保留脚印破坏）"), false);
                                     return 1;
+                                })))
+                        .then(Commands.literal("directed")
+                                .then(Commands.literal("global").executes(ctx -> {
+                                    Config.setDirectedStompFollowGlobal(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§b[GTSandbox][破坏] 定点重踏/连踩/掌拍已设为：沿用全局破坏等级与建筑保护"), false);
+                                    return 1;
+                                }))
+                                .then(Commands.literal("force").executes(ctx -> {
+                                    Config.setDirectedStompFollowGlobal(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§c[GTSandbox][破坏] 定点重踏/连踩/掌拍已设为：强力拆迁（无视日常建筑保护与低档位）"), false);
+                                    return 1;
                                 }))))
                 .then(Commands.literal("stomp")
                         .executes(ctx -> {
@@ -277,6 +292,27 @@ public class ModCommands {
                                     "§b[GTSandbox] 踩踏伤害 -> " + StompDamageRules.formatSummary()), false);
                             return 1;
                         })
+                        .then(Commands.literal("target").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    GiantessControllerItem.issueDirectedAttackFromLook(
+                                            player, giantess, GiantessControllerItem.formatLabel(giantess),
+                                            GiantessDirectedAttackController.MODE_STOMP_SINGLE, 320.0D);
+                                    return 1;
+                                })))
+                        .then(Commands.literal("crush").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    GiantessControllerItem.issueDirectedAttackFromLook(
+                                            player, giantess, GiantessControllerItem.formatLabel(giantess),
+                                            GiantessDirectedAttackController.MODE_STOMP_MULTI, 320.0D);
+                                    return 1;
+                                })))
+                        .then(Commands.literal("slam").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    GiantessControllerItem.issueDirectedAttackFromLook(
+                                            player, giantess, GiantessControllerItem.formatLabel(giantess),
+                                            GiantessDirectedAttackController.MODE_PALM_SLAM, 320.0D);
+                                    return 1;
+                                })))
                         .then(Commands.literal("all")
                                 .then(Commands.literal("on").executes(ctx -> toggleStompAll(ctx.getSource(), true)))
                                 .then(Commands.literal("off").executes(ctx -> toggleStompAll(ctx.getSource(), false))))

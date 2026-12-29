@@ -24,6 +24,7 @@ public record GiantessSummary(
         boolean hasGoto,
         int grabState,
         int climbState,
+        int directedAttackMode,
         boolean hasOwner,
         boolean ownedByMe,
         boolean loaded
@@ -45,6 +46,7 @@ public record GiantessSummary(
         buf.writeBoolean(this.hasGoto);
         buf.writeVarInt(this.grabState);
         buf.writeVarInt(this.climbState);
+        buf.writeVarInt(this.directedAttackMode);
         buf.writeBoolean(this.hasOwner);
         buf.writeBoolean(this.ownedByMe);
         buf.writeBoolean(this.loaded);
@@ -68,6 +70,7 @@ public record GiantessSummary(
                 buf.readBoolean(),
                 buf.readVarInt(),
                 buf.readVarInt(),
+                buf.readVarInt(),
                 buf.readBoolean(),
                 buf.readBoolean(),
                 buf.readBoolean()
@@ -77,6 +80,9 @@ public record GiantessSummary(
     public String getStatusText() {
         if (!this.loaded) {
             return "未加载";
+        }
+        if (this.directedAttackMode != work.wstudio.gtsandbox.entity.GiantessDirectedAttackController.MODE_NONE) {
+            return work.wstudio.gtsandbox.entity.GiantessDirectedAttackController.getModeDisplayName(this.directedAttackMode);
         }
         if (this.climbState != 0) {
             return "攀爬中";

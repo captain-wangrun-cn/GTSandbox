@@ -12,6 +12,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractGlassBlock;
 import net.minecraft.world.level.block.AnvilBlock;
@@ -55,6 +56,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.Tags;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.registries.ForgeRegistries;
+import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.network.ModNetwork;
@@ -110,6 +112,82 @@ public final class GiantessStompFeedback {
 
         // 按踩踏伤害总开关与 5 类目标开关结算脚底伤害
         StompDamageRules.applyFootStompDamage(level, giantess, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
+    }
+
+    /**
+     * 玩家下达「指哪踩哪 / 连续踩扁」重踏落地瞬间调用：
+     * 派发强化冲击波、强相机震感、定点破坏（受 {@link GiantessDestructionEngine#directedStompFollowGlobal} 控制）与高倍率重击伤害。
+     */
+    public static void emitDirectedStompImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean heavyCrush,
+            boolean isWater,
+            @Nullable Entity priorityTarget
+    ) {
+        if (level == null || footPos == null) {
+            return;
+        }
+        float clampedScale = Math.max(1.0F, scale);
+        float footR = Mth.clamp(clampedScale * 0.16F, 0.55F, 18.0F);
+
+        if (enableParticles) {
+            spawnImpactParticles(level, footPos, clampedScale, footR, true, true, isWater);
+        }
+
+        if (enableCameraShake) {
+            float radius = Mth.clamp(32.0F + clampedScale * 5.2F, 36.0F, 1450.0F) * (heavyCrush ? 1.25F : 1.12F);
+            float intensity = Mth.clamp(0.34F + clampedScale * 0.048F, 0.40F, 4.4F) * (heavyCrush ? 1.22F : 1.08F);
+            broadcastCustomCameraShake(level, footPos, intensity, radius, heavyCrush ? 18 : 14);
+        }
+
+        GiantessDestructionEngine.enqueueDirectedFootStomp(
+                level, footPos, footYawDeg, clampedScale, heavyCrush, isWater
+        );
+
+        StompDamageRules.applyDirectedImpactDamage(
+                level, giantess, footPos, clampedScale, footR * 1.18F,
+                heavyCrush ? 2.15F : 1.80F, isWater, priorityTarget
+        );
+    }
+
+    /**
+     * 玩家下达「俯身手掌拍砸」命中瞬间调用：
+     * 派发掌击冲击波、强相机震感、3D 球形砸碎+地表冲击坑与高倍率掌击伤害。
+     */
+    public static void emitDirectedPalmSlamImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 palmPos,
+            float scale,
+            boolean isWater,
+            @Nullable Entity priorityTarget
+    ) {
+        if (level == null || palmPos == null) {
+            return;
+        }
+        float clampedScale = Math.max(1.0F, scale);
+        float slamRadius = Mth.clamp(clampedScale * 0.22F, 1.35F, 26.0F);
+
+        if (enableParticles) {
+            spawnImpactParticles(level, palmPos, clampedScale, Math.min(slamRadius, 18.0F), true, true, isWater);
+        }
+
+        if (enableCameraShake) {
+            float radius = Mth.clamp(30.0F + clampedScale * 4.8F, 32.0F, 1350.0F);
+            float intensity = Mth.clamp(0.30F + clampedScale * 0.042F, 0.35F, 4.0F);
+            broadcastCustomCameraShake(level, palmPos, intensity, radius, 15);
+        }
+
+        GiantessDestructionEngine.enqueueDirectedPalmSlam(level, palmPos, slamRadius, clampedScale, isWater);
+
+        StompDamageRules.applyDirectedImpactDamage(
+                level, giantess, palmPos, clampedScale, Math.min(slamRadius * 1.15F, 24.0F),
+                1.95F, isWater, priorityTarget
+        );
     }
 
     /**

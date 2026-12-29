@@ -23,6 +23,7 @@ import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
 import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
 import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
+import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
@@ -88,6 +89,7 @@ public class GiantessControlScreen extends Screen {
     private int avoidanceModeId = FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId();
     private int destructionLevelId = GiantessDestructionEngine.DestructionLevel.SOFT.getLevel();
     private boolean fullBodyDestruction = true;
+    private boolean directedStompFollowGlobal = false;
     private boolean protectBuildings = true;
     private boolean survivalMode = false;
     private int activePage = PAGE_MAIN;
@@ -185,7 +187,8 @@ public class GiantessControlScreen extends Screen {
                                  int quickMode, boolean throwFallDamage,
                                  StompDamageRules.Snapshot stompRules,
                                  boolean visionEnabled, int avoidanceModeId,
-                                 int destructionLevelId, boolean fullBodyDestruction, boolean protectBuildings,
+                                 int destructionLevelId, boolean fullBodyDestruction,
+                                 boolean directedStompFollowGlobal, boolean protectBuildings,
                                  boolean survivalMode) {
         super(Component.literal(survivalMode ? "契约控制器" : "巨大娘创造终端"));
         this.summaries = new ArrayList<>(summaries);
@@ -200,6 +203,7 @@ public class GiantessControlScreen extends Screen {
         this.avoidanceModeId = avoidanceModeId;
         this.destructionLevelId = destructionLevelId;
         this.fullBodyDestruction = fullBodyDestruction;
+        this.directedStompFollowGlobal = directedStompFollowGlobal;
         this.protectBuildings = protectBuildings;
         this.survivalMode = survivalMode;
         this.ensureValidSelection();
@@ -209,7 +213,8 @@ public class GiantessControlScreen extends Screen {
                                int quickMode, boolean throwFallDamage,
                                StompDamageRules.Snapshot stompRules,
                                boolean visionEnabled, int avoidanceModeId,
-                               int destructionLevelId, boolean fullBodyDestruction, boolean protectBuildings,
+                               int destructionLevelId, boolean fullBodyDestruction,
+                               boolean directedStompFollowGlobal, boolean protectBuildings,
                                boolean survivalMode) {
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
@@ -223,6 +228,7 @@ public class GiantessControlScreen extends Screen {
         this.avoidanceModeId = avoidanceModeId;
         this.destructionLevelId = destructionLevelId;
         this.fullBodyDestruction = fullBodyDestruction;
+        this.directedStompFollowGlobal = directedStompFollowGlobal;
         this.protectBuildings = protectBuildings;
         this.survivalMode = survivalMode;
         if (this.survivalMode && this.activePage == PAGE_STOMP) {
@@ -329,7 +335,7 @@ public class GiantessControlScreen extends Screen {
             this.setL0Y = this.rightY;
             this.setL1Y = this.setL0Y + this.setL0H + colGap;
 
-            this.setR0H = Math.round(avail2 * 0.68F);          // 沙盒规则（3 行纯开关/档位）
+            this.setR0H = Math.round(avail2 * 0.74F);          // 沙盒规则（4 行纯开关/档位）
             this.setR1H = avail2 - this.setR0H;                // 危险操作（删除确认）
             this.setR0Y = this.rightY;
             this.setR1Y = this.setR0Y + this.setR0H + colGap;
@@ -622,37 +628,54 @@ public class GiantessControlScreen extends Screen {
         int innerW = this.actionW - CARD_PAD_X * 2;
         int gap = 3;
 
-        // 卡片 0：移动指令（2x2 网格，宽裕清晰）
+        // 卡片 0：移动与定点破坏（第 1 行 4 个移动指令 / 第 2 行 3 个指哪踩哪破坏指令）
         int c0Header = this.mainCard0H < 52 ? 12 : 16;
         int c0RowH = Math.max(15, Math.min(21, (this.mainCard0H - c0Header - gap - 5) / 2));
         int c0Row0Y = this.mainCard0Y + c0Header;
         int c0Row1Y = c0Row0Y + c0RowH + gap;
         int w2 = (innerW - gap) / 2;
+        int w3 = (innerW - gap * 2) / 3;
+        int w4 = (innerW - gap * 3) / 4;
 
-        this.addActionButton(innerX, c0Row0Y, w2, c0RowH,
-                UiIcons.MOVE, ChatFormatting.AQUA, "走到准星", ChatFormatting.WHITE,
+        this.addActionButton(innerX, c0Row0Y, w4, c0RowH,
+                UiIcons.MOVE, ChatFormatting.AQUA, "走到", ChatFormatting.WHITE,
                 TerminalButton.Variant.ACCENT_AQUA,
                 "让目标大步走到当前准星位置（关闭面板）", selected, ModNetwork.ACTION_GOTO_LOOK, true, true);
-        this.addActionButton(innerX + w2 + gap, c0Row0Y, innerW - w2 - gap, c0RowH,
-                UiIcons.RUSH, ChatFormatting.GOLD, "奔袭(A)", ChatFormatting.GOLD,
+        this.addActionButton(innerX + (w4 + gap), c0Row0Y, w4, c0RowH,
+                UiIcons.RUSH, ChatFormatting.GOLD, "奔袭", ChatFormatting.GOLD,
                 TerminalButton.Variant.ACCENT_GOLD,
                 "使用压迫感 A 类大步全力奔向准星位置，抵达后自动恢复", selected, ModNetwork.ACTION_RUSH_LOOK, true, true);
-        this.addActionButton(innerX, c0Row1Y, w2, c0RowH,
+        this.addActionButton(innerX + (w4 + gap) * 2, c0Row0Y, w4, c0RowH,
                 UiIcons.FOLLOW, isFollowing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
-                isFollowing ? "跟随中" : "开跟随", isFollowing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
+                isFollowing ? "跟随中" : "跟随", isFollowing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
                 isFollowing ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.NORMAL,
                 "切换宏观跟随模式", selected, ModNetwork.ACTION_TOGGLE_FOLLOW, false, true);
-        this.addActionButton(innerX + w2 + gap, c0Row1Y, innerW - w2 - gap, c0RowH,
+        this.addActionButton(innerX + (w4 + gap) * 3, c0Row0Y, innerW - (w4 + gap) * 3, c0RowH,
                 UiIcons.STOP, ChatFormatting.RED, "停止", ChatFormatting.WHITE,
                 TerminalButton.Variant.NORMAL,
-                "立即取消当前行走/跟随/奔袭指令", selected, ModNetwork.ACTION_STOP, false, true);
+                "立即取消当前行走/跟随/奔袭/破坏指令", selected, ModNetwork.ACTION_STOP, false, true);
+
+        this.addActionButton(innerX, c0Row1Y, w3, c0RowH,
+                UiIcons.PACE, ChatFormatting.RED, "重踏", ChatFormatting.RED,
+                TerminalButton.Variant.DANGER,
+                "指哪踩哪：走近高抬腿猛踩准星目标（瞄准生物时自动追踪）",
+                selected, ModNetwork.ACTION_STOMP_LOOK, true, true);
+        this.addActionButton(innerX + w3 + gap, c0Row1Y, w3, c0RowH,
+                UiIcons.RUSH, ChatFormatting.GOLD, "连踩", ChatFormatting.GOLD,
+                TerminalButton.Variant.ACCENT_GOLD,
+                "连续踩扁：左右脚交替猛踩准星建筑或追踪生物直到夷平/击杀",
+                selected, ModNetwork.ACTION_CRUSH_LOOK, true, true);
+        this.addActionButton(innerX + (w3 + gap) * 2, c0Row1Y, innerW - (w3 + gap) * 2, c0RowH,
+                UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "掌拍", ChatFormatting.LIGHT_PURPLE,
+                TerminalButton.Variant.ACCENT_PURPLE,
+                "俯身手掌拍砸：高举右手猛砸准星墙体、屋顶、树冠或小目标",
+                selected, ModNetwork.ACTION_PALM_SLAM_LOOK, true, true);
 
         // 卡片 1：肢体互动（第 1 行 3 个 / 第 2 行 2 个）
         int c1Header = this.mainCard1H < 52 ? 12 : 16;
         int c1RowH = Math.max(15, Math.min(21, (this.mainCard1H - c1Header - gap - 5) / 2));
         int c1Row0Y = this.mainCard1Y + c1Header;
         int c1Row1Y = c1Row0Y + c1RowH + gap;
-        int w3 = (innerW - gap * 2) / 3;
 
         this.addActionButton(innerX, c1Row0Y, w3, c1RowH,
                 UiIcons.INTERACT, ChatFormatting.WHITE, "抓取", ChatFormatting.WHITE,
@@ -978,14 +1001,15 @@ public class GiantessControlScreen extends Screen {
         // --- 左列卡片 1：姿态与步伐 ---
         this.buildPostureAndPaceWidgets(lInnerX, this.setL1Y, lInnerW, this.setL1H, selected, hasSelection);
 
-        // --- 右列卡片 0：沙盒规则（3 行纯粹的开关与档位，不再与数值混排） ---
-        int r0Header = this.setR0H < 100 ? 14 : 18;
-        int r0BottomPad = this.setR0H >= 120 ? 15 : 6;
-        int r0Gap = this.setR0H >= 120 ? 6 : 4;
-        int r0RowH = Math.max(16, Math.min(22, (this.setR0H - r0Header - r0Gap * 2 - r0BottomPad) / 3));
+        // --- 右列卡片 0：沙盒规则（4 行纯粹的开关与档位） ---
+        int r0Header = this.setR0H < 112 ? 14 : 17;
+        int r0BottomPad = this.setR0H >= 134 ? 14 : 5;
+        int r0Gap = this.setR0H >= 134 ? 4 : 3;
+        int r0RowH = Math.max(14, Math.min(20, (this.setR0H - r0Header - r0Gap * 3 - r0BottomPad) / 4));
         int rowA = this.setR0Y + r0Header;
         int rowB = rowA + r0RowH + r0Gap;
         int rowC = rowB + r0RowH + r0Gap;
+        int rowD = rowC + r0RowH + r0Gap;
         int rHalfW = (rInnerW - gap) / 2;
         int rRightHalfW = rInnerW - rHalfW - gap;
 
@@ -1086,6 +1110,21 @@ public class GiantessControlScreen extends Screen {
                 Tooltip.create(Component.literal(this.fullBodyDestruction
                         ? "全身破坏扩展：开启\n启用全身 3D OBB 扫掠（穿林拨叶/挥臂折树/撞坡撞墙）、\n姿态落座压痕、攀爬抓岩碎石与高空重坠砸坑"
                         : "全身破坏扩展：关闭\n仅保留行走/奔跑脚印破坏，身体其他部位不触发破坏"))
+        ));
+
+        // 第 4 行：定点踩踏/掌拍是否沿用全局破坏设置开关
+        ChatFormatting dirColor = this.directedStompFollowGlobal ? ChatFormatting.AQUA : ChatFormatting.RED;
+        String dirLabel = this.directedStompFollowGlobal
+                ? "定点破坏：沿用全局设置"
+                : "定点破坏：强力拆迁（无视保护）";
+        this.addRenderableWidget(TerminalButton.of(
+                rInnerX, rowD, rInnerW, r0RowH,
+                SilverKeyIcons.text(this.font.plainSubstrByWidth(dirLabel, rInnerW - 8), dirColor),
+                btn -> this.toggleDirectedStompFollowGlobal(),
+                this.directedStompFollowGlobal ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.DANGER,
+                Tooltip.create(Component.literal(this.directedStompFollowGlobal
+                        ? "定点破坏（重踏/连踩/掌拍）：沿用全局设置\n严格遵循上方的「破坏档位」与「建筑保护」开关"
+                        : "定点破坏（重踏/连踩/掌拍）：强力拆迁（默认）\n玩家明确下令指哪踩哪/连踩/掌拍时无视日常建筑保护与低档位，\n直接砸碎目标建筑与地形（基岩等系统方块仍绝对受保护）"))
         ));
 
         // --- 右列卡片 1：危险操作（独立红框隔离，防止误触） ---
@@ -1446,6 +1485,14 @@ public class GiantessControlScreen extends Screen {
         this.clearDeleteConfirm();
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
                 this.selectedUuid, ModNetwork.ACTION_TOGGLE_FULL_BODY_DESTRUCTION, 0.0F, true));
+        this.rebuildWidgets();
+    }
+
+    private void toggleDirectedStompFollowGlobal() {
+        this.directedStompFollowGlobal = !this.directedStompFollowGlobal;
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL, 0.0F, true));
         this.rebuildWidgets();
     }
 
@@ -1947,12 +1994,16 @@ public class GiantessControlScreen extends Screen {
             int badgeW = this.font.width(statusText);
             int badgeX = x + w - badgeW - 5;
             boolean grabbing = selected.grabState() != GiantessDummyEntity.GRAB_IDLE;
+            boolean attacking = selected.directedAttackMode() != GiantessDirectedAttackController.MODE_NONE;
             int badgeBg = !selected.loaded() ? 0xFF3E2E18
-                    : (grabbing ? 0xFF453618 : (selected.following() ? 0xFF1A3D34 : 0xFF253047));
+                    : (attacking ? 0xFF4A1E26
+                    : (grabbing ? 0xFF453618 : (selected.following() ? 0xFF1A3D34 : 0xFF253047)));
             int badgeBorder = !selected.loaded() ? 0xFFC28E30
-                    : (grabbing ? 0xFFC29638 : (selected.following() ? 0xFF38C98E : 0xFF44567A));
+                    : (attacking ? 0xFFE04B5A
+                    : (grabbing ? 0xFFC29638 : (selected.following() ? 0xFF38C98E : 0xFF44567A)));
             int badgeColor = !selected.loaded() ? 0xFFFFC14D
-                    : (grabbing ? 0xFFFFD866 : (selected.following() ? 0xFF6BF2BC : 0xFFC8D4ED));
+                    : (attacking ? 0xFFFF8896
+                    : (grabbing ? 0xFFFFD866 : (selected.following() ? 0xFF6BF2BC : 0xFFC8D4ED)));
             graphics.fill(badgeX, line1Y - 1, badgeX + badgeW, line1Y + 9, badgeBg);
             graphics.renderOutline(badgeX, line1Y - 1, badgeW, 10, badgeBorder);
             graphics.drawString(this.font, statusText, badgeX, line1Y, badgeColor);
@@ -1970,7 +2021,7 @@ public class GiantessControlScreen extends Screen {
 
         // 右侧三张高频操作卡
         this.renderCard(graphics, this.actionX, this.mainCard0Y, this.actionW, this.mainCard0H,
-                UiIcons.MOVE, ChatFormatting.AQUA, "移动指令", null, false);
+                UiIcons.MOVE, ChatFormatting.AQUA, "移动与破坏", null, false);
         this.renderCard(graphics, this.actionX, this.mainCard1Y, this.actionW, this.mainCard1H,
                 UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "肢体互动", null, false);
         if (this.survivalMode) {
@@ -2279,7 +2330,7 @@ public class GiantessControlScreen extends Screen {
         this.renderCard(graphics, this.setLeftX, this.setL0Y, this.setColW, this.setL0H,
                 UiIcons.MANAGE, ChatFormatting.YELLOW, "快捷动作", "§d无传送", false);
         graphics.drawString(this.font,
-                this.font.plainSubstrByWidth("§8左键下一个 · 右键上一个（共 6 项）", lTextW),
+                this.font.plainSubstrByWidth("§8左键下一个 · 右键上一个（共 9 项）", lTextW),
                 lTextX, this.setL0Y + this.setL0H - 13, 0x8490A8);
 
         this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
@@ -2337,10 +2388,10 @@ public class GiantessControlScreen extends Screen {
         // 右列：沙盒规则 + 危险操作
         this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
                 UiIcons.MANAGE, ChatFormatting.AQUA, "沙盒规则", "§7全服持久化", false);
-        if (this.setR0H >= 120) {
+        if (this.setR0H >= 134) {
             graphics.drawString(this.font,
                     this.font.plainSubstrByWidth("§8所有规则实时生效，数值项请至「数值」页", rTextW),
-                    rTextX, this.setR0Y + this.setR0H - 13, 0x8490A8);
+                    rTextX, this.setR0Y + this.setR0H - 12, 0x8490A8);
         }
 
         this.renderCard(graphics, this.setRightX, this.setR1Y, this.setColW, this.setR1H,
