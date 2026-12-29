@@ -2045,7 +2045,7 @@ public class GiantessControlScreen extends Screen {
     }
 
     /**
-     * 在裁剪框内等比渲染完整全身 3D 模型（自动抵消实体体型倍率，保证 1.5x~100x 均完整入镜）。
+     * 在裁剪框内等比渲染完整全身 3D 模型（自动抵消实体体型倍率，保证 1.5x~500x 均完整入镜）。
      */
     private void renderGiantessFullBody(GuiGraphics graphics, GiantessDummyEntity entity,
                                         int boxX, int boxY, int boxW, int boxH, float partialTick) {

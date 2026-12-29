@@ -1523,7 +1523,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.clientBodyYawInitialized = false;
             return;
         }
-        // 配合 updateInterval(1)，将客户端位置缓冲收紧至 2 tick（约 50ms），既防抖又与骨骼和 21 碰撞箱紧贴同步
+        // 配合 updateInterval(1)，将客户端位置缓冲收紧至 2 tick（约 50ms），既防抖又与骨骼和 OBB 刚体紧贴同步
         super.lerpTo(x, y, z, yRot, xRot, Math.min(lerpSteps, 2), false);
     }
 
@@ -2273,10 +2273,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     /**
-     * 巨脚踩实地面瞬间触发随体型放大传播半径的低沉脚步声（破坏与特效粒子暂留待基础夯实后扩展）：
+     * 巨脚踩实地面瞬间触发视听冲击反馈、分帧脚印破坏、踩踏伤害与随体型放大传播半径的低沉脚步声：
      * - Minecraft/OpenAL 中 volume > 1.0 会按 volume * 16 格扩大传播与线性衰减半径而不爆音；
      * - 默认倍率 1.0 时，50x 巨人传播半径约 324 格，远景镜头（120~180 格）依然能听见清晰厚重的落脚声；
-     * - 可通过 /gtsandbox sound <倍率> 随时调节。
+     * - 可通过 /gtsandbox sound <倍率> 或控制终端「数值」页随时调节。
      */
     private void emitHeavyFootstepFeedback(Vec3 footPos) {
         if (!(this.level() instanceof ServerLevel serverLevel)) {
@@ -2475,7 +2475,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 armReachWeightTarget = reachReady;
             }
 
-            // 根据目标高度与转向就绪度动态计算前倾弯腰角与屈膝微蹲（保证 2x~60x 都能真实俯身触地！）
+            // 根据目标高度与转向就绪度动态计算前倾弯腰角与屈膝微蹲（保证 1.5x~500x 都能真实俯身触地！）
             if (horizDist <= bendStartDist && reachReady > 0.05F) {
                 double relHeight = Mth.clamp((grabbed.getY() + grabbed.getBbHeight() * 0.5D - this.getY()) / Math.max(1.5D, scale * 2.0D), 0.0D, 1.0D);
                 float lowNeed = Mth.clamp((float) ((0.62D - relHeight) / 0.62D), 0.0F, 1.0F);

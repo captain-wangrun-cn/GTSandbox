@@ -18,7 +18,7 @@ import java.util.Random;
  * 仅客户端运行的电影级低频地面微震处理器：
  * - 距离衰减采用 (1 - dist / radius)^1.8，远近层次分明；
  * - 使用低频叠加正弦波 (sin(t * 1.9), sin(t * 3.1)) 模拟厚重地动而非眩晕式高频抖动；
- * - 严格钳制最大俯仰/偏航/滚转偏移 <= 3.5 度，即便贴近 60x 巨人全力冲刺脚边依然观感舒适；
+ * - 严格钳制最大俯仰/偏航/滚转偏移 <= 3.5 度，即便贴近 500x 巨人全力冲刺脚边依然观感舒适；
  * - 暂停游戏时冻结当前震动相位与角度，切换/退出世界自动清零。
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
