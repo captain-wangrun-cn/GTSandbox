@@ -1105,8 +1105,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.hasDesiredMoveYaw = false;
         this.macroLocomotion.clearMacroPath();
         this.macroLocomotion.decayMomentumWhenIdle();
-        // 若正在半山腰攀岩，停止前进意图但让双手双脚继续稳稳扒住岩壁不凭空松手跌落！
+        // 若正在攀爬：先停止推进意图；脚下靠近地面（非悬空峭壁）时直接平稳退出回到站立
         this.climbController.stopActiveClimbIntent();
+        if (this.climbController.isClimbing()) {
+            double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                    this.level(), this.getX(), this.getZ(), this.getY(), this.getGiantessScale());
+            double safeClearance = Math.max(2.0D, this.getGiantessScale() * 0.25D);
+            if (this.onGround() || (this.getY() - groundY) <= safeClearance) {
+                this.finishMantleClimb();
+            }
+        }
         this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
     }
 

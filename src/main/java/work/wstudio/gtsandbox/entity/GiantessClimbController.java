@@ -45,6 +45,9 @@ public class GiantessClimbController {
     private static final double FOOT_VERT_SLOW_RATIO = 0.34D;
     private static final double FOOT_VERT_HARD_STOP_RATIO = 0.52D;
     private static final double EXIT_FOOT_STEP_TRIG_RATIO = 0.20D;
+    private static final double IDLE_GROUND_CLEARANCE_RATIO = 0.25D;  // 停止意图时视为“脚下安全近地”的离地高度比例
+    private static final int IDLE_SAFE_EXIT_TICKS = 16;               // 静止且安全近地持续约 0.8s 后平稳脱离攀爬
+    private static final int MAX_CLIMB_IDLE_STUCK_TICKS = 45;         // 静止且无进展兜底退出阈值（约 2.25s）
 
     private static final class LimbAnchor {
         Vec3 curPos = Vec3.ZERO;
@@ -98,6 +101,7 @@ public class GiantessClimbController {
     private float climbBlend = 0.0F;
     private boolean manualClimbPush = false;
     private int noProgressTicks = 0;
+    private int idleGroundedTicks = 0;
     private int flatTerrainTicks = 0;
     private int arrivedIdleTicks = 0;
     private int activeTicks = 0;
@@ -149,6 +153,7 @@ public class GiantessClimbController {
         this.climbBlend = 0.0F;
         this.manualClimbPush = false;
         this.noProgressTicks = 0;
+        this.idleGroundedTicks = 0;
         this.flatTerrainTicks = 0;
         this.arrivedIdleTicks = 0;
         this.activeTicks = 0;
@@ -225,6 +230,7 @@ public class GiantessClimbController {
         this.climbBlend = 0.15F;
         this.manualClimbPush = manualTrigger;
         this.noProgressTicks = 0;
+        this.idleGroundedTicks = 0;
         this.flatTerrainTicks = 0;
         this.arrivedIdleTicks = 0;
         this.activeTicks = 0;
@@ -407,10 +413,27 @@ public class GiantessClimbController {
             this.flatTerrainTicks++;
         }
 
+        // 若停止移动意图且脚下已靠近实心地表（如低矮河沟/土坡），平稳脱离攀爬回到站立，避免死扒草坪发呆 100 秒
+        double currentGroundY = GiantessMacroLocomotion.sampleFootSurfaceY(level, pos.x, pos.z, pos.y, scale);
+        boolean nearSafeGround = (pos.y - currentGroundY) <= Math.max(2.0D, scale * IDLE_GROUND_CLEARANCE_RATIO);
+        if (!wantsClimbUp) {
+            if (nearSafeGround || effectiveRise <= maxWalkClimb * 0.75D) {
+                this.idleGroundedTicks++;
+            } else {
+                this.idleGroundedTicks = 0;
+            }
+            if (this.idleGroundedTicks >= IDLE_SAFE_EXIT_TICKS) {
+                return this.buildExitFrame(entity, true);
+            }
+        } else {
+            this.idleGroundedTicks = 0;
+        }
+
         double prevY = pos.y;
         double nextX = pos.x;
         double nextY = pos.y;
         double nextZ = pos.z;
+        boolean hardLagClamped = false;
 
         if (stepSpeed > 1.0E-4D) {
             // 脚部滞后护栏：当任一脚留在后方开始拉斜双腿时，平滑减速甚至硬性暂停前移，等脚自然迈上来！
@@ -419,6 +442,7 @@ public class GiantessClimbController {
                     this.stage == STAGE_EXITING_TOP ? 0.22D : 0.0D);
             double vertLagFactor = computeLagSpeedFactor(
                     maxFootVertDrop, scale * FOOT_VERT_SLOW_RATIO, scale * FOOT_VERT_HARD_STOP_RATIO, 0.0D);
+            hardLagClamped = horizLagFactor <= 0.001D || vertLagFactor <= 0.001D;
 
             double moveHoriz = stepSpeed * Mth.cos(slopeRad) * horizLagFactor;
             double moveUp = (anchoredHands > 0 && effectiveRise > 0.25D)
@@ -472,8 +496,11 @@ public class GiantessClimbController {
 
         Vec3 updatedPos = entity.position();
         double movedAmount = Math.hypot(updatedPos.x - pos.x, updatedPos.z - pos.z) + Math.abs(updatedPos.y - prevY);
-        if (wantsClimbUp && movedAmount < 0.012D) {
-            this.noProgressTicks++;
+        if (movedAmount < 0.012D) {
+            // 无移动意图但仍卡在近地斜坡时同样累计停滞计数，防止永远停在攀爬态
+            if (wantsClimbUp || nearSafeGround || hardLagClamped) {
+                this.noProgressTicks++;
+            }
         } else {
             this.noProgressTicks = Math.max(0, this.noProgressTicks - 2);
         }
@@ -572,9 +599,12 @@ public class GiantessClimbController {
         boolean finished = false;
         if (this.stage == STAGE_EXITING_TOP && this.climbBlend < 0.08F && this.flatTerrainTicks >= 12) {
             finished = true;
-        } else if (this.noProgressTicks >= 75 || this.activeTicks >= 2000 || this.arrivedIdleTicks >= 12) {
+        } else if (this.noProgressTicks >= 75
+                || (!wantsClimbUp && this.noProgressTicks >= MAX_CLIMB_IDLE_STUCK_TICKS)
+                || this.activeTicks >= 2000
+                || this.arrivedIdleTicks >= 12) {
             finished = true;
-        } else if (!wantsClimbUp && summitFlatAhead) {
+        } else if (!wantsClimbUp && (summitFlatAhead || (nearSafeGround && this.idleGroundedTicks >= IDLE_SAFE_EXIT_TICKS))) {
             finished = true;
         }
 

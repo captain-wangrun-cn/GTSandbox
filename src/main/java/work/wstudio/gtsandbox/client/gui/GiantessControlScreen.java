@@ -1710,11 +1710,16 @@ public class GiantessControlScreen extends Screen {
             graphics.drawCenteredString(this.font, "§8暂无目标", px + pw / 2, py + ph / 2 - 4, 0x778096);
         }
 
-        // 底部模型名与旋转提示
+        // 底部模型名与旋转提示（优先完整保留固定后缀，避免长模型名将“拖拽旋转”裁切）
         if (selected != null) {
             String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
+            String suffix = " · 拖拽旋转";
+            int maxNameW = Math.max(16, pw - 8 - this.font.width(suffix));
+            String displayName = this.font.width(modelName) <= maxNameW
+                    ? modelName
+                    : this.font.plainSubstrByWidth(modelName, Math.max(8, maxNameW - this.font.width("…"))) + "…";
             graphics.drawCenteredString(this.font,
-                    "§8" + this.font.plainSubstrByWidth(modelName + " · 拖拽旋转", pw - 8),
+                    "§8" + displayName + suffix,
                     px + pw / 2, py + ph - 12, 0x8F9BB5);
         }
     }
