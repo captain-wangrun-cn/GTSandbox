@@ -94,8 +94,18 @@ public final class ColossalTerrainSampler {
         if (level == null) {
             return false;
         }
-        int chunkX = SectionPos.blockToSectionCoord(Mth.floor(x));
-        int chunkZ = SectionPos.blockToSectionCoord(Mth.floor(z));
+        return isBlockChunkLoaded(level, Mth.floor(x), Mth.floor(z));
+    }
+
+    /**
+     * 判断指定整数方块 XZ 坐标所在区块是否已在内存中加载（零同步加载）。
+     */
+    public static boolean isBlockChunkLoaded(Level level, int blockX, int blockZ) {
+        if (level == null) {
+            return false;
+        }
+        int chunkX = SectionPos.blockToSectionCoord(blockX);
+        int chunkZ = SectionPos.blockToSectionCoord(blockZ);
         return level.getChunkSource().getChunkNow(chunkX, chunkZ) != null;
     }
 

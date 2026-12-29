@@ -250,6 +250,9 @@ public final class GiantessDestructionEngine {
     private static final int MAX_SHAVE_OPS_PER_FOOTPRINT = 520;    // 单次踩踏山体削坡预算上限
     private static final int MAX_COLLAPSE_OPS_PER_FOOTPRINT = 960; // 关闭建筑保护时建筑崩塌预算上限
     private static final int MAX_DEBRIS_PER_BODY_SWEEP = 5;        // 单次全身扫掠飞溅碎块上限
+    private static final int MAX_SWEEP_PROBES_PER_BOX = 600;       // 单个 OBB 单次扫掠体素探测预算（防 500x 高空空转）
+    private static final int MAX_TOTAL_SWEEP_PROBES = 2400;        // 单次全身扫掠总探测预算硬上限（兼顾 35 块烘焙 OBB）
+    private static final double MAX_POSTURE_COLUMN_PROBES = 6000.0D; // 单次姿态落座列扫描上限（防 500x 躺卧 45 万列遍历）
     private static final int MIN_BEDROCK_BUFFER = 4;               // 距世界最低高度至少保留的安全层数
     private static final int FAST_SET_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
     private static final double TWO_PI = Math.PI * 2.0D;
@@ -993,9 +996,10 @@ public final class GiantessDestructionEngine {
         double bodySpeed = giantess.getDeltaMovement().horizontalDistance();
         boolean entityMoving = bodySpeed >= 0.02D;
         boolean highMomentum = bodySpeed >= Math.max(0.18D, scale * 0.015D);
+        int[] remainingProbeBudget = {MAX_TOTAL_SWEEP_PROBES};
 
         for (OrientedBox box : boxes) {
-            if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+            if (planned.size() >= MAX_OPS_PER_BODY_SWEEP || remainingProbeBudget[0] <= 0) {
                 break;
             }
             // 仅处理实体正在移动或该部件发生实际位移/旋转的 OBB（完全静止时近似零开销）
@@ -1011,7 +1015,7 @@ public final class GiantessDestructionEngine {
                     : supportFloorY;
             planSingleObbSweep(
                     level, box, scale, mode, protect, climbing, standing, highMomentum,
-                    boxFloorY, minSafeY, maxWorldY, entityCenter, sweepDir,
+                    boxFloorY, minSafeY, maxWorldY, entityCenter, sweepDir, remainingProbeBudget,
                     planned, seenPos, debrisCandidates, debrisDirections, counters
             );
         }
@@ -1117,8 +1121,10 @@ public final class GiantessDestructionEngine {
         long seed = computeSpatialSeed(giantess.getX(), giantess.getZ(), giantess.yBodyRot + posture * 37.0F);
 
         double estArea = (maxX - minX + 1.0D) * (maxZ - minZ + 1.0D);
-        float keepProb = (estArea > MAX_OPS_PER_POSTURE_SETTLE * 0.75D)
-                ? (float) Mth.clamp((MAX_OPS_PER_POSTURE_SETTLE * 0.70D) / Math.max(1.0D, estArea), 0.14D, 1.0D)
+        int colStep = Math.max(1, Mth.ceil(Math.sqrt(estArea / MAX_POSTURE_COLUMN_PROBES)));
+        double sampledCols = estArea / ((double) colStep * colStep);
+        float keepProb = (sampledCols > MAX_OPS_PER_POSTURE_SETTLE * 0.75D)
+                ? (float) Mth.clamp((MAX_OPS_PER_POSTURE_SETTLE * 0.70D) / Math.max(1.0D, sampledCols), 0.14D, 1.0D)
                 : 1.0F;
         boolean terraced = (scale > 90.0F || estArea > MAX_OPS_PER_POSTURE_SETTLE);
 
@@ -1128,11 +1134,11 @@ public final class GiantessDestructionEngine {
         PlanningCounters counters = new PlanningCounters();
 
         double effectiveHalfW = Mth.clamp(scale * 0.18D, 0.9D, 18.0D);
-        for (int wx = minX; wx <= maxX; wx++) {
+        for (int wx = minX; wx <= maxX; wx += colStep) {
             if (planned.size() >= MAX_OPS_PER_POSTURE_SETTLE) {
                 break;
             }
-            for (int wz = minZ; wz <= maxZ; wz++) {
+            for (int wz = minZ; wz <= maxZ; wz += colStep) {
                 if (planned.size() >= MAX_OPS_PER_POSTURE_SETTLE) {
                     break;
                 }
@@ -1317,6 +1323,7 @@ public final class GiantessDestructionEngine {
             int maxWorldY,
             Vec3 entityCenter,
             Vec3 sweepDir,
+            int[] remainingProbeBudget,
             List<BlockOp> planned,
             Set<Long> seenPos,
             List<Integer> debrisCandidates,
@@ -1334,19 +1341,14 @@ public final class GiantessDestructionEngine {
             return;
         }
 
-        // 超大体型按体素估算自动降密步进，确保 500x 泰坦单次全身扫描同样轻量不卡服
+        // 按 OBB 体素量自适应计算 3D 采样步长（无固定 4 格封顶），并配硬探测预算，确保 500x + 35 块烘焙 OBB 仍为 O(1)
         long spanX = (maxX - minX) + 1L;
         long spanY = (maxY - minY) + 1L;
         long spanZ = (maxZ - minZ) + 1L;
         long estVoxels = spanX * spanY * spanZ;
-        int step = 1;
-        if (estVoxels > 48000L) {
-            step = 4;
-        } else if (estVoxels > 14000L) {
-            step = 3;
-        } else if (estVoxels > 3600L) {
-            step = 2;
-        }
+        int step = estVoxels <= MAX_SWEEP_PROBES_PER_BOX
+                ? 1
+                : Math.max(2, Mth.ceil(Math.cbrt(estVoxels / (double) MAX_SWEEP_PROBES_PER_BOX)));
 
         // 以 3-tick 采样周期轮换 3D 相位，避免与 3-tick 调用间隔共振导致漏扫固定网格
         long sampleCycle = level.getGameTime() / 3L;
@@ -1358,20 +1360,21 @@ public final class GiantessDestructionEngine {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
         for (int wx = minX + phaseX; wx <= maxX; wx += step) {
-            if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+            if (planned.size() >= MAX_OPS_PER_BODY_SWEEP || remainingProbeBudget[0] <= 0) {
                 return;
             }
             for (int wz = minZ + phaseZ; wz <= maxZ; wz += step) {
-                if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+                if (planned.size() >= MAX_OPS_PER_BODY_SWEEP || remainingProbeBudget[0] <= 0) {
                     return;
                 }
                 if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
                     continue;
                 }
                 for (int wy = maxY - phaseY; wy >= minY; wy -= step) {
-                    if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+                    if (planned.size() >= MAX_OPS_PER_BODY_SWEEP || remainingProbeBudget[0] <= 0) {
                         return;
                     }
+                    remainingProbeBudget[0]--;
                     // 精确 3D 旋转 OBB 局部坐标包含检测
                     Vec3 local = box.worldToLocal(new Vec3(wx + 0.5D, wy + 0.5D, wz + 0.5D));
                     if (Math.abs(local.x) > box.hx + pad

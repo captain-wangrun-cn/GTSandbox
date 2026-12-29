@@ -22,7 +22,9 @@ import work.wstudio.gtsandbox.model.ModelAlignmentMetrics;
 import work.wstudio.gtsandbox.network.ModNetwork;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -54,8 +56,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     @Nullable
     private BakedGeoModel activeBakedModel;
-    @Nullable
-    private String lastLoggedExternalModelId;
+    private final Set<String> loggedExternalModelIds = new HashSet<>();
     private final Map<UUID, Long> lastRigSyncTimeMs = new HashMap<>();
 
     private static String resolveModelId(@Nullable GiantessDummyEntity animatable) {
@@ -161,8 +162,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         boolean preserveRestPose = isExternalModel;
         ModelAlignmentMetrics align = rig.getAlignment();
 
-        if (isExternalModel && !modelId.equals(this.lastLoggedExternalModelId)) {
-            this.lastLoggedExternalModelId = modelId;
+        if (isExternalModel && this.loggedExternalModelIds.add(modelId)) {
             LOGGER.info("[GTSandbox][Model] 激活外置模型渲染: {} | {}", modelId, rig.getShortSummary());
         }
 

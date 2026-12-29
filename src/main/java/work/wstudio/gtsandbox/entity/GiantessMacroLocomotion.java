@@ -629,6 +629,10 @@ public class GiantessMacroLocomotion {
                 long nKey = packCell(ngx, ngz);
                 double wx = startPos.x + ngx * cellSize;
                 double wz = startPos.z + ngz * cellSize;
+                // 严格跳过未加载区块，防止 100x~500x 粗网格 A* 在服务端同步触发大面积区块生成卡死 TPS
+                if (!ColossalTerrainSampler.isChunkLoadedAt(level, wx, wz)) {
+                    continue;
+                }
 
                 CellInfo info = cellCache.get(nKey);
                 if (info == null || Math.abs(info.refY - cur.groundY) > maxClimb) {
@@ -784,6 +788,9 @@ public class GiantessMacroLocomotion {
             double t = (double) i / steps;
             double sx = Mth.lerp(t, from.x, to.x);
             double sz = Mth.lerp(t, from.z, to.z);
+            if (!ColossalTerrainSampler.isChunkLoadedAt(level, sx, sz)) {
+                return false;
+            }
             FootprintEval eval = evaluateFootprint(level, sx, sz, prevY, scale, maxClimb, ndx, ndz);
             if (eval.blocked() || !eval.hasRealGround()) {
                 return false;
@@ -1085,6 +1092,9 @@ public class GiantessMacroLocomotion {
                                          double refY, float scale, double maxLift) {
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
+        if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+            return Double.NaN;
+        }
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 1;
         int startY = Mth.clamp(Mth.floor(refY + 0.5D), minY, maxY);
@@ -1236,6 +1246,9 @@ public class GiantessMacroLocomotion {
             for (double[] dir : TORSO_RING_DIRS) {
                 int bx = Mth.floor(cx + dir[0] * bodyRadius);
                 int bz = Mth.floor(cz + dir[1] * bodyRadius);
+                if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+                    continue;
+                }
                 pos.set(bx, checkY, bz);
                 if (isSolidTerrain(level, pos, scale)) {
                     pos.set(bx, Math.min(maxY, checkY + 1), bz);
@@ -1332,6 +1345,9 @@ public class GiantessMacroLocomotion {
         for (double[] p : pts) {
             int bx = Mth.floor(cx + p[0]);
             int bz = Mth.floor(cz + p[1]);
+            if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+                continue;
+            }
             pos.set(bx, yLow, bz);
             boolean h1 = isSolidStructureAt(level, pos, scale);
             pos.set(bx, yMid, bz);
@@ -1362,6 +1378,9 @@ public class GiantessMacroLocomotion {
 
     private static boolean hasSolidOverhangWall(Level level, int bx, int bz,
                                                 double groundY, int checkHeight, float scale) {
+        if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+            return false;
+        }
         // 真正的“过顶山洞/绝壁阻挡”要求上方实体高度超过巨人可跨步上限（maxClimb）且上方无开阔屋顶！
         // 避免把 20x 巨娘脚边 5~7 格高的空心村民小房误判成不可通行的 20 格悬崖导致彻底锁死！
         double maxClimb = getMaxClimb(scale);
@@ -1513,6 +1532,9 @@ public class GiantessMacroLocomotion {
         }
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
+        if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+            return refY;
+        }
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 1;
         int searchUp = Mth.clamp(Mth.ceil(scale * 1.45F) + 8, 12, 88);
@@ -1562,6 +1584,9 @@ public class GiantessMacroLocomotion {
         }
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
+        if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+            return Double.NaN;
+        }
 
         int maxClimbBlocks = Mth.ceil(getMaxClimb(scale));
         int searchUp = Mth.clamp(maxClimbBlocks + 6, 6, 34);
@@ -1612,6 +1637,9 @@ public class GiantessMacroLocomotion {
     }
 
     public static boolean isSolidTerrain(Level level, BlockPos pos, float scale) {
+        if (!ColossalTerrainSampler.isBlockChunkLoaded(level, pos.getX(), pos.getZ())) {
+            return false;
+        }
         BlockState state = level.getBlockState(pos);
         if (isPassableForGiant(state, scale)) {
             return false;
@@ -1622,6 +1650,9 @@ public class GiantessMacroLocomotion {
     public static double sampleWaterDepth(Level level, double x, double z, double solidGroundY) {
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
+        if (!ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+            return 0.0D;
+        }
         int baseY = Mth.floor(solidGroundY);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int depth = 0;

@@ -16,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -53,6 +54,12 @@ public final class GiantessObbCollisionManager {
     private static final Map<ResourceKey<Level>, ActiveScaleRecord> SERVER_MAX_SCALE = new ConcurrentHashMap<>();
     private static final long ACTIVE_SCALE_TTL_MS = 2000L;
 
+    /** 按端侧与维度维护当前活跃巨大娘的弱引用索引，彻底取代 500x 下跨数千区块列的 getEntitiesOfClass 扫描 */
+    private static final Map<ResourceKey<Level>, ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>>> CLIENT_ACTIVE_GIANTESSES =
+            new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<Level>, ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>>> SERVER_ACTIVE_GIANTESSES =
+            new ConcurrentHashMap<>();
+
     /** 记录各实体上次稳稳站立在某巨大娘身上的时刻与实体ID（滞回判定：已站在身上享宽容防抖，路过/下坠绝不吃半空缓降！） */
     private static final Map<UUID, StandingState> CLIENT_STANDING = new ConcurrentHashMap<>();
     private static final Map<UUID, StandingState> SERVER_STANDING = new ConcurrentHashMap<>();
@@ -61,6 +68,96 @@ public final class GiantessObbCollisionManager {
     private static final Map<UUID, ThrowGrace> SERVER_THROW_GRACE = new ConcurrentHashMap<>();
 
     private GiantessObbCollisionManager() {
+    }
+
+    /**
+     * 每 tick 由活跃巨大娘登记自身引用与当前体型，使碰撞、寻路避障与射线查询均以 O(巨大娘数量) 完成，
+     * 避免 500x 存在时全图实体每 tick 执行跨数千区块列的 {@code getEntitiesOfClass} 扫描。
+     */
+    public static void registerActiveGiantess(@Nullable GiantessDummyEntity giantess) {
+        if (giantess == null || giantess.isRemoved() || !giantess.isAlive()) {
+            return;
+        }
+        Level level = giantess.level();
+        if (level == null) {
+            return;
+        }
+        recordActiveGiantessScale(level, giantess.getGiantessScale());
+        Map<ResourceKey<Level>, ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>>> byDim =
+                level.isClientSide ? CLIENT_ACTIVE_GIANTESSES : SERVER_ACTIVE_GIANTESSES;
+        ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>> activeMap =
+                byDim.computeIfAbsent(level.dimension(), k -> new ConcurrentHashMap<>());
+        WeakReference<GiantessDummyEntity> existing = activeMap.get(giantess.getId());
+        if (existing == null || existing.get() != giantess) {
+            activeMap.put(giantess.getId(), new WeakReference<>(giantess));
+        }
+    }
+
+    /**
+     * 实体移除或卸载区块时及时注销活跃索引。
+     */
+    public static void unregisterActiveGiantess(@Nullable GiantessDummyEntity giantess) {
+        if (giantess == null) {
+            return;
+        }
+        Level level = giantess.level();
+        if (level == null) {
+            return;
+        }
+        Map<ResourceKey<Level>, ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>>> byDim =
+                level.isClientSide ? CLIENT_ACTIVE_GIANTESSES : SERVER_ACTIVE_GIANTESSES;
+        ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>> activeMap = byDim.get(level.dimension());
+        if (activeMap == null) {
+            return;
+        }
+        WeakReference<GiantessDummyEntity> existing = activeMap.get(giantess.getId());
+        if (existing != null && (existing.get() == null || existing.get() == giantess)) {
+            activeMap.remove(giantess.getId(), existing);
+        }
+    }
+
+    /**
+     * 以 O(活跃巨大娘数量) 检索与 {@code area} 相交的活跃巨大娘，自动惰性清理失效弱引用。
+     */
+    private static List<GiantessDummyEntity> collectActiveGiantessesIntersecting(
+            Level level,
+            AABB area,
+            double broadPhasePad,
+            @Nullable Predicate<GiantessDummyEntity> filter
+    ) {
+        Map<ResourceKey<Level>, ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>>> byDim =
+                level.isClientSide ? CLIENT_ACTIVE_GIANTESSES : SERVER_ACTIVE_GIANTESSES;
+        ConcurrentHashMap<Integer, WeakReference<GiantessDummyEntity>> activeMap = byDim.get(level.dimension());
+        if (activeMap == null || activeMap.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<GiantessDummyEntity> matched = null;
+        for (Map.Entry<Integer, WeakReference<GiantessDummyEntity>> entry : activeMap.entrySet()) {
+            WeakReference<GiantessDummyEntity> ref = entry.getValue();
+            GiantessDummyEntity g = ref.get();
+            if (g == null || g.isRemoved() || !g.isAlive() || g.level() != level) {
+                activeMap.remove(entry.getKey(), ref);
+                continue;
+            }
+            if (!g.getObbRig().isInitialized()) {
+                continue;
+            }
+            AABB broad = broadPhasePad > 0.0D
+                    ? g.getObbRig().getTotalBroadPhase().inflate(broadPhasePad)
+                    : g.getObbRig().getTotalBroadPhase();
+            if (!broad.intersects(area)) {
+                continue;
+            }
+            if (filter != null && !filter.test(g)) {
+                continue;
+            }
+            if (matched == null) {
+                matched = new ArrayList<>(2);
+            }
+            matched.add(g);
+        }
+        return matched != null ? matched : Collections.emptyList();
     }
 
     /**
@@ -175,16 +272,10 @@ public final class GiantessObbCollisionManager {
             return resolvedMove;
         }
 
-        // 先快速扫描附近是否存在巨大娘（绝大多数 tick 附近无巨娘时开销近似 0；500x 存在时动态扩宽粗筛半径）
+        // 直接检索本维度活跃巨大娘 OBB 外包盒（O(活跃数量) 零区块扫描，500x 下全图实体碰撞依然近似零开销）
         AABB movedBox = startBox.move(resolvedMove);
         AABB queryArea = startBox.minmax(movedBox).inflate(0.5D);
-        double searchInflate = getBroadPhaseInflate(level, 80.0D);
-        List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
-                GiantessDummyEntity.class,
-                queryArea.inflate(searchInflate),
-                g -> g.isAlive() && g.getObbRig().isInitialized()
-                        && g.getObbRig().getTotalBroadPhase().inflate(1.2D).intersects(queryArea)
-        );
+        List<GiantessDummyEntity> giantesses = collectActiveGiantessesIntersecting(level, queryArea, 1.2D, null);
         if (giantesses.isEmpty()) {
             return resolvedMove;
         }
@@ -359,13 +450,11 @@ public final class GiantessObbCollisionManager {
             return Collections.emptyList();
         }
         AABB searchArea = mob.getBoundingBox().inflate(range, Math.max(8.0D, range * 0.4D), range);
-        List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
-                GiantessDummyEntity.class,
+        List<GiantessDummyEntity> giantesses = collectActiveGiantessesIntersecting(
+                level,
                 searchArea,
-                g -> g.isAlive() && g.getObbRig().isInitialized()
-                        && g.getGrabbedEntity() != mob
-                        && !isInThrowGrace(mob, g.getId())
-                        && g.getObbRig().getTotalBroadPhase().intersects(searchArea)
+                0.0D,
+                g -> g.getGrabbedEntity() != mob && !isInThrowGrace(mob, g.getId())
         );
         if (giantesses.isEmpty()) {
             return Collections.emptyList();
@@ -777,13 +866,14 @@ public final class GiantessObbCollisionManager {
             return null;
         }
 
-        // 动态外扩粗筛盒以覆盖 100x~500x 躺卧/伸臂时远离原点坐标的肢体 OBB
-        double rayInflate = getBroadPhaseInflate(level, 112.0D);
-        AABB broadSearch = searchBox.minmax(new AABB(start, end)).inflate(rayInflate);
-        List<GiantessDummyEntity> giantesses = level.getEntitiesOfClass(
-                GiantessDummyEntity.class,
-                broadSearch,
-                g -> g != shooter && g.isAlive() && g.getObbRig().isInitialized()
+        // 直接遍历本维度活跃巨大娘外包盒（O(活跃数量) 零区块扫描，完整覆盖 100x~500x 躺卧/伸臂肢体）
+        AABB rayArea = searchBox.minmax(new AABB(start, end));
+        double broadPad = Math.max(0.0D, inflate) + 2.0D;
+        List<GiantessDummyEntity> giantesses = collectActiveGiantessesIntersecting(
+                level,
+                rayArea,
+                broadPad,
+                g -> g != shooter && filter.test(g)
         );
         if (giantesses.isEmpty()) {
             return null;
@@ -794,9 +884,6 @@ public final class GiantessObbCollisionManager {
         double bestDistSq = maxDistSqr;
 
         for (GiantessDummyEntity giantess : giantesses) {
-            if (!filter.test(giantess)) {
-                continue;
-            }
             double pad = useEntityPickRadius ? (inflate + giantess.getPickRadius()) : inflate;
             ObbRayHit hit = clipGiantessObbs(giantess, start, end, pad);
             if (hit != null && hit.distSqr() < bestDistSq) {

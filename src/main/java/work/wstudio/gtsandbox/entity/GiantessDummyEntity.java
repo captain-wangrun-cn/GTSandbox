@@ -873,20 +873,24 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
     }
 
-    @Override
-    public EntityDimensions getDimensions(Pose pose) {
-        float scale = this.getGiantessScale();
-        // 内部主实体索引尺寸随生活姿态自适应高度（保持紧凑避免原版方块遍历开销），
-        // 所有精确物理碰撞、站立携带、箭矢/交互受击与 F3+B 显示已全面统一由 12 块真·3D 旋转 OBB 接管！
-        float width = Mth.clamp(scale * 0.24F, 0.8F, 6.0F);
-        float heightMul = switch (this.getPosture()) {
+    private float getPostureHeightMultiplier() {
+        return switch (this.getPosture()) {
             case POSTURE_SITTING -> 1.32F;
             case POSTURE_KNEELING -> 1.42F;
             case POSTURE_LYING -> 0.58F;
             case POSTURE_CURL_SLEEP -> 0.68F;
             default -> 2.00F;
         };
-        return EntityDimensions.scalable(width, Math.max(0.8F, scale * heightMul));
+    }
+
+    @Override
+    public EntityDimensions getDimensions(Pose pose) {
+        float scale = this.getGiantessScale();
+        // 内部主实体索引尺寸随生活姿态自适应并安全限幅（避免 100x~500x 下原版每 tick 流体/方块遍历扫数万格拖垮 TPS），
+        // 所有精确物理碰撞、站立携带、箭矢/交互受击、眼高与视锥渲染已由 3D 旋转 OBB 与专门覆写方法接管！
+        float width = Mth.clamp(scale * 0.24F, 0.8F, 4.0F);
+        float height = Mth.clamp(scale * this.getPostureHeightMultiplier(), 0.8F, 32.0F);
+        return EntityDimensions.scalable(width, height);
     }
 
     @Override
@@ -1666,7 +1670,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     @Override
     protected float getStandingEyeHeight(Pose pose, EntityDimensions dimensions) {
-        return dimensions.height * 0.85F;
+        // 始终返回按真实体型缩放的视觉眼高（不受主碰撞箱限幅影响），保证注视俯仰与抓取瞄准精准对齐头部
+        float visualHeight = Math.max(0.8F, this.getGiantessScale() * this.getPostureHeightMultiplier());
+        return visualHeight * 0.85F;
     }
 
     @Override
@@ -3169,15 +3175,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         GiantessKinematics.LimbChainPx rightArm = transformLimbFromTorso(rightArmLocal, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
         this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArm.endPosPx());
 
-        // 先重建全身 3D 旋转 OBB 刚体，再依据右手末端 OBB 实时求解顶面+指尖前缘托举落点（彻底消除大体型手掌穿模与遮挡）
-        GiantessObbCollisionManager.recordActiveGiantessScale(this.level(), this.getGiantessScale());
+        // 先重建全身 3D 旋转 OBB 刚体并登记活跃索引，再求解右手末端托举落点（彻底消除大体型手掌穿模与遮挡）
         this.obbRig.rebuild(this);
+        GiantessObbCollisionManager.registerActiveGiantess(this);
         this.rightPalmHoldAnchorWorld = this.obbRig.computeRightPalmHoldAnchor(this, this.rightGrabAnchorWorld);
         this.lastOccupancy = GiantessObbCollisionManager.carryStandingEntities(this);
     }
 
     @Override
     public void remove(RemovalReason reason) {
+        GiantessObbCollisionManager.unregisterActiveGiantess(this);
         FootstepSafetyAvoidance.clearEntityModeOverride(this.getUUID());
         if (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION) {
             GiantessRegistrySavedData.removeIfServer(this);
@@ -3516,18 +3523,38 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.cooldownTicks--;
                 return false;
             }
+            Level level = this.giantess.level();
             float scale = this.giantess.getGiantessScale();
-            double angle = this.giantess.getRandom().nextDouble() * Mth.TWO_PI;
-            double dist = scale * (1.8D + this.giantess.getRandom().nextDouble() * 3.0D);
-            double tx = this.giantess.getX() + Math.cos(angle) * dist;
-            double tz = this.giantess.getZ() + Math.sin(angle) * dist;
-            double ty = GiantessMacroLocomotion.sampleSolidGroundY(
-                    this.giantess.level(), tx, tz, this.giantess.getY(), scale);
-            this.wanderTarget = new Vec3(tx, ty, tz);
-            // 日常长距漫步时约 45% 概率欢快小跑一段（仅 B 类日常直立跑）
-            this.giantess.wanderJogging = dist > scale * 2.8D && this.giantess.getRandom().nextFloat() < 0.45F;
-            this.moveTicks = 0;
-            return true;
+            double maxWanderDist = ColossalTerrainSampler.isColossal(scale) ? 240.0D : Math.min(260.0D, scale * 4.8D);
+            double minWanderDist = Math.min(maxWanderDist * 0.45D, Math.max(8.0D, scale * 1.2D));
+
+            // 最多尝试 4 个方向，并优先收束到已加载区块内，避免 100x~500x 漫步越出服务端视距触发同步生区块
+            for (int attempt = 0; attempt < 4; attempt++) {
+                double angle = this.giantess.getRandom().nextDouble() * Mth.TWO_PI;
+                double rawDist = minWanderDist + this.giantess.getRandom().nextDouble()
+                        * Math.max(4.0D, maxWanderDist - minWanderDist);
+                double dist = rawDist;
+                for (int shrink = 0; shrink < 3; shrink++) {
+                    double tx = this.giantess.getX() + Math.cos(angle) * dist;
+                    double tz = this.giantess.getZ() + Math.sin(angle) * dist;
+                    if (ColossalTerrainSampler.isChunkLoadedAt(level, tx, tz)) {
+                        double ty = GiantessMacroLocomotion.sampleSolidGroundY(
+                                level, tx, tz, this.giantess.getY(), scale);
+                        this.wanderTarget = new Vec3(tx, ty, tz);
+                        // 日常长距漫步时约 45% 概率欢快小跑一段（仅 B 类日常直立跑）
+                        this.giantess.wanderJogging = dist > Math.min(140.0D, scale * 2.8D)
+                                && this.giantess.getRandom().nextFloat() < 0.45F;
+                        this.moveTicks = 0;
+                        return true;
+                    }
+                    dist *= 0.55D;
+                    if (dist < 12.0D) {
+                        break;
+                    }
+                }
+            }
+            this.cooldownTicks = 40;
+            return false;
         }
 
         @Override

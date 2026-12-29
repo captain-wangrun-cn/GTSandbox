@@ -811,9 +811,14 @@ public final class GiantessVisionSystem {
     private void scanPoiBlocks(GiantessDummyEntity giantess, FrustumGeometry frustum, int currentTick) {
         Level level = giantess.level();
         double maxDist = Math.min(frustum.farDist(), Math.max(24.0D, giantess.getGiantessScale() * 2.5D));
+        double maxWorldY = level.getMaxBuildHeight();
+        Vec3 eyePos = frustum.eyePos();
+        if (!ColossalTerrainSampler.isChunkLoadedAt(level, eyePos.x, eyePos.z)) {
+            return;
+        }
         PoiHit best = null;
 
-        // 固定 5×3 = 15 条低成本射线扇扫视锥，绝不随体型放大而扫描海量方块
+        // 固定 5×3 = 15 条低成本射线扇扫视锥，严格裁剪到已加载区块边界内，杜绝远距 clip 触发同步生区块
         for (int row = 0; row < POI_VERTICAL_SAMPLES; row++) {
             double vNorm = (row / (double) (POI_VERTICAL_SAMPLES - 1)) * 2.0D - 1.0D;
             double vFactor = vNorm * 0.72D * TAN_PERIPHERAL_VERT;
@@ -824,14 +829,22 @@ public final class GiantessVisionSystem {
                         .add(frustum.right().scale(hFactor))
                         .add(frustum.up().scale(vFactor))
                         .normalize();
-                Vec3 end = frustum.eyePos().add(dir.scale(maxDist));
+                Vec3 rawEnd = eyePos.add(dir.scale(maxDist));
+                // 500x 巨娘眼高远高于世界建筑上限：整条射线均在建筑顶之上时必然全空，直接跳过
+                if (eyePos.y > maxWorldY && rawEnd.y > maxWorldY) {
+                    continue;
+                }
+                Vec3 clippedEnd = truncateRayToLoadedChunks(level, eyePos, rawEnd);
+                if (clippedEnd == null) {
+                    continue;
+                }
                 BlockHitResult hit = level.clip(new ClipContext(
-                        frustum.eyePos(), end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, giantess));
+                        eyePos, clippedEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, giantess));
                 if (hit.getType() != HitResult.Type.BLOCK) {
                     continue;
                 }
                 BlockPos pos = hit.getBlockPos();
-                if (!level.isLoaded(pos)) {
+                if (!ColossalTerrainSampler.isBlockChunkLoaded(level, pos.getX(), pos.getZ())) {
                     continue;
                 }
                 BlockState state = level.getBlockState(pos);
@@ -839,7 +852,7 @@ public final class GiantessVisionSystem {
                 if (score <= 0) {
                     continue;
                 }
-                double distSq = pos.distToCenterSqr(frustum.eyePos());
+                double distSq = pos.distToCenterSqr(eyePos);
                 if (best == null || score > best.score || (score == best.score && distSq < best.distSq)) {
                     best = new PoiHit(pos, getPoiBlockKind(state), score, distSq);
                 }
@@ -1272,7 +1285,7 @@ public final class GiantessVisionSystem {
     }
 
     private static boolean isPointUnobstructed(Level level, GiantessDummyEntity giantess, Vec3 eyePos, Vec3 targetPos) {
-        if (!level.isLoaded(BlockPos.containing(targetPos))) {
+        if (!isRayWithinLoadedChunks(level, eyePos, targetPos)) {
             return false;
         }
         BlockHitResult hit = level.clip(new ClipContext(
@@ -1281,6 +1294,59 @@ public final class GiantessVisionSystem {
             return true;
         }
         return hit.getLocation().distanceToSqr(targetPos) <= LOS_TARGET_TOLERANCE_SQ;
+    }
+
+    /**
+     * 沿射线水平步进校验全部途经区块是否已加载（步长 8 格），用于 LOS 放行前拦截未加载区块。
+     */
+    private static boolean isRayWithinLoadedChunks(Level level, Vec3 start, Vec3 end) {
+        if (!ColossalTerrainSampler.isChunkLoadedAt(level, start.x, start.z)
+                || !ColossalTerrainSampler.isChunkLoadedAt(level, end.x, end.z)) {
+            return false;
+        }
+        double horizDist = Math.hypot(end.x - start.x, end.z - start.z);
+        int steps = Mth.ceil(horizDist / 8.0D);
+        for (int i = 1; i < steps; i++) {
+            double t = (double) i / steps;
+            double sx = Mth.lerp(t, start.x, end.x);
+            double sz = Mth.lerp(t, start.z, end.z);
+            if (!ColossalTerrainSampler.isChunkLoadedAt(level, sx, sz)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 将射线终点裁剪到连续已加载区块内（步长 8 格）；起点未加载或可前进距离过短时返回 {@code null}。
+     */
+    @Nullable
+    private static Vec3 truncateRayToLoadedChunks(Level level, Vec3 start, Vec3 end) {
+        if (!ColossalTerrainSampler.isChunkLoadedAt(level, start.x, start.z)) {
+            return null;
+        }
+        double horizDist = Math.hypot(end.x - start.x, end.z - start.z);
+        if (horizDist <= 4.0D) {
+            return ColossalTerrainSampler.isChunkLoadedAt(level, end.x, end.z) ? end : null;
+        }
+        int steps = Mth.ceil(horizDist / 8.0D);
+        double lastLoadedT = 0.0D;
+        for (int i = 1; i <= steps; i++) {
+            double t = (double) i / steps;
+            double sx = Mth.lerp(t, start.x, end.x);
+            double sz = Mth.lerp(t, start.z, end.z);
+            if (!ColossalTerrainSampler.isChunkLoadedAt(level, sx, sz)) {
+                break;
+            }
+            lastLoadedT = t;
+        }
+        if (lastLoadedT <= 1.0E-4D) {
+            return null;
+        }
+        if (lastLoadedT >= 0.9999D) {
+            return end;
+        }
+        return start.lerp(end, lastLoadedT);
     }
 
     private static int getPoiBlockScore(BlockState state) {
