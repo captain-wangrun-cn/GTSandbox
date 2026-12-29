@@ -260,6 +260,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     @Nullable
     private Vec3 smoothedIkTargetWorld = null;
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
+    private Vec3 rightPalmHoldAnchorWorld = Vec3.ZERO;
     private float appliedScale = -1.0F;
     private float footstepSoundScale = DEFAULT_FOOTSTEP_SOUND_SCALE;
     private boolean postureSettleImpactPending = false;
@@ -1462,7 +1463,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (grabbed != null && withThrow) {
             float power = Mth.clamp(2.6F + this.getGiantessScale() * 0.08F, 2.8F, 5.8F);
             Vec3 look = Vec3.directionFromRotation(0.0F, this.yBodyRot).normalize();
-            Vec3 launchPos = this.rightGrabAnchorWorld.add(look.scale(1.25D)).add(0.0D, 0.35D, 0.0D);
+            Vec3 launchAnchor = this.rightPalmHoldAnchorWorld.lengthSqr() > 0.01D
+                    ? this.rightPalmHoldAnchorWorld
+                    : this.rightGrabAnchorWorld;
+            Vec3 launchPos = launchAnchor.add(look.scale(1.25D)).add(0.0D, 0.35D, 0.0D);
             Vec3 launchVel = new Vec3(look.x * power, Math.min(1.85D, 0.95D + this.getGiantessScale() * 0.022D), look.z * power);
             this.launchEntityWithThrowGrace(grabbed, launchPos, launchVel, null);
         } else if (grabbed != null) {
@@ -2873,7 +2877,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
                         if (this.throwWindupTicks >= 22 && grabbed != null) {
                             // 先解除抓取绑定，再带 OBB 豁免与客户端直推包全动量发射（绝不撞手臂、绝不被清零！）
-                            Vec3 rawLaunch = this.rightGrabAnchorWorld.add(0.0D, 0.35D, 0.0D);
+                            Vec3 holdBase = this.rightPalmHoldAnchorWorld.lengthSqr() > 0.01D
+                                    ? this.rightPalmHoldAnchorWorld
+                                    : this.rightGrabAnchorWorld;
+                            Vec3 rawLaunch = holdBase.add(0.0D, 0.35D, 0.0D);
                             Vec3 launchVel = computeBallisticThrowVelocity(rawLaunch, dest, scale);
                             Vec3 launchDir = launchVel.lengthSqr() > 1.0E-5D
                                     ? launchVel.normalize()
@@ -3081,9 +3088,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return;
         }
 
-        double holdX = this.rightGrabAnchorWorld.x;
-        double holdY = this.rightGrabAnchorWorld.y + 0.05D;
-        double holdZ = this.rightGrabAnchorWorld.z;
+        Vec3 holdAnchor = this.rightPalmHoldAnchorWorld.lengthSqr() > 0.01D
+                ? this.rightPalmHoldAnchorWorld
+                : this.rightGrabAnchorWorld.add(0.0D, 0.05D, 0.0D);
+        double holdX = holdAnchor.x;
+        double holdY = holdAnchor.y;
+        double holdZ = holdAnchor.z;
 
         grabbed.setPos(holdX, holdY, holdZ);
         grabbed.setDeltaMovement(Vec3.ZERO);
@@ -3101,7 +3111,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float torsoPitch = this.getTorsoPitchDeg();
         float torsoRoll = this.getTorsoRollDeg();
 
-        // 计算右手掌心抓取锚点（严格对齐当前模型真实肩肘臂长与统一二阶关节惯性后的同步角）
+        // 计算右手掌心原始骨骼终点（用于伸手抓取接触判定）
         GiantessKinematics.LimbChainPx rightArmLocal = GiantessKinematics.solveLimbChain(
                 new Vec3(-rig.shoulderX(), rig.shoulderY() + pelvisPx, rig.shoulderZ()),
                 rig.armUpperLen(), rig.armLowerLen(),
@@ -3110,9 +3120,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         GiantessKinematics.LimbChainPx rightArm = transformLimbFromTorso(rightArmLocal, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
         this.rightGrabAnchorWorld = GiantessKinematics.modelPxToWorld(this, rightArm.endPosPx());
 
-        // 重建全身 12 块真·3D 旋转 OBB 刚体（碰撞/受击/交互/F3+B 唯一真相源），并执行局部空间刚体防抖携带与触觉占用检测！
+        // 先重建全身 3D 旋转 OBB 刚体，再依据右手末端 OBB 实时求解顶面+指尖前缘托举落点（彻底消除大体型手掌穿模与遮挡）
         GiantessObbCollisionManager.recordActiveGiantessScale(this.level(), this.getGiantessScale());
         this.obbRig.rebuild(this);
+        this.rightPalmHoldAnchorWorld = this.obbRig.computeRightPalmHoldAnchor(this, this.rightGrabAnchorWorld);
         this.lastOccupancy = GiantessObbCollisionManager.carryStandingEntities(this);
     }
 

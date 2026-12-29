@@ -31,6 +31,7 @@ public final class GiantessObbRig {
 
     private final List<OrientedBox> currBoxes = new ArrayList<>(BOX_COUNT);
     private final List<OrientedBox> prevBoxes = new ArrayList<>(BOX_COUNT);
+    private final List<OrientedBox> rightHandBoxes = new ArrayList<>(8);
     private AABB totalBroadPhase = new AABB(0, 0, 0, 0, 0, 0);
     private boolean initialized = false;
     private float lastBodyYawDeg = 0.0F;
@@ -86,6 +87,7 @@ public final class GiantessObbRig {
             this.lastBodyYawDeg = this.currBodyYawDeg;
         }
         this.currBoxes.clear();
+        this.rightHandBoxes.clear();
 
         float scale = entity.getGiantessScale();
         double unit = scale / 16.0D;
@@ -300,14 +302,123 @@ public final class GiantessObbRig {
             }
 
             OrientedBox.BodyRegion region = regions[Mth.clamp(b.regionId(), 0, regions.length - 1)];
-            this.currBoxes.add(new OrientedBox(
+            OrientedBox obb = new OrientedBox(
                     "baked_" + i,
                     region,
                     worldCenter,
                     b.hx() * unit, b.hy() * unit, b.hz() * unit,
                     axX, axY, axZ
-            ));
+            );
+            this.currBoxes.add(obb);
+            if (b.boneId() == BakedBoneObb.BONE_RIGHT_ARM_LOWER) {
+                this.rightHandBoxes.add(obb);
+            }
         }
+        // 单段右臂外置模型回退使用右上臂烘焙盒作为托举表面
+        if (this.rightHandBoxes.isEmpty()) {
+            for (int i = 0; i < baked.size(); i++) {
+                if (baked.get(i).boneId() == BakedBoneObb.BONE_RIGHT_ARM_UPPER) {
+                    OrientedBox match = this.findCurrBox("baked_" + i);
+                    if (match != null) {
+                        this.rightHandBoxes.add(match);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 计算玩家被右手捧起时的精确「顶面 + 大体型指尖前缘观景位」世界坐标：
+     * <ul>
+     *   <li>严格基于当前右手末端 OBB（兼容内置模型与外置烘焙模型）求取真实朝上表面高度，
+     *       彻底根治 50x~500x 超巨体型下玩家被埋进手掌实心方块内部的穿模问题；</li>
+     *   <li>体型越大（scale >= 14x）越平滑贴近手掌/指尖最前缘（仅内收 ~0.4 格立足边沿），
+     *       让第一人称低头即可越过掌缘俯瞰大地，回头可完整仰望巨娘面庞。</li>
+     * </ul>
+     */
+    public Vec3 computeRightPalmHoldAnchor(GiantessDummyEntity entity, Vec3 fallbackEndWorld) {
+        if (!this.initialized || this.rightHandBoxes.isEmpty()) {
+            return fallbackEndWorld;
+        }
+
+        float scale = entity.getGiantessScale();
+        // 1. 计算从实体躯干指向右手的水平外伸单位方向（指向指尖前缘）
+        double outX = fallbackEndWorld.x - entity.getX();
+        double outZ = fallbackEndWorld.z - entity.getZ();
+        double outLen = Math.hypot(outX, outZ);
+        if (outLen < 0.25D) {
+            float yawRad = entity.yBodyRot * Mth.DEG_TO_RAD;
+            outX = -Mth.sin(yawRad);
+            outZ = Mth.cos(yawRad);
+            outLen = 1.0D;
+        } else {
+            outX /= outLen;
+            outZ /= outLen;
+        }
+
+        // 2. 在右手 OBB 集合上求解沿 outDirXZ 的最前指尖边沿与总深度
+        double maxFrontProj = Double.NEGATIVE_INFINITY;
+        double minBackProj = Double.POSITIVE_INFINITY;
+        double minBoxY = Double.POSITIVE_INFINITY;
+        double maxBoxY = Double.NEGATIVE_INFINITY;
+        OrientedBox frontMostBox = null;
+
+        for (OrientedBox box : this.rightHandBoxes) {
+            double ext = Math.abs(box.axisX.x * outX + box.axisX.z * outZ) * box.hx
+                    + Math.abs(box.axisY.x * outX + box.axisY.z * outZ) * box.hy
+                    + Math.abs(box.axisZ.x * outX + box.axisZ.z * outZ) * box.hz;
+            double centerProj = box.center.x * outX + box.center.z * outZ;
+            double front = centerProj + ext;
+            double back = centerProj - ext;
+            if (front > maxFrontProj) {
+                maxFrontProj = front;
+                frontMostBox = box;
+            }
+            if (back < minBackProj) {
+                minBackProj = back;
+            }
+            minBoxY = Math.min(minBoxY, box.broadPhase.minY);
+            maxBoxY = Math.max(maxBoxY, box.broadPhase.maxY);
+        }
+
+        if (frontMostBox == null) {
+            return fallbackEndWorld;
+        }
+
+        // 3. 大体型时平滑前移至指尖最前缘（仅内收约半格保证双脚稳踩掌沿而不悬空）
+        double handSpan = Math.max(0.4D, maxFrontProj - minBackProj);
+        double edgeInset = Mth.clamp(Math.min(0.42D, handSpan * 0.16D), 0.14D, 0.42D);
+        double frontEdgeProj = maxFrontProj - edgeInset;
+        double rawEndProj = fallbackEndWorld.x * outX + fallbackEndWorld.z * outZ;
+        double edgeBlend = Mth.clamp((scale - 10.0D) / 18.0D, 0.0D, 1.0D);
+        double targetProj = Mth.lerp(edgeBlend, rawEndProj, Math.max(rawEndProj, frontEdgeProj));
+        // 横向坐标取最前端指尖 OBB 中心与骨骼终点的平滑融合，防止宽袖/宽手掌偏心
+        double sideX = -outZ;
+        double sideZ = outX;
+        double rawSide = fallbackEndWorld.x * sideX + fallbackEndWorld.z * sideZ;
+        double tipSide = frontMostBox.center.x * sideX + frontMostBox.center.z * sideZ;
+        double targetSide = Mth.lerp(edgeBlend * 0.65D, rawSide, tipSide);
+
+        double holdX = outX * targetProj + sideX * targetSide;
+        double holdZ = outZ * targetProj + sideZ * targetSide;
+
+        // 4. 在 (holdX, holdZ) 处精确垂直向下射线求取右手 OBB 真实最高表面 Y
+        double bestTopY = Double.NEGATIVE_INFINITY;
+        for (OrientedBox box : this.rightHandBoxes) {
+            double hitY = box.queryTopSurfaceY(holdX, holdZ, minBoxY - 2.0D, maxBoxY + 2.0D, 0.45D);
+            if (!Double.isNaN(hitY) && hitY > bestTopY) {
+                bestTopY = hitY;
+            }
+        }
+        if (bestTopY == Double.NEGATIVE_INFINITY) {
+            // 极端斜角回退：取最前端指尖 OBB 在世界 +Y 方向的支撑顶面高度
+            double upExt = Math.abs(frontMostBox.axisX.y) * frontMostBox.hx
+                    + Math.abs(frontMostBox.axisY.y) * frontMostBox.hy
+                    + Math.abs(frontMostBox.axisZ.y) * frontMostBox.hz;
+            bestTopY = frontMostBox.center.y + upExt;
+        }
+
+        return new Vec3(holdX, bestTopY + 0.04D, holdZ);
     }
 
     private static void fillArmFrames(
@@ -424,12 +535,16 @@ public final class GiantessObbRig {
         Vec3 lAxZ = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ, torsoPitch, torsoRoll);
         Vec3 lCenter = GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, lMid.x, lMid.y, lMid.z)
                 .add(lAxX.scale(armOutWorld));
-        this.currBoxes.add(new OrientedBox(
+        OrientedBox lowerArmBox = new OrientedBox(
                 prefix + "_low", OrientedBox.BodyRegion.ARM,
                 lCenter,
                 p.armLowerHalfW() * unit, (p.armLowerLen() * 0.51D) * unit, p.armLowerHalfD() * unit,
                 lAxX, lAxY, lAxZ
-        ));
+        );
+        this.currBoxes.add(lowerArmBox);
+        if (!isLeft) {
+            this.rightHandBoxes.add(lowerArmBox);
+        }
     }
 
     private void addLegObbs(GiantessDummyEntity entity, float bodyYaw, double unit, boolean isLeft,

@@ -77,6 +77,13 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         return provider != null ? provider.getAlignment(modelId) : ModelAlignmentMetrics.IDENTITY;
     }
 
+    /**
+     * 获取当前实体所使用模型的骨架映射画像（供渲染器识别右手前臂/手掌骨骼以执行近距视野防遮挡半透明）。
+     */
+    public SkeletonRigProfile getRigProfile(@Nullable GiantessDummyEntity animatable) {
+        return this.resolveRigProfile(animatable);
+    }
+
     private SkeletonRigProfile resolveRigProfile(@Nullable GiantessDummyEntity animatable) {
         String modelId = resolveModelId(animatable);
         GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
