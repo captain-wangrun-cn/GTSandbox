@@ -62,6 +62,14 @@ public final class GiantessPostureController {
         this.cliffEdgeSitting = false;
     }
 
+    public int getPostureTicks() {
+        return this.postureTicks;
+    }
+
+    public boolean isCliffEdgeSitting() {
+        return this.cliffEdgeSitting;
+    }
+
     /**
      * 基于当前实体位置、脚下真实方块高度与重心平衡原则，实时解算目标生活姿态。
      */

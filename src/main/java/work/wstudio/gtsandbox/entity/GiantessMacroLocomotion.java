@@ -981,8 +981,10 @@ public class GiantessMacroLocomotion {
         entity.setOnGround(onGround);
 
         if (onGround && entity.fallDistance > 0.0F) {
-            if (!level.isClientSide && entity.fallDistance > 3.0F) {
-                entity.causeFallDamage(entity.fallDistance, 1.0F, level.damageSources().fall());
+            float landingFall = entity.fallDistance;
+            if (!level.isClientSide && landingFall > 3.0F) {
+                entity.causeFallDamage(landingFall, 1.0F, level.damageSources().fall());
+                entity.onHeavyGroundLanding(landingFall);
             }
             entity.fallDistance = 0.0F;
         }

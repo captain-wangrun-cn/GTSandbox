@@ -21,6 +21,7 @@ import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.client.fx.GiantessCameraShakeHandler;
 import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
 import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
+import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
@@ -40,10 +41,12 @@ import java.util.UUID;
 /**
  * 巨大娘控制终端（手持控制终端右键打开）：
  * <ul>
- *     <li>顶部标题栏：标题、实体计数、{@code 主页 / 设置} 页面切换与关闭按钮；</li>
+ *     <li>顶部标题栏：标题、实体计数、{@code 主页 / 数值 / 踩踏 / 设置} 页面切换与关闭按钮；</li>
  *     <li>左侧目标栏：扁平可选实体列表（含缩放/状态徽章、距离、滚轮翻页与刷新）；</li>
- *     <li>主页：实时全身 3D 预览（支持鼠标拖拽 360° 旋转）+ 常用移动/互动/快捷传送；</li>
- *     <li>设置页：集中收纳体型、声音、步伐、姿态、模型热重载、快捷动作、摔伤规则与危险删除。</li>
+ *     <li>主页：实时全身 3D 预览（鼠标拖拽 360° 旋转）+ 模型外观切换与热重载 + 高频移动/互动/传送；</li>
+ *     <li>数值页：集中收纳体型缩放、脚步声、镜头晃动、踩踏伤害倍率与实时数值总览；</li>
+ *     <li>踩踏页（创造限定，位于设置之前）：总开关、5 类目标独立伤害开关与主人认领；</li>
+ *     <li>设置页：姿态与步伐、快捷动作、沙盒规则开关与危险删除。</li>
  * </ul>
  */
 public class GiantessControlScreen extends Screen {
@@ -59,8 +62,9 @@ public class GiantessControlScreen extends Screen {
     private static final float BASE_MODEL_HEIGHT_BLOCKS = 2.0F;     // 1.0x 基准身高（32px = 2 格）
 
     private static final int PAGE_MAIN = 0;
-    private static final int PAGE_SETTINGS = 1;
+    private static final int PAGE_VALUES = 1;
     private static final int PAGE_STOMP = 2;
+    private static final int PAGE_SETTINGS = 3;
 
     private static final int MAX_ITEMS_PER_PAGE = 10;
     private static final int MIN_ITEMS_PER_PAGE = 4;
@@ -70,6 +74,7 @@ public class GiantessControlScreen extends Screen {
     private static final float[] SOUND_PRESETS = {0.0F, 0.5F, 1.0F, 2.0F, 3.5F, 5.0F};
     private static final float[] SHAKE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 2.5F, 3.0F};
     private static final float[] DAMAGE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 3.0F, 5.0F};
+    private static final float[] QUICK_DAMAGE_PRESETS = {0.5F, 1.0F, 2.0F, 5.0F};
     private static final String[] SHORT_POSTURE_NAMES = {"站立", "坐下", "单膝", "趴下", "猫睡"};
     private static final String[] SHORT_AVOID_NAMES = {"谨慎", "友方", "放开"};
 
@@ -82,6 +87,7 @@ public class GiantessControlScreen extends Screen {
     private boolean visionEnabled = true;
     private int avoidanceModeId = FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId();
     private int destructionLevelId = GiantessDestructionEngine.DestructionLevel.SOFT.getLevel();
+    private boolean fullBodyDestruction = true;
     private boolean protectBuildings = true;
     private boolean survivalMode = false;
     private int activePage = PAGE_MAIN;
@@ -108,11 +114,13 @@ public class GiantessControlScreen extends Screen {
     private int listRowStep = 22;
     private int listRowH = 20;
 
-    // 主页：左侧全身预览框 + 右侧摘要与 3 张操作卡
+    // 主页：左侧全身预览框 +（创造模式）底部模型外观卡；右侧摘要与 3 张操作卡
     private int previewX;
     private int previewY;
     private int previewW;
     private int previewH;
+    private int mainModelY;
+    private int mainModelH;
     private int actionX;
     private int actionW;
     private int summaryY;
@@ -124,22 +132,27 @@ public class GiantessControlScreen extends Screen {
     private int mainCard2Y;
     private int mainCard2H;
 
-    // 设置页：左列实体专属 / 右列交互与规则（生存模式精简为每列 2 张舒适大卡）
+    // 数值页与设置页共享双列宽度，各自保存独立卡片纵坐标
     private int setLeftX;
     private int setRightX;
     private int setColW;
+    private int valL0Y;
+    private int valL0H;
+    private int valL1Y;
+    private int valL1H;
+    private int valR0Y;
+    private int valR0H;
+    private int valR1Y;
+    private int valR1H;
+
     private int setL0Y;
     private int setL0H;
     private int setL1Y;
     private int setL1H;
-    private int setL2Y;
-    private int setL2H;
     private int setR0Y;
     private int setR0H;
     private int setR1Y;
     private int setR1H;
-    private int setR2Y;
-    private int setR2H;
 
     // 踩踏规则页：三张纵向卡片
     private int stompMasterY;
@@ -172,7 +185,7 @@ public class GiantessControlScreen extends Screen {
                                  int quickMode, boolean throwFallDamage,
                                  StompDamageRules.Snapshot stompRules,
                                  boolean visionEnabled, int avoidanceModeId,
-                                 int destructionLevelId, boolean protectBuildings,
+                                 int destructionLevelId, boolean fullBodyDestruction, boolean protectBuildings,
                                  boolean survivalMode) {
         super(Component.literal(survivalMode ? "契约控制器" : "巨大娘创造终端"));
         this.summaries = new ArrayList<>(summaries);
@@ -186,6 +199,7 @@ public class GiantessControlScreen extends Screen {
         this.visionEnabled = visionEnabled;
         this.avoidanceModeId = avoidanceModeId;
         this.destructionLevelId = destructionLevelId;
+        this.fullBodyDestruction = fullBodyDestruction;
         this.protectBuildings = protectBuildings;
         this.survivalMode = survivalMode;
         this.ensureValidSelection();
@@ -195,7 +209,7 @@ public class GiantessControlScreen extends Screen {
                                int quickMode, boolean throwFallDamage,
                                StompDamageRules.Snapshot stompRules,
                                boolean visionEnabled, int avoidanceModeId,
-                               int destructionLevelId, boolean protectBuildings,
+                               int destructionLevelId, boolean fullBodyDestruction, boolean protectBuildings,
                                boolean survivalMode) {
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
@@ -208,6 +222,7 @@ public class GiantessControlScreen extends Screen {
         this.visionEnabled = visionEnabled;
         this.avoidanceModeId = avoidanceModeId;
         this.destructionLevelId = destructionLevelId;
+        this.fullBodyDestruction = fullBodyDestruction;
         this.protectBuildings = protectBuildings;
         this.survivalMode = survivalMode;
         if (this.survivalMode && this.activePage == PAGE_STOMP) {
@@ -238,17 +253,25 @@ public class GiantessControlScreen extends Screen {
         this.rightW = this.panelW - LEFT_W - 13;
         this.rightH = Math.max(150, (this.panelTop + this.panelH - 6) - this.rightY);
 
-        // 主页布局：左侧全身 3D 预览 + 右侧摘要与 3 张常用卡
+        // 主页布局：左侧全身 3D 预览 +（创造模式）正下方模型外观卡；右侧摘要与 3 张常用卡
         int previewGap = compact ? 6 : 8;
+        int mainGap = compact ? 5 : 7;
         this.previewX = this.rightX;
         this.previewY = this.rightY;
-        this.previewW = this.rightW < 260 ? 86 : 122;
-        this.previewH = this.rightH;
+        this.previewW = this.rightW < 260 ? 92 : 124;
+        if (this.survivalMode) {
+            this.mainModelH = 0;
+            this.previewH = this.rightH;
+            this.mainModelY = this.previewY + this.previewH;
+        } else {
+            this.mainModelH = compact ? 52 : 58;
+            this.previewH = Math.max(92, this.rightH - this.mainModelH - mainGap);
+            this.mainModelY = this.previewY + this.previewH + mainGap;
+        }
 
         this.actionX = this.previewX + this.previewW + previewGap;
         this.actionW = this.rightW - this.previewW - previewGap;
 
-        int mainGap = compact ? 5 : 7;
         this.summaryY = this.rightY;
         this.summaryH = compact ? 32 : 40;
         int mainAvailH = this.rightH - this.summaryH - mainGap * 3;
@@ -259,42 +282,57 @@ public class GiantessControlScreen extends Screen {
         this.mainCard1Y = this.mainCard0Y + this.mainCard0H + mainGap;
         this.mainCard2Y = this.mainCard1Y + this.mainCard1H + mainGap;
 
-        // 设置页双列布局（创造：实体左列 + 规则右列；生存：每列 2 张舒展大卡，告别多余灰卡）
-        int setGap = compact ? 5 : 6;
-        this.setColW = (this.rightW - setGap) / 2;
+        // 双列公共宽度（供数值页与设置页复用）
+        int colGap = compact ? 5 : 6;
+        this.setColW = (this.rightW - colGap) / 2;
         this.setLeftX = this.rightX;
-        this.setRightX = this.rightX + this.setColW + setGap;
+        this.setRightX = this.rightX + this.setColW + colGap;
 
+        // 数值页双列布局
+        int avail2 = this.rightH - colGap;
         if (this.survivalMode) {
-            int avail2 = this.rightH - setGap;
+            this.valL0Y = this.rightY;
+            this.valL0H = this.rightH;                         // 声音与镜头（左侧舒展单卡）
+            this.valL1Y = this.valL0Y + this.valL0H;
+            this.valL1H = 0;
+
+            this.valR0Y = this.rightY;
+            this.valR0H = this.rightH;                         // 伙伴数值总览（只读）
+            this.valR1Y = this.valR0Y + this.valR0H;
+            this.valR1H = 0;
+        } else {
+            this.valL0H = Math.round(avail2 * 0.56F);          // 体型缩放（6 预设 + 缩/放微调）
+            this.valL1H = avail2 - this.valL0H;                // 踩踏伤害倍率（步进条 + 快捷预设）
+            this.valL0Y = this.rightY;
+            this.valL1Y = this.valL0Y + this.valL0H + colGap;
+
+            this.valR0H = Math.round(avail2 * 0.50F);          // 声音与震感（脚步声 + 镜头晃动）
+            this.valR1H = avail2 - this.valR0H;                // 数值总览（实时参数仪表盘）
+            this.valR0Y = this.rightY;
+            this.valR1Y = this.valR0Y + this.valR0H + colGap;
+        }
+
+        // 设置页双列布局（移出模型与数值后，创造与生存均保持极其舒适的 2 列结构）
+        if (this.survivalMode) {
+            this.setL0H = Math.round(avail2 * 0.38F);          // 快捷动作
+            this.setL1H = avail2 - this.setL0H;                // 姿态与步伐
+            this.setL0Y = this.rightY;
+            this.setL1Y = this.setL0Y + this.setL0H + colGap;
+
+            this.setR0Y = this.rightY;
+            this.setR0H = this.rightH;                         // 契约与操作说明（整高卡）
+            this.setR1Y = this.setR0Y + this.setR0H;
+            this.setR1H = 0;
+        } else {
             this.setL0H = Math.round(avail2 * 0.36F);          // 快捷动作
             this.setL1H = avail2 - this.setL0H;                // 姿态与步伐
-            this.setL2H = 0;
             this.setL0Y = this.rightY;
-            this.setL1Y = this.setL0Y + this.setL0H + setGap;
-            this.setL2Y = this.setL1Y + this.setL1H;
+            this.setL1Y = this.setL0Y + this.setL0H + colGap;
 
-            this.setR0H = Math.round(avail2 * 0.48F);          // 声音与镜头
-            this.setR1H = avail2 - this.setR0H;                // 契约与伙伴信息
-            this.setR2H = 0;
+            this.setR0H = Math.round(avail2 * 0.68F);          // 沙盒规则（3 行纯开关/档位）
+            this.setR1H = avail2 - this.setR0H;                // 危险操作（删除确认）
             this.setR0Y = this.rightY;
-            this.setR1Y = this.setR0Y + this.setR0H + setGap;
-            this.setR2Y = this.setR1Y + this.setR1H;
-        } else {
-            int setAvailH = this.rightH - setGap * 2;
-            this.setL0H = Math.round(setAvailH * 0.36F);       // 体型缩放
-            this.setL1H = Math.round(setAvailH * 0.34F);       // 姿态与步伐
-            this.setL2H = setAvailH - this.setL0H - this.setL1H; // 模型外观
-            this.setL0Y = this.rightY;
-            this.setL1Y = this.setL0Y + this.setL0H + setGap;
-            this.setL2Y = this.setL1Y + this.setL1H + setGap;
-
-            this.setR0H = Math.round(setAvailH * 0.34F);       // 快捷与体验（快捷模式/脚步声/镜头晃动）
-            this.setR1H = Math.round(setAvailH * 0.45F);       // 沙盒规则（视觉/摔伤/避让/护建/破坏/伤害）
-            this.setR2H = setAvailH - this.setR0H - this.setR1H; // 危险操作（删除）
-            this.setR0Y = this.rightY;
-            this.setR1Y = this.setR0Y + this.setR0H + setGap;
-            this.setR2Y = this.setR1Y + this.setR1H + setGap;
+            this.setR1Y = this.setR0Y + this.setR0H + colGap;
         }
 
         // 踩踏规则页三张纵向卡片
@@ -381,14 +419,16 @@ public class GiantessControlScreen extends Screen {
 
         if (this.activePage == PAGE_MAIN) {
             this.buildMainPage(selected);
-        } else if (this.activePage == PAGE_SETTINGS) {
-            this.buildSettingsPage(selected);
-        } else {
+        } else if (this.activePage == PAGE_VALUES) {
+            this.buildValuesPage(selected);
+        } else if (this.activePage == PAGE_STOMP) {
             this.buildStompPage(selected);
+        } else {
+            this.buildSettingsPage(selected);
         }
     }
 
-    // ==================== 1. 顶部标题栏（含 主页 / 设置 / 踩踏 切换） ====================
+    // ==================== 1. 顶部标题栏（主页 / 数值 / 踩踏 / 设置） ====================
     private void buildHeaderWidgets() {
         int closeSize = 14;
         int closeX = this.panelLeft + this.panelW - closeSize - 5;
@@ -405,10 +445,14 @@ public class GiantessControlScreen extends Screen {
 
         int navH = 15;
         int navY = this.panelTop + (TITLE_BAR_H - navH) / 2;
-        int navW = 44;
-        int stompX = closeX - navW - 5;
-        int settingsX = this.survivalMode ? stompX : (stompX - navW - 3);
-        int mainX = settingsX - navW - 3;
+        int navW = this.panelW < 410 ? 39 : 42;
+        int navGap = this.panelW < 410 ? 2 : 3;
+
+        // 从右向左排布：设置 <- [踩踏] <- 数值 <- 主页（确保“踩踏”位于“设置”之前）
+        int settingsX = closeX - navW - 5;
+        int stompX = this.survivalMode ? settingsX : (settingsX - navW - navGap);
+        int valuesX = stompX - navW - navGap;
+        int mainX = valuesX - navW - navGap;
 
         boolean onMain = this.activePage == PAGE_MAIN;
         this.addRenderableWidget(TerminalButton.of(
@@ -419,22 +463,24 @@ public class GiantessControlScreen extends Screen {
                 btn -> this.switchPage(PAGE_MAIN),
                 onMain ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("主页 · 全身预览与常用指令 "))
+                        .append(SilverKeyIcons.text(this.survivalMode
+                                ? "主页 · 全身预览与常用指令 "
+                                : "主页 · 全身预览、模型外观与常用指令 "))
                         .append(SilverKeyIcons.letterKeyCap('1').withStyle(ChatFormatting.YELLOW)))
         ));
 
-        boolean onSettings = this.activePage == PAGE_SETTINGS;
+        boolean onValues = this.activePage == PAGE_VALUES;
         this.addRenderableWidget(TerminalButton.of(
-                settingsX, navY, navW, navH,
-                UiIcons.buttonLabel(this.font, navW, UiIcons.MANAGE,
-                        onSettings ? ChatFormatting.AQUA : ChatFormatting.GRAY,
-                        "设置", onSettings ? ChatFormatting.WHITE : ChatFormatting.GRAY),
-                btn -> this.switchPage(PAGE_SETTINGS),
-                onSettings ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
+                valuesX, navY, navW, navH,
+                UiIcons.buttonLabel(this.font, navW, UiIcons.SCALE,
+                        onValues ? ChatFormatting.AQUA : ChatFormatting.GRAY,
+                        "数值", onValues ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                btn -> this.switchPage(PAGE_VALUES),
+                onValues ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
                 Tooltip.create(Component.empty()
                         .append(SilverKeyIcons.text(this.survivalMode
-                                ? "设置 · 快捷动作/声音/姿态/步伐 "
-                                : "设置 · 体型/模型/声音/规则/删除 "))
+                                ? "数值 · 脚步声、镜头晃动与伙伴参数 "
+                                : "数值 · 体型缩放、声音、镜头震感与伤害倍率 "))
                         .append(SilverKeyIcons.letterKeyCap('2').withStyle(ChatFormatting.YELLOW)))
         ));
 
@@ -452,6 +498,22 @@ public class GiantessControlScreen extends Screen {
                             .append(SilverKeyIcons.letterKeyCap('3').withStyle(ChatFormatting.YELLOW)))
             ));
         }
+
+        boolean onSettings = this.activePage == PAGE_SETTINGS;
+        char settingsShortcut = this.survivalMode ? '3' : '4';
+        this.addRenderableWidget(TerminalButton.of(
+                settingsX, navY, navW, navH,
+                UiIcons.buttonLabel(this.font, navW, UiIcons.MANAGE,
+                        onSettings ? ChatFormatting.AQUA : ChatFormatting.GRAY,
+                        "设置", onSettings ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                btn -> this.switchPage(PAGE_SETTINGS),
+                onSettings ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
+                Tooltip.create(Component.empty()
+                        .append(SilverKeyIcons.text(this.survivalMode
+                                ? "设置 · 快捷动作、姿态与步伐 "
+                                : "设置 · 快捷动作、姿态步伐、沙盒规则与删除 "))
+                        .append(SilverKeyIcons.letterKeyCap(settingsShortcut).withStyle(ChatFormatting.YELLOW)))
+        ));
     }
 
     // ==================== 2. 左侧目标列表栏 ====================
@@ -633,43 +695,124 @@ public class GiantessControlScreen extends Screen {
                     UiIcons.TP_HERE, ChatFormatting.AQUA, "GTS传送到面前", ChatFormatting.WHITE,
                     TerminalButton.Variant.ACCENT_AQUA,
                     "将选中巨娘安全传送到你视线前方", selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
+
+            // 左侧 3D 全身预览正下方：模型外观切换与热重载（所见即所得）
+            this.buildMainModelCard(selected);
         }
     }
 
-    // ==================== 4. 设置页（左列实体设置 / 右列交互与沙盒规则） ====================
-    private void buildSettingsPage(@Nullable GiantessSummary selected) {
-        if (this.survivalMode) {
-            this.buildSurvivalSettingsPage(selected);
+    /**
+     * 主页左侧 3D 预览正下方的「模型外观」卡片（仅创造终端开放）。
+     */
+    private void buildMainModelCard(@Nullable GiantessSummary selected) {
+        if (this.mainModelH <= 0) {
+            return;
+        }
+        boolean hasSelection = selected != null;
+        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
+        String currentModelId = selected != null
+                ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
+                : GiantessModelCatalog.DEFAULT_MODEL_ID;
+        int currentModelIdx = findModelIndex(allModels, currentModelId);
+        GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
+
+        int padX = 4;
+        int gap = 2;
+        int mInnerX = this.previewX + padX;
+        int mInnerW = this.previewW - padX * 2;
+        int mHeader = this.mainModelH < 56 ? 14 : 15;
+        int mRowH = Math.max(15, Math.min(18, (this.mainModelH - mHeader - gap - 4) / 2));
+        int mRow0Y = this.mainModelY + mHeader;
+        int mRow1Y = mRow0Y + mRowH + gap;
+
+        int navW = this.previewW < 106 ? 13 : 15;
+        int centerW = Math.max(32, mInnerW - navW * 2 - gap * 2);
+
+        TerminalButton prevModelBtn = TerminalButton.of(
+                mInnerX, mRow0Y, navW, mRowH,
+                SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
+                btn -> this.cycleSelectedModel(selected, -1),
+                TerminalButton.Variant.NORMAL,
+                Tooltip.create(Component.literal("切换到上一个内置/外置模型"))
+        );
+        prevModelBtn.active = hasSelection && allModels.size() > 1;
+        this.addRenderableWidget(prevModelBtn);
+
+        boolean isExternalModel = currentDesc != null && currentDesc.external();
+        String displayName = GiantessModelCatalog.getDisplayName(currentModelId);
+        Component centerLabel;
+        if (centerW >= 62) {
+            Component modelIcon = UiIcons.icon(
+                    isExternalModel ? UiIcons.EXTERNAL : UiIcons.MODEL,
+                    isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
+            int maxNameW = Math.max(14, centerW - this.font.width(modelIcon) - 10);
+            String clipped = this.font.plainSubstrByWidth(displayName, maxNameW);
+            centerLabel = Component.empty()
+                    .append(modelIcon)
+                    .append(SilverKeyIcons.text(" "))
+                    .append(SilverKeyIcons.text(clipped, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN));
         } else {
-            this.buildCreativeSettingsPage(selected);
+            String clipped = this.font.plainSubstrByWidth(displayName, Math.max(14, centerW - 6));
+            centerLabel = SilverKeyIcons.text(clipped, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
+        }
+        TerminalButton selectorBtn = TerminalButton.of(
+                mInnerX + navW + gap, mRow0Y, centerW, mRowH,
+                centerLabel,
+                btn -> this.cycleSelectedModel(selected, 1),
+                isExternalModel ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION_ACTIVE,
+                Tooltip.create(buildModelTooltip(currentModelId, currentDesc, allModels.size()))
+        );
+        selectorBtn.active = hasSelection && !allModels.isEmpty();
+        this.modelSelectorButton = selectorBtn;
+        this.addRenderableWidget(selectorBtn);
+
+        TerminalButton nextModelBtn = TerminalButton.of(
+                mInnerX + navW + gap + centerW + gap, mRow0Y,
+                mInnerW - navW - gap - centerW - gap, mRowH,
+                SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
+                btn -> this.cycleSelectedModel(selected, 1),
+                TerminalButton.Variant.NORMAL,
+                Tooltip.create(Component.literal("切换到下一个内置/外置模型"))
+        );
+        nextModelBtn.active = hasSelection && allModels.size() > 1;
+        this.addRenderableWidget(nextModelBtn);
+
+        String reloadText = mInnerW >= 92 ? "重载外置模型包" : "重载模型包";
+        this.addRenderableWidget(TerminalButton.of(
+                mInnerX, mRow1Y, mInnerW, mRowH,
+                UiIcons.buttonLabel(this.font, mInnerW, UiIcons.REFRESH, ChatFormatting.YELLOW,
+                        reloadText, ChatFormatting.YELLOW),
+                btn -> this.reloadExternalModelPacks(),
+                TerminalButton.Variant.ACCENT_GOLD,
+                Tooltip.create(Component.literal(
+                        "无重启热重载 data/gtsandbox/models/ 外置模型包\n当前模型序号："
+                                + (currentModelIdx >= 0 ? (currentModelIdx + 1) + "/" + allModels.size() : "未安装")
+                                + " · 外置模型数：" + GiantessModelCatalog.getExternalModelCount()))
+        ));
+    }
+
+    // ==================== 4. 数值页（集中收纳体型、声音、震感与踩踏伤害倍率） ====================
+    private void buildValuesPage(@Nullable GiantessSummary selected) {
+        if (this.survivalMode) {
+            this.buildSurvivalValuesPage(selected);
+        } else {
+            this.buildCreativeValuesPage(selected);
         }
     }
 
-    private void buildSurvivalSettingsPage(@Nullable GiantessSummary selected) {
+    private void buildSurvivalValuesPage(@Nullable GiantessSummary selected) {
         boolean hasSelection = selected != null;
         int lInnerX = this.setLeftX + CARD_PAD_X;
         int lInnerW = this.setColW - CARD_PAD_X * 2;
-        int rInnerX = this.setRightX + CARD_PAD_X;
-        int rInnerW = this.setColW - CARD_PAD_X * 2;
-
-        // 左列卡片 0：Shift+右键快捷动作（6 项陪伴动作，无传送）
-        int qHeader = this.setL0H < 56 ? 14 : 18;
-        int qRowH = Math.max(18, Math.min(22, this.setL0H - qHeader - 18));
-        this.addQuickModeButton(lInnerX, this.setL0Y + qHeader, lInnerW, qRowH);
-
-        // 左列卡片 1：姿态与步伐（宽敞排布）
-        this.buildPostureAndPaceWidgets(lInnerX, this.setL1Y, lInnerW, this.setL1H, selected, hasSelection);
-
-        // 右列卡片 0：声音与本地镜头晃动（带细进度条）
-        int sHeader = this.setR0H < 68 ? 14 : 18;
-        int sGap = this.setR0H >= 100 ? 7 : 5;
-        int sRowH = Math.max(16, Math.min(20, (this.setR0H - sHeader - sGap - 18) / 2));
-        int soundY = this.setR0Y + sHeader;
-        int shakeY = soundY + sRowH + sGap;
-        this.buildSoundAndShakeRows(rInnerX, rInnerW, soundY, shakeY, sRowH, selected, hasSelection);
+        int header = this.valL0H < 180 ? 18 : 22;
+        int rowGap = 10;
+        int rowH = 20;
+        int soundY = this.valL0Y + header;
+        int shakeY = soundY + rowH + rowGap;
+        this.buildSoundAndShakeRows(lInnerX, lInnerW, soundY, shakeY, rowH, selected, hasSelection);
     }
 
-    private void buildCreativeSettingsPage(@Nullable GiantessSummary selected) {
+    private void buildCreativeValuesPage(@Nullable GiantessSummary selected) {
         boolean hasSelection = selected != null;
         int gap = 3;
         int lInnerX = this.setLeftX + CARD_PAD_X;
@@ -678,12 +821,14 @@ public class GiantessControlScreen extends Screen {
         int rInnerW = this.setColW - CARD_PAD_X * 2;
         int halfW = (lInnerW - gap) / 2;
 
-        // --- 左列卡片 0：体型缩放（3x2 预设 + 微调 -/+） ---
-        int sHeader = this.setL0H < 68 ? 12 : 16;
-        int sRowH = Math.max(14, Math.min(18, (this.setL0H - sHeader - gap * 2 - 5) / 3));
-        int sRow0Y = this.setL0Y + sHeader;
-        int sRow1Y = sRow0Y + sRowH + gap;
-        int sRow2Y = sRow1Y + sRowH + gap;
+        // --- 左列卡片 0：体型缩放（3x2 预设 + 缩/放微调） ---
+        int sHeader = this.valL0H < 96 ? 14 : 18;
+        int sBottomPad = this.valL0H >= 112 ? 15 : 5;
+        int sRowGap = this.valL0H >= 112 ? 4 : 3;
+        int sRowH = Math.max(15, Math.min(21, (this.valL0H - sHeader - sRowGap * 2 - sBottomPad) / 3));
+        int sRow0Y = this.valL0Y + sHeader;
+        int sRow1Y = sRow0Y + sRowH + sRowGap;
+        int sRow2Y = sRow1Y + sRowH + sRowGap;
 
         int pW = (lInnerW - gap * 2) / 3;
         for (int i = 0; i < SCALE_PRESETS.length; i++) {
@@ -738,106 +883,116 @@ public class GiantessControlScreen extends Screen {
         plusBtn.active = hasSelection;
         this.addRenderableWidget(plusBtn);
 
+        // --- 左列卡片 1：踩踏伤害倍率（步进条 + 4 档常用预设） ---
+        int dHeader = this.valL1H < 76 ? 14 : 18;
+        int dBottomPad = this.valL1H >= 88 ? 14 : 5;
+        int dGap = this.valL1H >= 88 ? 5 : 3;
+        int dRowH = Math.max(15, Math.min(20, (this.valL1H - dHeader - dGap - dBottomPad) / 2));
+        int dRow0Y = this.valL1Y + dHeader;
+        int dRow1Y = dRow0Y + dRowH + dGap;
+
+        float dmgMult = this.stompRules.damageMultiplier();
+        boolean dmgOff = dmgMult <= 0.001F || !this.stompRules.enabled();
+        String dmgVal = formatMultiplier(dmgMult);
+        String dmgFull = dmgMult <= 0.001F ? "踩踏伤害：关" : "踩踏伤害 " + dmgVal;
+        String dmgShort = dmgMult <= 0.001F ? "伤害：关" : "伤害 " + dmgVal;
+        ChatFormatting dmgColor = dmgOff ? ChatFormatting.GRAY
+                : (dmgMult >= 1.5F ? ChatFormatting.RED : ChatFormatting.GOLD);
+        this.damageSelectorButton = this.addNumericStepperRow(
+                lInnerX, dRow0Y, lInnerW, dRowH,
+                dmgFull, dmgShort,
+                dmgColor,
+                dmgOff ? TerminalButton.Variant.OPTION : TerminalButton.Variant.DANGER,
+                dmgMult > StompDamageRules.MIN_DAMAGE_MULTIPLIER + 0.001F,
+                dmgMult < StompDamageRules.MAX_DAMAGE_MULTIPLIER - 0.001F,
+                true,
+                () -> this.adjustStompDamage(-1.0F),
+                () -> this.cycleStompDamage(1),
+                () -> this.adjustStompDamage(1.0F)
+        );
+        float dmgRatio = dmgMult / StompDamageRules.MAX_DAMAGE_MULTIPLIER;
+        int dmgBarColor = dmgOff ? 0x805C667D : (dmgMult >= 1.5F ? 0xFFE05263 : 0xFFE5A938);
+        this.damageSelectorButton.setProgressBar(dmgRatio, dmgBarColor);
+
+        int qW = (lInnerW - gap * (QUICK_DAMAGE_PRESETS.length - 1)) / QUICK_DAMAGE_PRESETS.length;
+        for (int i = 0; i < QUICK_DAMAGE_PRESETS.length; i++) {
+            float presetDmg = QUICK_DAMAGE_PRESETS[i];
+            boolean isCurrent = Math.abs(dmgMult - presetDmg) < 0.05F;
+            int bx = lInnerX + i * (qW + gap);
+            int bw = (i == QUICK_DAMAGE_PRESETS.length - 1) ? (lInnerX + lInnerW - bx) : qW;
+            this.addRenderableWidget(TerminalButton.of(
+                    bx, dRow1Y, bw, dRowH,
+                    SilverKeyIcons.text(formatMultiplier(presetDmg),
+                            isCurrent ? ChatFormatting.GOLD : ChatFormatting.WHITE),
+                    btn -> this.setStompDamagePreset(presetDmg),
+                    isCurrent ? TerminalButton.Variant.ACCENT_GOLD : TerminalButton.Variant.OPTION
+            ));
+        }
+
+        // --- 右列卡片 0：声音与震感（脚步声 + 镜头晃动） ---
+        int r0Header = this.valR0H < 80 ? 14 : 18;
+        int r0BottomPad = this.valR0H >= 96 ? 15 : 5;
+        int r0Gap = this.valR0H >= 96 ? 7 : 5;
+        int r0RowH = Math.max(16, Math.min(20, (this.valR0H - r0Header - r0Gap - r0BottomPad) / 2));
+        int soundY = this.valR0Y + r0Header;
+        int shakeY = soundY + r0RowH + r0Gap;
+        this.buildSoundAndShakeRows(rInnerX, rInnerW, soundY, shakeY, r0RowH, selected, hasSelection);
+    }
+
+    // ==================== 5. 设置页（快捷动作、姿态步伐、沙盒规则与危险操作） ====================
+    private void buildSettingsPage(@Nullable GiantessSummary selected) {
+        if (this.survivalMode) {
+            this.buildSurvivalSettingsPage(selected);
+        } else {
+            this.buildCreativeSettingsPage(selected);
+        }
+    }
+
+    private void buildSurvivalSettingsPage(@Nullable GiantessSummary selected) {
+        boolean hasSelection = selected != null;
+        int lInnerX = this.setLeftX + CARD_PAD_X;
+        int lInnerW = this.setColW - CARD_PAD_X * 2;
+
+        // 左列卡片 0：Shift+右键快捷动作（6 项陪伴动作，无传送）
+        int qHeader = this.setL0H < 56 ? 14 : 18;
+        int qRowH = Math.max(18, Math.min(22, this.setL0H - qHeader - 18));
+        this.addQuickModeButton(lInnerX, this.setL0Y + qHeader, lInnerW, qRowH);
+
+        // 左列卡片 1：姿态与步伐（宽敞排布）
+        this.buildPostureAndPaceWidgets(lInnerX, this.setL1Y, lInnerW, this.setL1H, selected, hasSelection);
+    }
+
+    private void buildCreativeSettingsPage(@Nullable GiantessSummary selected) {
+        boolean hasSelection = selected != null;
+        int gap = 3;
+        int lInnerX = this.setLeftX + CARD_PAD_X;
+        int lInnerW = this.setColW - CARD_PAD_X * 2;
+        int rInnerX = this.setRightX + CARD_PAD_X;
+        int rInnerW = this.setColW - CARD_PAD_X * 2;
+
+        // --- 左列卡片 0：快捷动作（Shift+右键绑定） ---
+        int qHeader = this.setL0H < 56 ? 14 : 18;
+        int qRowH = Math.max(18, Math.min(22, this.setL0H - qHeader - 18));
+        this.addQuickModeButton(lInnerX, this.setL0Y + qHeader, lInnerW, qRowH);
+
         // --- 左列卡片 1：姿态与步伐 ---
         this.buildPostureAndPaceWidgets(lInnerX, this.setL1Y, lInnerW, this.setL1H, selected, hasSelection);
 
-        // --- 左列卡片 2：模型外观与热重载 ---
-        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
-        String currentModelId = selected != null
-                ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
-                : GiantessModelCatalog.DEFAULT_MODEL_ID;
-        int currentModelIdx = findModelIndex(allModels, currentModelId);
-        GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
-
-        int mHeader = this.setL2H < 64 ? 12 : 16;
-        int mBottomPad = this.setL2H >= 74 ? 13 : 4;
-        int mRowH = Math.max(15, Math.min(20, (this.setL2H - mHeader - gap - mBottomPad) / 2));
-        int mRow0Y = this.setL2Y + mHeader;
-        int mRow1Y = mRow0Y + mRowH + gap;
-
-        int navW = 18;
-        int centerW = Math.max(40, lInnerW - navW * 2 - gap * 2);
-        TerminalButton prevModelBtn = TerminalButton.of(
-                lInnerX, mRow0Y, navW, mRowH,
-                SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
-                btn -> this.cycleSelectedModel(selected, -1),
-                TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("切换到上一个内置/外置模型"))
-        );
-        prevModelBtn.active = hasSelection && allModels.size() > 1;
-        this.addRenderableWidget(prevModelBtn);
-
-        boolean isExternalModel = currentDesc != null && currentDesc.external();
-        Component modelIcon = UiIcons.icon(
-                isExternalModel ? UiIcons.EXTERNAL : UiIcons.MODEL,
-                isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
-        String idxBadge = currentModelIdx >= 0
-                ? String.format(" §7(%d/%d)", currentModelIdx + 1, allModels.size())
-                : " §c(缺失)";
-        String displayName = GiantessModelCatalog.getDisplayName(currentModelId);
-        int maxModelLabelW = Math.max(16, centerW - this.font.width(modelIcon) - this.font.width(idxBadge) - 10);
-        String clippedModelName = this.font.plainSubstrByWidth(displayName, maxModelLabelW);
-        Component centerLabel = Component.empty()
-                .append(modelIcon)
-                .append(SilverKeyIcons.text(" "))
-                .append(SilverKeyIcons.text(clippedModelName, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN))
-                .append(Component.literal(idxBadge));
-        TerminalButton selectorBtn = TerminalButton.of(
-                lInnerX + navW + gap, mRow0Y, centerW, mRowH,
-                centerLabel,
-                btn -> this.cycleSelectedModel(selected, 1),
-                isExternalModel ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION_ACTIVE,
-                Tooltip.create(buildModelTooltip(currentModelId, currentDesc, allModels.size()))
-        );
-        selectorBtn.active = hasSelection && !allModels.isEmpty();
-        this.modelSelectorButton = selectorBtn;
-        this.addRenderableWidget(selectorBtn);
-
-        TerminalButton nextModelBtn = TerminalButton.of(
-                lInnerX + navW + gap + centerW + gap, mRow0Y, navW, mRowH,
-                SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
-                btn -> this.cycleSelectedModel(selected, 1),
-                TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("切换到下一个内置/外置模型"))
-        );
-        nextModelBtn.active = hasSelection && allModels.size() > 1;
-        this.addRenderableWidget(nextModelBtn);
-
-        this.addRenderableWidget(TerminalButton.of(
-                lInnerX, mRow1Y, lInnerW, mRowH,
-                UiIcons.buttonLabel(this.font, lInnerW, UiIcons.REFRESH, ChatFormatting.YELLOW, "重载外置模型包", ChatFormatting.YELLOW),
-                btn -> this.reloadExternalModelPacks(),
-                TerminalButton.Variant.ACCENT_GOLD,
-                Tooltip.create(Component.literal(
-                        "无重启热重载 data/gtsandbox/models/ 外置模型包\n当前已加载外置模型："
-                                + GiantessModelCatalog.getExternalModelCount() + " 个"))
-        ));
-
-        // --- 右列卡片 0：快捷与体验（快捷动作 + 脚步声 + 镜头晃动） ---
-        int r0Header = this.setR0H < 66 ? 12 : 16;
-        int r0Gap = this.setR0H >= 84 ? 4 : 3;
-        int r0RowH = Math.max(14, Math.min(18, (this.setR0H - r0Header - r0Gap * 2 - 5) / 3));
-        int quickY = this.setR0Y + r0Header;
-        int soundY = quickY + r0RowH + r0Gap;
-        int shakeY = soundY + r0RowH + r0Gap;
-        this.addQuickModeButton(rInnerX, quickY, rInnerW, r0RowH);
-        this.buildSoundAndShakeRows(rInnerX, rInnerW, soundY, shakeY, r0RowH, selected, hasSelection);
-
-        // --- 右列卡片 1：沙盒与物理规则（两列完整文字 + 整宽破坏等级 + 伤害倍率） ---
-        int r1Header = this.setR1H < 86 ? 12 : 16;
-        int r1Gap = this.setR1H >= 108 ? 4 : 3;
-        int r1RowH = Math.max(14, Math.min(19, (this.setR1H - r1Header - r1Gap * 3 - 5) / 4));
-        int rowA = this.setR1Y + r1Header;
-        int rowB = rowA + r1RowH + r1Gap;
-        int rowC = rowB + r1RowH + r1Gap;
-        int rowD = rowC + r1RowH + r1Gap;
+        // --- 右列卡片 0：沙盒规则（3 行纯粹的开关与档位，不再与数值混排） ---
+        int r0Header = this.setR0H < 100 ? 14 : 18;
+        int r0BottomPad = this.setR0H >= 120 ? 15 : 6;
+        int r0Gap = this.setR0H >= 120 ? 6 : 4;
+        int r0RowH = Math.max(16, Math.min(22, (this.setR0H - r0Header - r0Gap * 2 - r0BottomPad) / 3));
+        int rowA = this.setR0Y + r0Header;
+        int rowB = rowA + r0RowH + r0Gap;
+        int rowC = rowB + r0RowH + r0Gap;
         int rHalfW = (rInnerW - gap) / 2;
         int rRightHalfW = rInnerW - rHalfW - gap;
 
         // 第 1 行：真视觉 / 投掷摔伤
         ChatFormatting visColor = this.visionEnabled ? ChatFormatting.AQUA : ChatFormatting.GRAY;
         this.addRenderableWidget(TerminalButton.of(
-                rInnerX, rowA, rHalfW, r1RowH,
+                rInnerX, rowA, rHalfW, r0RowH,
                 SilverKeyIcons.text(this.visionEnabled ? "真视觉：开" : "真视觉：关", visColor),
                 btn -> this.toggleVisionSystem(),
                 this.visionEnabled ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION,
@@ -848,7 +1003,7 @@ public class GiantessControlScreen extends Screen {
 
         ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
         this.addRenderableWidget(TerminalButton.of(
-                rInnerX + rHalfW + gap, rowA, rRightHalfW, r1RowH,
+                rInnerX + rHalfW + gap, rowA, rRightHalfW, r0RowH,
                 UiIcons.buttonLabel(this.font, rRightHalfW,
                         UiIcons.FALL_DMG, fallColor,
                         this.throwFallDamage ? "摔伤：开" : "摔伤：关", fallColor),
@@ -868,7 +1023,7 @@ public class GiantessControlScreen extends Screen {
             case UNCONSCIOUS -> ChatFormatting.GOLD;
         };
         this.addRenderableWidget(TerminalButton.of(
-                rInnerX, rowB, rHalfW, r1RowH,
+                rInnerX, rowB, rHalfW, r0RowH,
                 SilverKeyIcons.text("避让：" + SHORT_AVOID_NAMES[avoidMode.getId()], avoidColor),
                 btn -> this.cycleAvoidanceMode(),
                 avoidMode == FootstepSafetyAvoidance.AvoidanceMode.UNCONSCIOUS
@@ -882,7 +1037,7 @@ public class GiantessControlScreen extends Screen {
 
         ChatFormatting protColor = this.protectBuildings ? ChatFormatting.GREEN : ChatFormatting.RED;
         this.addRenderableWidget(TerminalButton.of(
-                rInnerX + rHalfW + gap, rowB, rRightHalfW, r1RowH,
+                rInnerX + rHalfW + gap, rowB, rRightHalfW, r0RowH,
                 SilverKeyIcons.text(this.protectBuildings ? "建筑保护：开" : "建筑保护：关", protColor),
                 btn -> this.toggleProtectBuildings(),
                 this.protectBuildings ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.DANGER,
@@ -891,7 +1046,7 @@ public class GiantessControlScreen extends Screen {
                         : "人工建筑保护：关闭\n崩塌/天崩地裂模式下将允许拆毁沿途建筑！"))
         ));
 
-        // 第 3 行：地形破坏（整宽展示完整名称）
+        // 第 3 行：地形破坏档位（左 62%） + 全身破坏扩展开关（右 38%）
         GiantessDestructionEngine.DestructionLevel destrLevel =
                 GiantessDestructionEngine.DestructionLevel.byLevel(this.destructionLevelId);
         ChatFormatting destrColor = switch (destrLevel) {
@@ -906,10 +1061,12 @@ public class GiantessControlScreen extends Screen {
                 : (destrLevel == GiantessDestructionEngine.DestructionLevel.OFF
                         ? TerminalButton.Variant.OPTION
                         : TerminalButton.Variant.ACCENT_GOLD);
-        String destrText = "地形破坏：" + destrLevel.getDisplayName() + " (" + destrLevel.getLevel() + "/4)";
+        int destrW = Math.max(82, (int) Math.round((rInnerW - gap) * 0.62D));
+        int bodyW = Math.max(48, rInnerW - destrW - gap);
+        String destrText = "破坏：" + destrLevel.getDisplayName() + "(" + destrLevel.getLevel() + "/4)";
         this.addRenderableWidget(TerminalButton.of(
-                rInnerX, rowC, rInnerW, r1RowH,
-                SilverKeyIcons.text(this.font.plainSubstrByWidth(destrText, rInnerW - 10), destrColor),
+                rInnerX, rowC, destrW, r0RowH,
+                SilverKeyIcons.text(this.font.plainSubstrByWidth(destrText, destrW - 8), destrColor),
                 btn -> this.cycleDestructionLevel(),
                 destrVariant,
                 Tooltip.create(Component.literal(
@@ -918,34 +1075,23 @@ public class GiantessControlScreen extends Screen {
                                 + "\n点击循环切换 5 档（关闭/植被/真实脚印/崩塌/天崩地裂）"))
         ));
 
-        // 第 4 行：踩踏伤害倍率（带细进度条）
-        float dmgMult = this.stompRules.damageMultiplier();
-        boolean dmgOff = dmgMult <= 0.001F || !this.stompRules.enabled();
-        String dmgVal = formatMultiplier(dmgMult);
-        String dmgFull = dmgMult <= 0.001F ? "踩踏伤害：关" : "踩踏伤害 " + dmgVal;
-        String dmgShort = dmgMult <= 0.001F ? "伤害：关" : "伤害 " + dmgVal;
-        ChatFormatting dmgColor = dmgOff ? ChatFormatting.GRAY
-                : (dmgMult >= 1.5F ? ChatFormatting.RED : ChatFormatting.GOLD);
-        this.damageSelectorButton = this.addNumericStepperRow(
-                rInnerX, rowD, rInnerW, r1RowH,
-                dmgFull, dmgShort,
-                dmgColor,
-                dmgOff ? TerminalButton.Variant.OPTION : TerminalButton.Variant.DANGER,
-                dmgMult > StompDamageRules.MIN_DAMAGE_MULTIPLIER + 0.001F,
-                dmgMult < StompDamageRules.MAX_DAMAGE_MULTIPLIER - 0.001F,
-                true,
-                () -> this.adjustStompDamage(-1.0F),
-                () -> this.cycleStompDamage(1),
-                () -> this.adjustStompDamage(1.0F)
-        );
-        float dmgRatio = dmgMult / StompDamageRules.MAX_DAMAGE_MULTIPLIER;
-        int dmgBarColor = dmgOff ? 0x805C667D : (dmgMult >= 1.5F ? 0xFFE05263 : 0xFFE5A938);
-        this.damageSelectorButton.setProgressBar(dmgRatio, dmgBarColor);
+        boolean bodyActive = this.fullBodyDestruction && destrLevel != GiantessDestructionEngine.DestructionLevel.OFF;
+        ChatFormatting bodyColor = bodyActive ? ChatFormatting.GOLD : ChatFormatting.GRAY;
+        String bodyLabel = this.fullBodyDestruction ? "全身：开" : "全身：关";
+        this.addRenderableWidget(TerminalButton.of(
+                rInnerX + destrW + gap, rowC, bodyW, r0RowH,
+                SilverKeyIcons.text(this.font.plainSubstrByWidth(bodyLabel, bodyW - 6), bodyColor),
+                btn -> this.toggleFullBodyDestruction(),
+                bodyActive ? TerminalButton.Variant.ACCENT_GOLD : TerminalButton.Variant.OPTION,
+                Tooltip.create(Component.literal(this.fullBodyDestruction
+                        ? "全身破坏扩展：开启\n启用全身 3D OBB 扫掠（穿林拨叶/挥臂折树/撞坡撞墙）、\n姿态落座压痕、攀爬抓岩碎石与高空重坠砸坑"
+                        : "全身破坏扩展：关闭\n仅保留行走/奔跑脚印破坏，身体其他部位不触发破坏"))
+        ));
 
-        // --- 右列卡片 2：危险操作（独立红框隔离，防止误触） ---
-        int r2Header = this.setR2H < 44 ? 12 : 16;
-        int delH = Math.max(16, Math.min(22, this.setR2H - r2Header - 8));
-        int delY = this.setR2Y + r2Header + Math.max(1, (this.setR2H - r2Header - delH - 2) / 2);
+        // --- 右列卡片 1：危险操作（独立红框隔离，防止误触） ---
+        int r1Header = this.setR1H < 48 ? 12 : 16;
+        int delH = Math.max(18, Math.min(24, this.setR1H - r1Header - 10));
+        int delY = this.setR1Y + r1Header + Math.max(1, (this.setR1H - r1Header - delH - 4) / 2);
         this.deleteButtonW = rInnerW;
         TerminalButton delBtn = TerminalButton.of(
                 rInnerX, delY, rInnerW, delH,
@@ -1295,6 +1441,14 @@ public class GiantessControlScreen extends Screen {
         this.rebuildWidgets();
     }
 
+    private void toggleFullBodyDestruction() {
+        this.fullBodyDestruction = !this.fullBodyDestruction;
+        this.clearDeleteConfirm();
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
+                this.selectedUuid, ModNetwork.ACTION_TOGGLE_FULL_BODY_DESTRUCTION, 0.0F, true));
+        this.rebuildWidgets();
+    }
+
     private TerminalButton addNumericStepperRow(
             int x, int y, int w, int h,
             String fullText, String shortText,
@@ -1375,10 +1529,20 @@ public class GiantessControlScreen extends Screen {
 
     private void cycleStompDamage(int delta) {
         float next = cyclePresetValue(DAMAGE_PRESETS, this.stompRules.damageMultiplier(), delta);
-        this.stompRules = this.stompRules.withDamageMultiplier(next);
+        this.setStompDamagePreset(next);
+    }
+
+    private void setStompDamagePreset(float value) {
+        float clamped = Mth.clamp(
+                value,
+                StompDamageRules.MIN_DAMAGE_MULTIPLIER,
+                StompDamageRules.MAX_DAMAGE_MULTIPLIER
+        );
+        float rounded = Math.round(clamped * 100.0F) / 100.0F;
+        this.stompRules = this.stompRules.withDamageMultiplier(rounded);
         this.clearDeleteConfirm();
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessActionPacket(
-                this.selectedUuid, ModNetwork.ACTION_SET_STOMP_DAMAGE_MULTIPLIER, next, true));
+                this.selectedUuid, ModNetwork.ACTION_SET_STOMP_DAMAGE_MULTIPLIER, rounded, true));
         this.rebuildWidgets();
     }
 
@@ -1652,16 +1816,29 @@ public class GiantessControlScreen extends Screen {
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_2) {
+            this.switchPage(PAGE_VALUES);
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_3) {
+            this.switchPage(this.survivalMode ? PAGE_SETTINGS : PAGE_STOMP);
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_4 && !this.survivalMode) {
             this.switchPage(PAGE_SETTINGS);
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_3 && !this.survivalMode) {
-            this.switchPage(PAGE_STOMP);
-            return true;
-        }
         if (keyCode == GLFW.GLFW_KEY_TAB) {
-            int pageCount = this.survivalMode ? 2 : 3;
-            this.switchPage((this.activePage + 1) % pageCount);
+            int nextPage;
+            if (this.survivalMode) {
+                nextPage = switch (this.activePage) {
+                    case PAGE_MAIN -> PAGE_VALUES;
+                    case PAGE_VALUES -> PAGE_SETTINGS;
+                    default -> PAGE_MAIN;
+                };
+            } else {
+                nextPage = (this.activePage + 1) % 4;
+            }
+            this.switchPage(nextPage);
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_R) {
@@ -1732,18 +1909,27 @@ public class GiantessControlScreen extends Screen {
         GiantessSummary selected = this.getSelectedSummary();
         if (this.activePage == PAGE_MAIN) {
             this.renderMainPage(graphics, selected, partialTick);
-        } else if (this.activePage == PAGE_SETTINGS) {
-            this.renderSettingsPage(graphics, selected);
-        } else {
+        } else if (this.activePage == PAGE_VALUES) {
+            this.renderValuesPage(graphics, selected);
+        } else if (this.activePage == PAGE_STOMP) {
             this.renderStompPage(graphics, selected);
+        } else {
+            this.renderSettingsPage(graphics, selected);
         }
 
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
     private void renderMainPage(GuiGraphics graphics, @Nullable GiantessSummary selected, float partialTick) {
-        // 左侧：GTS 全身 3D 实时预览卡
+        // 左侧上方：GTS 全身 3D 实时预览卡；下方（创造模式）：模型外观切换卡
         this.renderPreviewCard(graphics, selected, partialTick);
+        if (!this.survivalMode && this.mainModelH > 0) {
+            List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
+            int extCount = GiantessModelCatalog.getExternalModelCount();
+            String modelRight = String.format("§7%d+%d", Math.max(0, allModels.size() - extCount), extCount);
+            this.renderCard(graphics, this.previewX, this.mainModelY, this.previewW, this.mainModelH,
+                    UiIcons.MODEL, ChatFormatting.GREEN, "模型外观", modelRight, false);
+        }
 
         // 右侧顶部：简洁目标摘要卡
         int x = this.actionX;
@@ -1840,17 +2026,21 @@ public class GiantessControlScreen extends Screen {
             graphics.drawCenteredString(this.font, "§8暂无目标", px + pw / 2, py + ph / 2 - 4, 0x778096);
         }
 
-        // 底部模型名与旋转提示（优先完整保留固定后缀，避免长模型名将“拖拽旋转”裁切）
+        // 底部提示：创造模式正下方已有模型外观卡，预览底部仅保留简洁“拖拽旋转”；生存模式展示“模型名 · 拖拽旋转”
         if (selected != null) {
-            String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
-            String suffix = " · 拖拽旋转";
-            int maxNameW = Math.max(16, pw - 8 - this.font.width(suffix));
-            String displayName = this.font.width(modelName) <= maxNameW
-                    ? modelName
-                    : this.font.plainSubstrByWidth(modelName, Math.max(8, maxNameW - this.font.width("…"))) + "…";
-            graphics.drawCenteredString(this.font,
-                    "§8" + displayName + suffix,
-                    px + pw / 2, py + ph - 12, 0x8F9BB5);
+            if (!this.survivalMode && this.mainModelH > 0) {
+                graphics.drawCenteredString(this.font, "§8拖拽旋转视角", px + pw / 2, py + ph - 12, 0x8F9BB5);
+            } else {
+                String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
+                String suffix = " · 拖拽旋转";
+                int maxNameW = Math.max(16, pw - 8 - this.font.width(suffix));
+                String displayName = this.font.width(modelName) <= maxNameW
+                        ? modelName
+                        : this.font.plainSubstrByWidth(modelName, Math.max(8, maxNameW - this.font.width("…"))) + "…";
+                graphics.drawCenteredString(this.font,
+                        "§8" + displayName + suffix,
+                        px + pw / 2, py + ph - 12, 0x8F9BB5);
+            }
         }
     }
 
@@ -1926,6 +2116,151 @@ public class GiantessControlScreen extends Screen {
         }
     }
 
+    private void renderValuesPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
+        if (this.survivalMode) {
+            this.renderSurvivalValuesPage(graphics, selected);
+        } else {
+            this.renderCreativeValuesPage(graphics, selected);
+        }
+    }
+
+    private void renderSurvivalValuesPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
+        int lTextX = this.setLeftX + CARD_PAD_X;
+        int lTextW = this.setColW - CARD_PAD_X * 2;
+        int rTextX = this.setRightX + CARD_PAD_X;
+        int rTextW = this.setColW - CARD_PAD_X * 2;
+
+        // 左卡：声音与镜头（生存允许调节的数值项）
+        this.renderCard(graphics, this.setLeftX, this.valL0Y, this.setColW, this.valL0H,
+                UiIcons.SOUND, ChatFormatting.AQUA, "声音与镜头", "§7实体/本地", false);
+        int tipY = this.valL0Y + 76;
+        graphics.drawString(this.font,
+                this.font.plainSubstrByWidth("§8点击中间循环预设 · 右键反向", lTextW),
+                lTextX, tipY, 0x8490A8);
+        graphics.drawString(this.font,
+                this.font.plainSubstrByWidth("§8Shift 大步调节 · Ctrl 精细微调", lTextW),
+                lTextX, tipY + 12, 0x8490A8);
+        graphics.drawString(this.font,
+                this.font.plainSubstrByWidth("§8镜头晃动仅影响本地画面表现", lTextW),
+                lTextX, this.valL0Y + this.valL0H - 14, 0x7A8499);
+
+        // 右卡：伙伴数值（只读总览）
+        this.renderCard(graphics, this.setRightX, this.valR0Y, this.setColW, this.valR0H,
+                UiIcons.SCALE, ChatFormatting.LIGHT_PURPLE, "伙伴数值", "§d只读", false);
+        int infoY = this.valR0Y + 22;
+        int step = this.valR0H >= 190 ? 16 : 14;
+        if (selected != null) {
+            float audibleRange = selected.soundScale() <= 0.001F
+                    ? 0.0F
+                    : ColossalTerrainSampler.getFootstepAudibleRange(selected.scale()) * selected.soundScale();
+            String hearingText = audibleRange <= 0.5F ? "静音" : String.format("约 %.0f 格", audibleRange);
+            String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
+
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    String.format("§7当前体型：§d%.1fx §8(%d 格)",
+                            selected.scale(), Math.round(selected.scale() * 2.0F)), rTextW),
+                    rTextX, infoY, 0xC8D4ED);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    "§7脚步听距：§a" + hearingText, rTextW),
+                    rTextX, infoY + step, 0xC8D4ED);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    "§7镜头晃动：§b" + formatMultiplier(Config.getCameraShakeIntensity()), rTextW),
+                    rTextX, infoY + step * 2, 0xC8D4ED);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    "§7当前外观：§f" + modelName, rTextW),
+                    rTextX, infoY + step * 3, 0xC8D4ED);
+        } else {
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§7尚未选中已认领伙伴", rTextW),
+                    rTextX, infoY, 0x99A4BC);
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§8右键无主巨大娘建立契约", rTextW),
+                    rTextX, infoY + step, 0x7A8499);
+        }
+        graphics.drawString(this.font,
+                this.font.plainSubstrByWidth("§8体型缩放与伤害倍率仅限创造终端", rTextW),
+                rTextX, this.valR0Y + this.valR0H - 14, 0x7A8499);
+    }
+
+    private void renderCreativeValuesPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
+        int lTextX = this.setLeftX + CARD_PAD_X;
+        int lTextW = this.setColW - CARD_PAD_X * 2;
+        int rTextX = this.setRightX + CARD_PAD_X;
+        int rTextW = this.setColW - CARD_PAD_X * 2;
+
+        // 左列上卡：体型缩放
+        String scaleRight = selected != null
+                ? String.format("§d%.1fx·%d格", selected.scale(), Math.round(selected.scale() * 2.0F))
+                : "§8未选中";
+        this.renderCard(graphics, this.setLeftX, this.valL0Y, this.setColW, this.valL0H,
+                UiIcons.SCALE, ChatFormatting.AQUA, "体型缩放", scaleRight, false);
+        if (this.valL0H >= 112) {
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§8Shift ±10/50 · Ctrl ±0.5 · 上限 500x", lTextW),
+                    lTextX, this.valL0Y + this.valL0H - 12, 0x8490A8);
+        }
+
+        // 左列下卡：踩踏伤害倍率
+        String dmgHint = this.stompRules.enabled() ? "§6生效中" : "§7总开关关";
+        this.renderCard(graphics, this.setLeftX, this.valL1Y, this.setColW, this.valL1H,
+                UiIcons.PACE, ChatFormatting.GOLD, "踩踏伤害倍率", dmgHint, false);
+        if (this.valL1H >= 88) {
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§8分类开关请在顶部「踩踏」页配置", lTextW),
+                    lTextX, this.valL1Y + this.valL1H - 12, 0x8490A8);
+        }
+
+        // 右列上卡：声音与震感
+        this.renderCard(graphics, this.setRightX, this.valR0Y, this.setColW, this.valR0H,
+                UiIcons.SOUND, ChatFormatting.AQUA, "声音与震感", "§7实体/本地", false);
+        if (this.valR0H >= 96) {
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§8左键循环 · 右键反选 · Shift大步", rTextW),
+                    rTextX, this.valR0Y + this.valR0H - 12, 0x8490A8);
+        }
+
+        // 右列下卡：数值总览仪表盘
+        this.renderCard(graphics, this.setRightX, this.valR1Y, this.setColW, this.valR1H,
+                UiIcons.MANAGE, ChatFormatting.YELLOW, "数值总览", "§7实时", false);
+        int infoY = this.valR1Y + (this.valR1H < 90 ? 15 : 19);
+        int step = this.valR1H >= 106 ? 15 : 12;
+        if (selected != null) {
+            float audibleRange = selected.soundScale() <= 0.001F
+                    ? 0.0F
+                    : ColossalTerrainSampler.getFootstepAudibleRange(selected.scale()) * selected.soundScale();
+            String hearingText = audibleRange <= 0.5F ? "静音" : String.format("%.0f 格", audibleRange);
+            String stompState = this.stompRules.enabled()
+                    ? ("§c" + formatMultiplier(this.stompRules.damageMultiplier()))
+                    : "§7已关闭";
+
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    String.format("§7身高体量：§d%.1fx §8(约 %d 格高)",
+                            selected.scale(), Math.round(selected.scale() * 2.0F)), rTextW),
+                    rTextX, infoY, 0xC8D4ED);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    "§7脚步听距：§a" + hearingText + " §8· 震感 " + formatMultiplier(Config.getCameraShakeIntensity()),
+                    rTextW),
+                    rTextX, infoY + step, 0xC8D4ED);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                    "§7踩踏伤害：" + stompState + " §8· 破坏预算 " + GiantessDestructionEngine.maxBlocksPerTick + "/t",
+                    rTextW),
+                    rTextX, infoY + step * 2, 0xC8D4ED);
+            if (this.valR1H >= 90) {
+                graphics.drawString(this.font, this.font.plainSubstrByWidth(
+                        String.format("§7当前距离：§f%.1f 格 §8(%s)", selected.distance(), selected.getStatusText()),
+                        rTextW),
+                        rTextX, infoY + step * 3, 0xC8D4ED);
+            }
+        } else {
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§7左侧未选中任何目标", rTextW),
+                    rTextX, infoY, 0x99A4BC);
+            graphics.drawString(this.font,
+                    this.font.plainSubstrByWidth("§8选中目标后可实时查看与调整数值", rTextW),
+                    rTextX, infoY + step, 0x7A8499);
+        }
+    }
+
     private void renderSettingsPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
         if (this.survivalMode) {
             this.renderSurvivalSettingsPage(graphics, selected);
@@ -1950,17 +2285,11 @@ public class GiantessControlScreen extends Screen {
         this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
                 UiIcons.POSTURE, ChatFormatting.GREEN, "姿态与步伐", null, false);
 
-        // 右列卡片
+        // 右列整高卡片：契约信息与快捷键说明
         this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
-                UiIcons.SOUND, ChatFormatting.AQUA, "声音与镜头", "§7本地/实体", false);
-        graphics.drawString(this.font,
-                this.font.plainSubstrByWidth("§8镜头晃动仅影响本地画面表现", rTextW),
-                rTextX, this.setR0Y + this.setR0H - 13, 0x8490A8);
-
-        this.renderCard(graphics, this.setRightX, this.setR1Y, this.setColW, this.setR1H,
-                UiIcons.MODEL, ChatFormatting.LIGHT_PURPLE, "契约信息", "§d生存限定", false);
-        int infoY = this.setR1Y + 20;
-        int lineStep = this.setR1H >= 100 ? 15 : 13;
+                UiIcons.MODEL, ChatFormatting.LIGHT_PURPLE, "契约说明", "§d生存限定", false);
+        int infoY = this.setR0Y + 22;
+        int lineStep = this.setR0H >= 190 ? 16 : 14;
         if (selected != null) {
             String sizeText = String.format("§7当前体型：§d%.1fx §8(%d 格)",
                     selected.scale(), Math.round(selected.scale() * 2.0F));
@@ -1982,52 +2311,39 @@ public class GiantessControlScreen extends Screen {
                     rTextX, infoY + lineStep, 0x7A8499);
         }
         graphics.drawString(this.font,
+                this.font.plainSubstrByWidth("§8快捷键：1主页 2数值 3设置 Tab切换", rTextW),
+                rTextX, this.setR0Y + this.setR0H - 26, 0x8490A8);
+        graphics.drawString(this.font,
                 this.font.plainSubstrByWidth("§8缩放/改模/传送/规则/删除仅限创造终端", rTextW),
-                rTextX, this.setR1Y + this.setR1H - 13, 0x7A8499);
+                rTextX, this.setR0Y + this.setR0H - 13, 0x7A8499);
     }
 
     private void renderCreativeSettingsPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
         int lTextX = this.setLeftX + CARD_PAD_X;
         int lTextW = this.setColW - CARD_PAD_X * 2;
+        int rTextX = this.setRightX + CARD_PAD_X;
+        int rTextW = this.setColW - CARD_PAD_X * 2;
 
-        // 左列（当前实体专属）
-        String scaleRight = selected != null
-                ? String.format("§d%.1fx·%d格", selected.scale(), Math.round(selected.scale() * 2.0F))
-                : "§8未选中";
+        // 左列：快捷动作 + 姿态与步伐
         this.renderCard(graphics, this.setLeftX, this.setL0Y, this.setColW, this.setL0H,
-                UiIcons.SCALE, ChatFormatting.AQUA, "体型缩放", scaleRight, false);
+                UiIcons.MANAGE, ChatFormatting.YELLOW, "快捷动作", "§7Shift+右键", false);
+        graphics.drawString(this.font,
+                this.font.plainSubstrByWidth("§8左键下一个 · 右键上一个", lTextW),
+                lTextX, this.setL0Y + this.setL0H - 13, 0x8490A8);
 
         this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
                 UiIcons.POSTURE, ChatFormatting.GREEN, "姿态与步伐", null, false);
 
-        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
-        int extCount = GiantessModelCatalog.getExternalModelCount();
-        String modelRight = String.format("§7%d+%d", Math.max(0, allModels.size() - extCount), extCount);
-        this.renderCard(graphics, this.setLeftX, this.setL2Y, this.setColW, this.setL2H,
-                UiIcons.MODEL, ChatFormatting.GREEN, "模型外观", modelRight, false);
-
-        if (this.setL2H >= 74) {
-            String currentModelId = selected != null
-                    ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
-                    : GiantessModelCatalog.DEFAULT_MODEL_ID;
-            GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
-            String descMeta = currentDesc != null
-                    ? String.format("§8作者：%s · %s",
-                            currentDesc.author(), currentDesc.external() ? "外置包" : "内置")
-                    : "§c未安装（回退内置）";
+        // 右列：沙盒规则 + 危险操作
+        this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
+                UiIcons.MANAGE, ChatFormatting.AQUA, "沙盒规则", "§7全服持久化", false);
+        if (this.setR0H >= 120) {
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth(descMeta, lTextW),
-                    lTextX, this.setL2Y + this.setL2H - 11, 0x99A4BC);
+                    this.font.plainSubstrByWidth("§8所有规则实时生效，数值项请至「数值」页", rTextW),
+                    rTextX, this.setR0Y + this.setR0H - 13, 0x8490A8);
         }
 
-        // 右列（快捷/体验、沙盒规则与危险操作）
-        this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
-                UiIcons.SOUND, ChatFormatting.AQUA, "快捷与体验", "§7键/声/震", false);
-
         this.renderCard(graphics, this.setRightX, this.setR1Y, this.setColW, this.setR1H,
-                UiIcons.MANAGE, ChatFormatting.YELLOW, "沙盒规则", "§7全服", false);
-
-        this.renderCard(graphics, this.setRightX, this.setR2Y, this.setColW, this.setR2H,
                 UiIcons.DELETE, ChatFormatting.RED, "危险操作", "需确认", true);
     }
 

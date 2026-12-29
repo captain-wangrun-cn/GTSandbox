@@ -88,6 +88,7 @@ public final class ModNetwork {
     public static final int ACTION_SET_AVOIDANCE_MODE = 29;
     public static final int ACTION_SET_DESTRUCTION_LEVEL = 30;
     public static final int ACTION_TOGGLE_PROTECT_BUILDINGS = 31;
+    public static final int ACTION_TOGGLE_FULL_BODY_DESTRUCTION = 32;
 
     private static int nextPacketId = 0;
 
@@ -299,6 +300,7 @@ public final class ModNetwork {
                         GiantessVisionSystem.enabled,
                         FootstepSafetyAvoidance.globalMode.getId(),
                         GiantessDestructionEngine.destructionLevel.getLevel(),
+                        GiantessDestructionEngine.enableFullBodyDestruction,
                         GiantessStompFeedback.protectBuildings,
                         survivalMode));
     }
@@ -396,6 +398,7 @@ public final class ModNetwork {
             boolean visionEnabled,
             int avoidanceModeId,
             int destructionLevelId,
+            boolean fullBodyDestruction,
             boolean protectBuildings,
             boolean survivalMode
     ) {
@@ -415,6 +418,7 @@ public final class ModNetwork {
             buf.writeBoolean(msg.visionEnabled);
             buf.writeVarInt(msg.avoidanceModeId);
             buf.writeVarInt(msg.destructionLevelId);
+            buf.writeBoolean(msg.fullBodyDestruction);
             buf.writeBoolean(msg.protectBuildings);
             buf.writeBoolean(msg.survivalMode);
         }
@@ -433,10 +437,11 @@ public final class ModNetwork {
             boolean vision = buf.readBoolean();
             int avoidId = buf.readVarInt();
             int destrId = buf.readVarInt();
+            boolean fullBody = buf.readBoolean();
             boolean protect = buf.readBoolean();
             boolean survival = buf.readBoolean();
             return new S2CGiantessListPacket(list, sel, mode, open, fallDamage, stomp,
-                    vision, avoidId, destrId, protect, survival);
+                    vision, avoidId, destrId, fullBody, protect, survival);
         }
 
         public static void handle(S2CGiantessListPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -844,6 +849,12 @@ public final class ModNetwork {
                 player.displayClientMessage(Component.literal(next
                         ? "§a[控制终端] 人工建筑严格保护已开启（村庄与人造建筑不受破坏）"
                         : "§c[控制终端] 人工建筑保护已关闭（崩塌/天崩地裂将拆毁沿途建筑！）"), true);
+            } else if (actionId == ACTION_TOGGLE_FULL_BODY_DESTRUCTION) {
+                boolean next = !GiantessDestructionEngine.enableFullBodyDestruction;
+                Config.setFullBodyDestructionEnabled(next);
+                player.displayClientMessage(Component.literal(next
+                        ? "§6[控制终端] 全身破坏扩展已开启（全身 OBB 扫掠 / 姿态压痕 / 攀爬抓岩 / 高空重坠）"
+                        : "§7[控制终端] 全身破坏扩展已关闭（仅保留脚印破坏）"), true);
             } else {
                 return false;
             }

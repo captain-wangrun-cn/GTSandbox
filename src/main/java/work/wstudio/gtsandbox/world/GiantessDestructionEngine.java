@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.Tags;
 import net.minecraftforge.event.TickEvent;
@@ -209,6 +210,12 @@ public final class GiantessDestructionEngine {
     public static final int MAX_QUEUED_OPS_PER_DIM = 12000;
     /** 单次踩踏允许生成的最大受控飞溅碎块实体数量。 */
     public static final int MAX_DEBRIS_PER_STOMP = 10;
+    /** 单次全身 OBB 体积扫掠允许生成的最大操作数硬上限。 */
+    public static final int MAX_OPS_PER_BODY_SWEEP = 640;
+    /** 单次生活姿态落座/趴卧压痕允许生成的最大操作数硬上限。 */
+    public static final int MAX_OPS_PER_POSTURE_SETTLE = 1400;
+    /** 单次攀爬抓岩碎石刮擦允许生成的最大操作数硬上限。 */
+    public static final int MAX_OPS_PER_CLIMB_GRIP = 64;
 
     private static final int MAX_DEBRIS_PER_TICK = 4;              // 单维度每 tick 最多生成碎块实体数
     private static final int MAX_PARTICLES_PER_TICK = 18;          // 单维度每 tick 最多派发局部碎屑粒子束
@@ -217,6 +224,7 @@ public final class GiantessDestructionEngine {
     private static final int MAX_TREE_OPS_PER_FOOTPRINT = 280;     // 单次踩踏树木折断预算上限
     private static final int MAX_SHAVE_OPS_PER_FOOTPRINT = 520;    // 单次踩踏山体削坡预算上限
     private static final int MAX_COLLAPSE_OPS_PER_FOOTPRINT = 960; // 关闭建筑保护时建筑崩塌预算上限
+    private static final int MAX_DEBRIS_PER_BODY_SWEEP = 5;        // 单次全身扫掠飞溅碎块上限
     private static final int MIN_BEDROCK_BUFFER = 4;               // 距世界最低高度至少保留的安全层数
     private static final int FAST_SET_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
     private static final double TWO_PI = Math.PI * 2.0D;
@@ -237,6 +245,8 @@ public final class GiantessDestructionEngine {
     public static volatile int maxBlocksPerTick = DEFAULT_BLOCKS_PER_TICK;
     /** 是否在 COLLAPSE / CATACLYSM 等级生成少量受控 FallingBlockEntity 飞溅碎块。 */
     public static volatile boolean enableDebrisEntities = true;
+    /** 是否启用全身 OBB 体积扫掠、姿态压痕、攀爬抓岩与高空重坠破坏扩展。 */
+    public static volatile boolean enableFullBodyDestruction = true;
 
     private static final Object QUEUE_LOCK = new Object();
     private static final Map<ResourceKey<Level>, DimensionQueue> DIMENSION_QUEUES = new HashMap<>();
@@ -388,9 +398,10 @@ public final class GiantessDestructionEngine {
     public static String formatSummary() {
         DestructionLevel level = destructionLevel;
         return String.format(
-                "破坏等级：%s(%d) | 分帧上限：%d/tick | 建筑保护：%s | 飞溅碎块：%s | 队列：%d",
+                "破坏等级：%s(%d) | 全身破坏：%s | 分帧上限：%d/tick | 建筑保护：%s | 飞溅碎块：%s | 队列：%d",
                 level.getDisplayName(),
                 level.getLevel(),
+                enableFullBodyDestruction ? "§a开§r" : "§7关§r",
                 maxBlocksPerTick,
                 GiantessStompFeedback.protectBuildings ? "§a开§r" : "§c关§r",
                 enableDebrisEntities ? "§c开§r" : "§a关§r",
@@ -687,6 +698,619 @@ public final class GiantessDestructionEngine {
         assignControlledDebris(planned, debrisCandidates, center, clampedScale, mode, seed);
         planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
         pushOpsToQueue(level, planned);
+    }
+
+    /**
+     * 全身 3D 旋转 OBB 连续体积扫掠破坏（行走穿林、挥臂扫树、冲刺撞坡、关保护时躯干撞墙等）：
+     * <ul>
+     *   <li>仅扫描相对上一 tick 存在实际位移或旋转的 OBB 部件，静止时近似零开销；</li>
+     *   <li>严守脚底支撑安全平面（绝不掏空自己脚下的地基）与攀爬岩壁保护（攀爬中不挖承重岩壁）；</li>
+     *   <li>严格按当前 {@link DestructionLevel} 与 {@code protectBuildings} 分级生效，复用分帧队列零卡顿。</li>
+     * </ul>
+     */
+    public static void enqueueFullBodyObbSweep(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            boolean forceActive
+    ) {
+        DestructionLevel mode = destructionLevel;
+        if (level == null || giantess == null || !enableFullBodyDestruction || mode == DestructionLevel.OFF) {
+            return;
+        }
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return;
+        }
+
+        List<OrientedBox> boxes = rig.getCurrentBoxes();
+        if (boxes.isEmpty()) {
+            return;
+        }
+
+        float scale = Math.max(1.0F, giantess.getGiantessScale());
+        int posture = giantess.getPosture();
+        boolean standing = (posture == GiantessDummyEntity.POSTURE_STANDING);
+        boolean climbing = (giantess.getClimbState() != GiantessDummyEntity.CLIMB_NONE);
+        boolean protect = GiantessStompFeedback.protectBuildings;
+        int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
+        int maxWorldY = level.getMaxBuildHeight() - 1;
+        // 站立时严格从脚底上方开始扫掠（脚底交由脚印引擎精细塑造），非站立姿态保留底板承托防越陷越深
+        int supportFloorY = standing
+                ? Mth.floor(giantess.getY() + 0.55D)
+                : Mth.floor(giantess.getY());
+
+        List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_BODY_SWEEP, 256));
+        Set<Long> seenPos = new HashSet<>(Math.min(MAX_OPS_PER_BODY_SWEEP * 2, 512));
+        List<Integer> debrisCandidates = new ArrayList<>(24);
+        List<Vec3> debrisDirections = new ArrayList<>(24);
+        PlanningCounters counters = new PlanningCounters();
+
+        Vec3 entityCenter = giantess.position().add(0.0D, scale * 0.9D, 0.0D);
+        double bodySpeed = giantess.getDeltaMovement().horizontalDistance();
+        boolean entityMoving = bodySpeed >= 0.02D;
+        boolean highMomentum = bodySpeed >= Math.max(0.18D, scale * 0.015D);
+
+        for (OrientedBox box : boxes) {
+            if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+                break;
+            }
+            // 仅处理实体正在移动或该部件发生实际位移/旋转的 OBB（完全静止时近似零开销）
+            OrientedBox prevBox = rig.findPrevBox(box.partId);
+            double motion = computeBoxMotionMetric(box, prevBox);
+            if (!forceActive && !entityMoving && motion < 0.025D) {
+                continue;
+            }
+
+            Vec3 sweepDir = resolveBoxSweepDirection(box, prevBox, entityCenter);
+            int boxFloorY = (standing && box.region == OrientedBox.BodyRegion.FOOT)
+                    ? supportFloorY + 1
+                    : supportFloorY;
+            planSingleObbSweep(
+                    level, box, scale, mode, protect, climbing, standing, highMomentum,
+                    boxFloorY, minSafeY, maxWorldY, entityCenter, sweepDir,
+                    planned, seenPos, debrisCandidates, debrisDirections, counters
+            );
+        }
+
+        if (planned.isEmpty()) {
+            return;
+        }
+
+        assignDirectionalDebris(planned, debrisCandidates, debrisDirections, scale, mode, giantess.tickCount);
+        planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
+        pushOpsToQueue(level, planned);
+    }
+
+    /**
+     * 生活姿态（坐下 / 单膝俯身 / 趴下休息 / 猫咪蜷缩睡觉）稳定落座瞬间调用：
+     * 基于当前贴地 OBB 投影压出贴合身体形态的真实地表压痕与草花压碎，同时保护悬崖边坐姿不被挖塌。
+     */
+    public static void enqueuePostureSettleDestruction(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            int posture,
+            boolean cliffEdgeSitting
+    ) {
+        DestructionLevel mode = destructionLevel;
+        if (level == null || giantess == null || !enableFullBodyDestruction || mode == DestructionLevel.OFF) {
+            return;
+        }
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return;
+        }
+
+        float scale = Math.max(1.0F, giantess.getGiantessScale());
+        double entityY = giantess.getY();
+        if (giantess.isInWater() && scale >= 20.0F) {
+            if (mode == DestructionLevel.CATACLYSM) {
+                spawnCataclysmPlume(level, giantess.position(), scale * 0.7F, true);
+            }
+            return;
+        }
+
+        // 筛选当前所有贴近地表的 OBB（臀部/躯干/支撑手臂/跪膝/贴地双腿）
+        double groundContactCeiling = entityY + Math.max(2.0D, scale * 0.28D);
+        float yawRad = giantess.yBodyRot * Mth.DEG_TO_RAD;
+        double bodyFwdX = -Mth.sin(yawRad);
+        double bodyFwdZ = Mth.cos(yawRad);
+
+        List<OrientedBox> groundBoxes = new ArrayList<>();
+        for (OrientedBox box : rig.getCurrentBoxes()) {
+            if (box.broadPhase.minY > groundContactCeiling) {
+                continue;
+            }
+            // 悬崖边坐姿时跳过向前悬空垂下的腿/脚 OBB，避免挖塌崖沿或对虚空做无效扫描
+            if (cliffEdgeSitting && (box.region == OrientedBox.BodyRegion.LEG
+                    || box.region == OrientedBox.BodyRegion.FOOT)) {
+                double relFwd = (box.center.x - giantess.getX()) * bodyFwdX
+                        + (box.center.z - giantess.getZ()) * bodyFwdZ;
+                if (relFwd > Math.max(0.8D, scale * 0.10D)) {
+                    continue;
+                }
+            }
+            groundBoxes.add(box);
+        }
+        if (groundBoxes.isEmpty()) {
+            return;
+        }
+
+        // 汇总贴地部件水平扫描范围
+        double minBoxX = Double.POSITIVE_INFINITY;
+        double maxBoxX = Double.NEGATIVE_INFINITY;
+        double minBoxZ = Double.POSITIVE_INFINITY;
+        double maxBoxZ = Double.NEGATIVE_INFINITY;
+        for (OrientedBox box : groundBoxes) {
+            minBoxX = Math.min(minBoxX, box.broadPhase.minX);
+            maxBoxX = Math.max(maxBoxX, box.broadPhase.maxX);
+            minBoxZ = Math.min(minBoxZ, box.broadPhase.minZ);
+            maxBoxZ = Math.max(maxBoxZ, box.broadPhase.maxZ);
+        }
+
+        double rimWidth = mode.isAtLeast(DestructionLevel.FOOTPRINT)
+                ? Mth.clamp(scale * 0.05D, 0.85D, 3.8D)
+                : 0.20D;
+        int minX = Mth.floor(minBoxX - rimWidth);
+        int maxX = Mth.ceil(maxBoxX + rimWidth);
+        int minZ = Mth.floor(minBoxZ - rimWidth);
+        int maxZ = Mth.ceil(maxBoxZ + rimWidth);
+
+        // 姿态落座深度比奔跑脚印更克制（约 55%~70%，悬崖边最多仅压 1 层），防止坐进深坑卡住
+        int rawDepth = computeMaxCarveDepth(scale, mode, false, false);
+        int maxDepth = cliffEdgeSitting
+                ? Math.min(1, rawDepth)
+                : Mth.clamp((int) Math.round(rawDepth * 0.65D), 0, 4);
+        if (posture == GiantessDummyEntity.POSTURE_LYING || posture == GiantessDummyEntity.POSTURE_CURL_SLEEP) {
+            maxDepth = Math.min(maxDepth, 3);
+        }
+
+        boolean protect = GiantessStompFeedback.protectBuildings;
+        int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
+        int maxWorldY = level.getMaxBuildHeight() - 1;
+        int baseFloorY = Mth.floor(entityY);
+        int scanUp = Math.min(8, computeScanUpHeight(mode, scale));
+        int scanDown = computeScanDownDepth(mode, maxDepth);
+        long seed = computeSpatialSeed(giantess.getX(), giantess.getZ(), giantess.yBodyRot + posture * 37.0F);
+
+        double estArea = (maxX - minX + 1.0D) * (maxZ - minZ + 1.0D);
+        float keepProb = (estArea > MAX_OPS_PER_POSTURE_SETTLE * 0.75D)
+                ? (float) Mth.clamp((MAX_OPS_PER_POSTURE_SETTLE * 0.70D) / Math.max(1.0D, estArea), 0.14D, 1.0D)
+                : 1.0F;
+        boolean terraced = (scale > 90.0F || estArea > MAX_OPS_PER_POSTURE_SETTLE);
+
+        List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_POSTURE_SETTLE, 384));
+        Set<Long> seenPos = new HashSet<>(Math.min(MAX_OPS_PER_POSTURE_SETTLE * 2, 768));
+        List<Integer> debrisCandidates = new ArrayList<>(24);
+        PlanningCounters counters = new PlanningCounters();
+
+        double effectiveHalfW = Mth.clamp(scale * 0.18D, 0.9D, 18.0D);
+        for (int wx = minX; wx <= maxX; wx++) {
+            if (planned.size() >= MAX_OPS_PER_POSTURE_SETTLE) {
+                break;
+            }
+            for (int wz = minZ; wz <= maxZ; wz++) {
+                if (planned.size() >= MAX_OPS_PER_POSTURE_SETTLE) {
+                    break;
+                }
+                double cx = wx + 0.5D;
+                double cz = wz + 0.5D;
+                double sdf = computeMinBoxesHorizontalSdf(groundBoxes, cx, entityY + 0.45D, cz);
+                if (sdf > rimWidth) {
+                    continue;
+                }
+                if (keepProb < 0.999F && sdf < -1.2D && bayerThreshold(wx, wz) > keepProb) {
+                    continue;
+                }
+                if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
+                    continue;
+                }
+
+                double distSq = (cx - giantess.getX()) * (cx - giantess.getX())
+                        + (cz - giantess.getZ()) * (cz - giantess.getZ());
+                planColumn(
+                        level, wx, wz, baseFloorY, scanUp, scanDown, minSafeY, maxWorldY,
+                        sdf, rimWidth, effectiveHalfW, maxDepth, scale, false, mode, protect,
+                        terraced, distSq, seed, MAX_OPS_PER_POSTURE_SETTLE,
+                        planned, seenPos, debrisCandidates, counters
+                );
+            }
+        }
+
+        if (planned.isEmpty()) {
+            return;
+        }
+
+        assignControlledDebris(planned, debrisCandidates, giantess.position(), scale * 0.75F, mode, seed);
+        planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
+        pushOpsToQueue(level, planned);
+    }
+
+    /**
+     * 攀爬手掌扣住岩壁瞬间调用：清理手边藤蔓/雪层/树叶，并在 COLLAPSE+ 档位剥落少量表层碎石
+     * （严格保护手掌正下方抓握承托块，确保攀爬抓点永不悬空失效）。
+     */
+    public static void enqueueClimbGripDestruction(ServerLevel level, Vec3 handPos, float scale) {
+        DestructionLevel mode = destructionLevel;
+        if (level == null || handPos == null || !enableFullBodyDestruction || mode == DestructionLevel.OFF) {
+            return;
+        }
+
+        float clampedScale = Math.max(1.0F, scale);
+        double radius = Mth.clamp(clampedScale * 0.08D, 0.85D, 3.6D);
+        int rCeil = Mth.ceil(radius);
+        int cx = Mth.floor(handPos.x);
+        int cy = Mth.floor(handPos.y);
+        int cz = Mth.floor(handPos.z);
+
+        boolean protect = GiantessStompFeedback.protectBuildings;
+        int minSafeY = level.getMinBuildHeight() + MIN_BEDROCK_BUFFER;
+        int maxWorldY = level.getMaxBuildHeight() - 1;
+        RandomSource rng = level.random;
+
+        List<BlockOp> planned = new ArrayList<>(MAX_OPS_PER_CLIMB_GRIP);
+        Set<Long> seenPos = new HashSet<>(MAX_OPS_PER_CLIMB_GRIP * 2);
+        List<Integer> debrisCandidates = new ArrayList<>(12);
+        int rockChips = 0;
+        int maxRockChips = (mode == DestructionLevel.CATACLYSM) ? 5 : 3;
+
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        double radiusSq = radius * radius;
+        for (int dx = -rCeil; dx <= rCeil && planned.size() < MAX_OPS_PER_CLIMB_GRIP; dx++) {
+            for (int dy = -1; dy <= rCeil && planned.size() < MAX_OPS_PER_CLIMB_GRIP; dy++) {
+                int wy = cy + dy;
+                if (wy < minSafeY || wy > maxWorldY) {
+                    continue;
+                }
+                for (int dz = -rCeil; dz <= rCeil && planned.size() < MAX_OPS_PER_CLIMB_GRIP; dz++) {
+                    double distSq = dx * dx + dy * dy + dz * dz;
+                    if (distSq > radiusSq) {
+                        continue;
+                    }
+                    int wx = cx + dx;
+                    int wz = cz + dz;
+                    if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
+                        continue;
+                    }
+                    cursor.set(wx, wy, wz);
+                    BlockState state = level.getBlockState(cursor);
+                    if (state.isAir() || !state.getFluidState().isEmpty()
+                            || isIndestructible(level, cursor, state)) {
+                        continue;
+                    }
+                    if (protect && isProtectedWithContext(level, cursor, state)) {
+                        continue;
+                    }
+
+                    // 1. SOFT+：清除手边藤蔓/积雪/野草/脆弱玻璃
+                    if (isSoftCrushable(state, protect)) {
+                        enqueueSoftCrush(level, cursor, state, false, protect, distSq,
+                                MAX_OPS_PER_CLIMB_GRIP, seenPos, planned);
+                        continue;
+                    }
+
+                    // 2. FOOTPRINT+：清除手边遮挡天然树叶
+                    if (mode.isAtLeast(DestructionLevel.FOOTPRINT) && state.is(BlockTags.LEAVES)) {
+                        boolean persistent = state.hasProperty(LeavesBlock.PERSISTENT)
+                                && state.getValue(LeavesBlock.PERSISTENT);
+                        if (!protect || !persistent) {
+                            tryAddOp(planned, seenPos, new BlockOp(
+                                    cursor.immutable(), Blocks.AIR.defaultBlockState(), OpType.BREAK,
+                                    tieDist(distSq, wy), false, false, null, null
+                            ), MAX_OPS_PER_CLIMB_GRIP);
+                        }
+                        continue;
+                    }
+
+                    // 3. COLLAPSE+：在手掌上方/外侧少量剥落表层脆岩/土块（绝不挖掉 dy <= 0 的抓握承托块！）
+                    if (mode.isAtLeast(DestructionLevel.COLLAPSE) && dy >= 1 && rockChips < maxRockChips
+                            && (isMalleableTerrain(state) || isNaturalRock(state))
+                            && rng.nextFloat() < 0.32F) {
+                        BlockPos imm = cursor.immutable();
+                        if (protect && hasProtectedAboveDependency(level, imm)) {
+                            continue;
+                        }
+                        boolean worthy = isDebrisWorthy(state);
+                        int idx = planned.size();
+                        if (tryAddOp(planned, seenPos, new BlockOp(
+                                imm, Blocks.AIR.defaultBlockState(), OpType.BREAK,
+                                tieDist(distSq, wy), true, false, worthy ? state : null, null
+                        ), MAX_OPS_PER_CLIMB_GRIP)) {
+                            rockChips++;
+                            if (worthy) {
+                                debrisCandidates.add(idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (planned.isEmpty()) {
+            return;
+        }
+
+        assignControlledDebris(planned, debrisCandidates, handPos, Math.min(clampedScale, 30.0F), mode,
+                computeSpatialSeed(handPos.x, handPos.z, clampedScale));
+        planned.sort(Comparator.comparingDouble(BlockOp::distFromCenterSq));
+        pushOpsToQueue(level, planned);
+    }
+
+    // ==================== 1.5 全身 OBB 扫掠与贴地投影辅助方法 ====================
+
+    private static double computeBoxMotionMetric(OrientedBox curr, @Nullable OrientedBox prev) {
+        if (prev == null) {
+            return 0.25D;
+        }
+        double centerDelta = curr.center.distanceTo(prev.center);
+        double rotDelta = Math.max(0.0D, 1.0D - curr.axisY.dot(prev.axisY))
+                + Math.max(0.0D, 1.0D - curr.axisZ.dot(prev.axisZ));
+        double maxHalf = Math.max(curr.hx, Math.max(curr.hy, curr.hz));
+        return centerDelta + rotDelta * maxHalf * 1.5D;
+    }
+
+    private static Vec3 resolveBoxSweepDirection(OrientedBox curr, @Nullable OrientedBox prev, Vec3 entityCenter) {
+        if (prev != null) {
+            Vec3 vel = curr.center.subtract(prev.center);
+            if (vel.lengthSqr() > 1.0E-4D) {
+                return vel.normalize();
+            }
+        }
+        Vec3 outward = new Vec3(curr.center.x - entityCenter.x, 0.25D, curr.center.z - entityCenter.z);
+        return outward.lengthSqr() > 1.0E-4D ? outward.normalize() : new Vec3(0.0D, 0.5D, 1.0D);
+    }
+
+    private static void planSingleObbSweep(
+            ServerLevel level,
+            OrientedBox box,
+            float scale,
+            DestructionLevel mode,
+            boolean protect,
+            boolean climbing,
+            boolean standing,
+            boolean highMomentum,
+            int floorGuardY,
+            int minSafeY,
+            int maxWorldY,
+            Vec3 entityCenter,
+            Vec3 sweepDir,
+            List<BlockOp> planned,
+            Set<Long> seenPos,
+            List<Integer> debrisCandidates,
+            List<Vec3> debrisDirections,
+            PlanningCounters counters
+    ) {
+        AABB bp = box.broadPhase;
+        int minX = Mth.floor(bp.minX);
+        int maxX = Mth.ceil(bp.maxX);
+        int minY = Math.max(Math.max(minSafeY, floorGuardY), Mth.floor(bp.minY));
+        int maxY = Math.min(maxWorldY, Mth.ceil(bp.maxY));
+        int minZ = Mth.floor(bp.minZ);
+        int maxZ = Mth.ceil(bp.maxZ);
+        if (minY > maxY || minX > maxX || minZ > maxZ) {
+            return;
+        }
+
+        // 超大体型按体素估算自动降密步进，确保 500x 泰坦单次全身扫描同样轻量不卡服
+        long spanX = (maxX - minX) + 1L;
+        long spanY = (maxY - minY) + 1L;
+        long spanZ = (maxZ - minZ) + 1L;
+        long estVoxels = spanX * spanY * spanZ;
+        int step = 1;
+        if (estVoxels > 48000L) {
+            step = 4;
+        } else if (estVoxels > 14000L) {
+            step = 3;
+        } else if (estVoxels > 3600L) {
+            step = 2;
+        }
+
+        // 以 3-tick 采样周期轮换 3D 相位，避免与 3-tick 调用间隔共振导致漏扫固定网格
+        long sampleCycle = level.getGameTime() / 3L;
+        int phaseX = (int) Math.floorMod(sampleCycle, step);
+        int phaseZ = (int) Math.floorMod(sampleCycle / step, step);
+        int phaseY = (int) Math.floorMod(sampleCycle / ((long) step * step), step);
+        double pad = 0.22D;
+        RandomSource rng = level.random;
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        for (int wx = minX + phaseX; wx <= maxX; wx += step) {
+            if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+                return;
+            }
+            for (int wz = minZ + phaseZ; wz <= maxZ; wz += step) {
+                if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+                    return;
+                }
+                if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
+                    continue;
+                }
+                for (int wy = maxY - phaseY; wy >= minY; wy -= step) {
+                    if (planned.size() >= MAX_OPS_PER_BODY_SWEEP) {
+                        return;
+                    }
+                    // 精确 3D 旋转 OBB 局部坐标包含检测
+                    Vec3 local = box.worldToLocal(new Vec3(wx + 0.5D, wy + 0.5D, wz + 0.5D));
+                    if (Math.abs(local.x) > box.hx + pad
+                            || Math.abs(local.y) > box.hy + pad
+                            || Math.abs(local.z) > box.hz + pad) {
+                        continue;
+                    }
+
+                    cursor.set(wx, wy, wz);
+                    BlockState state = level.getBlockState(cursor);
+                    if (state.isAir() || !state.getFluidState().isEmpty()
+                            || isIndestructible(level, cursor, state)) {
+                        continue;
+                    }
+                    if (protect && isProtectedWithContext(level, cursor, state)) {
+                        continue;
+                    }
+
+                    double distSq = (wx + 0.5D - entityCenter.x) * (wx + 0.5D - entityCenter.x)
+                            + (wz + 0.5D - entityCenter.z) * (wz + 0.5D - entityCenter.z);
+
+                    // 1. SOFT+：全身压碎草花、积雪、藤蔓、浆果丛（及关闭保护时的脆弱玻璃）
+                    if (isSoftCrushable(state, protect)) {
+                        enqueueSoftCrush(level, cursor, state, highMomentum, protect, distSq,
+                                MAX_OPS_PER_BODY_SWEEP, seenPos, planned);
+                        continue;
+                    }
+
+                    if (mode == DestructionLevel.SOFT) {
+                        continue;
+                    }
+
+                    // 2. FOOTPRINT+：全身拨开天然树冠树叶（不再胸口/脑袋顶着树叶穿模）
+                    if (state.is(BlockTags.LEAVES)) {
+                        boolean persistent = state.hasProperty(LeavesBlock.PERSISTENT)
+                                && state.getValue(LeavesBlock.PERSISTENT);
+                        if ((!protect || !persistent) && counters.treeOps < MAX_TREE_OPS_PER_FOOTPRINT) {
+                            if (tryAddOp(planned, seenPos, new BlockOp(
+                                    cursor.immutable(), Blocks.AIR.defaultBlockState(), OpType.BREAK,
+                                    tieDist(distSq, wy), (rng.nextInt(6) == 0), false, null, null
+                            ), MAX_OPS_PER_BODY_SWEEP)) {
+                                counters.treeOps++;
+                            }
+                        }
+                        continue;
+                    }
+
+                    // 攀爬中禁止破坏承重岩壁/原木结构，仅清植被与树叶
+                    if (climbing) {
+                        continue;
+                    }
+
+                    // 非站立贴地姿态在底板高度上仅压实草皮/泥土，绝不掏空身下支撑面
+                    if (!standing && wy == floorGuardY) {
+                        BlockState compacted = chooseCompactedSurface(level, cursor, state, mode, rng);
+                        if (compacted != null && !compacted.equals(state)) {
+                            tryAddOp(planned, seenPos, new BlockOp(
+                                    cursor.immutable(), compacted, OpType.REPLACE,
+                                    tieDist(distSq, wy), false, false, null, null
+                            ), MAX_OPS_PER_BODY_SWEEP);
+                        }
+                        continue;
+                    }
+
+                    if (!mode.isAtLeast(DestructionLevel.COLLAPSE)) {
+                        continue;
+                    }
+
+                    // 3. COLLAPSE+：全身撞断天然树干
+                    if (state.is(BlockTags.LOGS) && (!protect || isLikelyNaturalTreeLog(level, cursor, state))) {
+                        int beforeSize = planned.size();
+                        snapTreeColumn(level, cursor, scale, protect, distSq, MAX_OPS_PER_BODY_SWEEP,
+                                planned, seenPos, debrisCandidates, counters);
+                        while (debrisDirections.size() < debrisCandidates.size()) {
+                            debrisDirections.add(sweepDir);
+                        }
+                        if (planned.size() > beforeSize) {
+                            continue;
+                        }
+                    }
+
+                    // 仅对高于地面支撑层的立体坡体/山壁/建筑墙体生效，杜绝水平移动把脚下垫板铲穿
+                    if (wy <= floorGuardY) {
+                        continue;
+                    }
+                    if (protect && hasProtectedAboveDependency(level, cursor)) {
+                        continue;
+                    }
+
+                    boolean canBreak = canCarveMaterial(state, scale, highMomentum, mode, protect);
+                    if (!canBreak && !protect && GiantessStompFeedback.isProtectedBuildingBlock(state)) {
+                        canBreak = !state.is(Blocks.OBSIDIAN) && !state.is(Blocks.CRYING_OBSIDIAN);
+                    }
+                    if (!canBreak) {
+                        continue;
+                    }
+
+                    // 非 CATACLYSM 档位下，自然硬岩仅由大体型或冲刺撞击粉碎，保持物理层次感
+                    if (mode == DestructionLevel.COLLAPSE && isNaturalRock(state)
+                            && scale < 16.0F && !highMomentum) {
+                        continue;
+                    }
+
+                    BlockPos imm = cursor.immutable();
+                    boolean worthy = isDebrisWorthy(state);
+                    int idx = planned.size();
+                    if (tryAddOp(planned, seenPos, new BlockOp(
+                            imm, Blocks.AIR.defaultBlockState(), OpType.BREAK,
+                            tieDist(distSq, wy), (rng.nextInt(3) == 0),
+                            false, worthy ? state : null, null
+                    ), MAX_OPS_PER_BODY_SWEEP)) {
+                        if (worthy) {
+                            debrisCandidates.add(idx);
+                            debrisDirections.add(sweepDir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 计算水平点 (wx, sampleY, wz) 到一组贴地 OBB 的最小近似水平有符号距离（内部为负，外部为正）。
+     */
+    private static double computeMinBoxesHorizontalSdf(List<OrientedBox> boxes, double wx, double sampleY, double wz) {
+        double minSdf = Double.POSITIVE_INFINITY;
+        Vec3 pt = new Vec3(wx, sampleY, wz);
+        for (OrientedBox box : boxes) {
+            Vec3 local = box.worldToLocal(pt);
+            // 在 OBB 局部空间计算与盒面的距离，并忽略略高/略低垂直容差以稳定投影贴地轮廓
+            double dx = Math.abs(local.x) - box.hx;
+            double dy = Math.abs(local.y) - (box.hy + 1.2D);
+            double dz = Math.abs(local.z) - box.hz;
+            double outDist = Math.hypot(Math.max(dx, 0.0D), Math.hypot(Math.max(dy, 0.0D), Math.max(dz, 0.0D)));
+            double inDist = Math.min(Math.max(dx, Math.max(dy, dz)), 0.0D);
+            double sdf = outDist + inDist;
+            if (sdf < minSdf) {
+                minSdf = sdf;
+            }
+        }
+        return minSdf;
+    }
+
+    /**
+     * 为全身 OBB 扫掠挑出的少量破坏格附加顺着肢体扫动方向的受控飞溅碎块。
+     */
+    private static void assignDirectionalDebris(
+            List<BlockOp> planned,
+            List<Integer> candidateIndices,
+            List<Vec3> directions,
+            float scale,
+            DestructionLevel mode,
+            int tickSeed
+    ) {
+        if (!enableDebrisEntities || !mode.isAtLeast(DestructionLevel.COLLAPSE) || candidateIndices.isEmpty()) {
+            return;
+        }
+        int count = Math.min(MAX_DEBRIS_PER_BODY_SWEEP, candidateIndices.size());
+        RandomSource rng = RandomSource.create(tickSeed * 6364136223846793005L + 1442695040888963407L);
+        double speedScale = Mth.clamp(0.28D + scale * 0.007D, 0.32D, 1.05D);
+
+        for (int i = 0; i < count; i++) {
+            int slot = (count == 1)
+                    ? candidateIndices.size() / 2
+                    : (int) ((long) i * (candidateIndices.size() - 1) / (count - 1));
+            int opIndex = candidateIndices.get(slot);
+            BlockOp op = planned.get(opIndex);
+            if (op.opType() != OpType.BREAK) {
+                continue;
+            }
+            Vec3 dir = (slot < directions.size()) ? directions.get(slot) : new Vec3(0.0D, 0.5D, 1.0D);
+            double hSpeed = speedScale * (0.60D + rng.nextDouble() * 0.55D);
+            double vy = Mth.clamp(dir.y * hSpeed + 0.28D + rng.nextDouble() * 0.28D, 0.22D, 0.92D);
+            Vec3 impulse = new Vec3(
+                    dir.x * hSpeed + (rng.nextDouble() - 0.5D) * 0.14D,
+                    vy,
+                    dir.z * hSpeed + (rng.nextDouble() - 0.5D) * 0.14D
+            );
+            BlockState visualState = (op.debrisState() != null)
+                    ? mapDebrisVisualState(op.debrisState(), rng)
+                    : Blocks.COARSE_DIRT.defaultBlockState();
+            planned.set(opIndex, op.withDebris(visualState, impulse));
+        }
     }
 
     // ==================== 2. 分帧执行与维度卸载事件 ====================

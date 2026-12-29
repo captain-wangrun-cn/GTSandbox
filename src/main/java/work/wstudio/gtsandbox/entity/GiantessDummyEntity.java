@@ -56,6 +56,7 @@ import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
 import work.wstudio.gtsandbox.physics.OrientedBox;
+import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.GiantessRegistrySavedData;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 
@@ -250,6 +251,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private Vec3 rightGrabAnchorWorld = Vec3.ZERO;
     private float appliedScale = -1.0F;
     private float footstepSoundScale = DEFAULT_FOOTSTEP_SOUND_SCALE;
+    private boolean postureSettleImpactPending = false;
+    private int bodySweepForceTicks = 0;
     @Nullable
     private UUID ownerUuid = null;
     @Nullable
@@ -588,16 +591,27 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 if (curY > groundY + 0.08D) {
                     double vy = Math.max(this.getDeltaMovement().y - 0.08D, -Math.max(0.45D, scale * 0.04D));
                     double nextY = Math.max(groundY, curY + vy);
+                    double dropStep = curY - nextY;
+                    if (dropStep > 0.0D) {
+                        this.fallDistance += (float) dropStep;
+                    }
                     this.setPos(this.getX(), nextY, this.getZ());
                     boolean landed = nextY <= groundY + 0.02D;
                     this.setOnGround(landed);
                     this.setDeltaMovement(0.0D, landed ? 0.0D : vy, 0.0D);
+                    if (landed && this.fallDistance > 3.0F) {
+                        float landingFall = this.fallDistance;
+                        this.causeFallDamage(landingFall, 1.0F, this.level().damageSources().fall());
+                        this.onHeavyGroundLanding(landingFall);
+                        this.fallDistance = 0.0F;
+                    }
                 } else {
                     if (curY < groundY - 0.02D && groundY - curY <= Math.max(1.5D, scale * 0.12D)) {
                         this.setPos(this.getX(), groundY, this.getZ());
                     }
                     this.setOnGround(true);
                     this.setDeltaMovement(0.0D, 0.0D, 0.0D);
+                    this.fallDistance = 0.0F;
                 }
             } else {
                 this.setDeltaMovement(0.0D, Math.min(this.getDeltaMovement().y, 0.0D), 0.0D);
@@ -732,10 +746,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (this.climbController.isClimbing()) {
                 this.finishMantleClimb();
             }
+            if (clamped != prev && !this.level().isClientSide) {
+                this.postureSettleImpactPending = true;
+                this.bodySweepForceTicks = 18;
+            }
         } else if (prev != POSTURE_STANDING && !this.level().isClientSide) {
             this.entityData.set(DATA_EYES_CLOSED, false);
             this.postureController.reset();
             this.gaitController.resetToGround(this);
+            this.postureSettleImpactPending = false;
+            this.bodySweepForceTicks = 14;
         }
     }
 
@@ -1553,6 +1573,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         this.updateAllSolidParts();
         if (!this.level().isClientSide) {
+            this.tickFullBodyDestructionServer();
             this.visionSystem.tick(this);
             // 低频刷新按维度持久化花名册（第 1 tick 或每 1 秒一次），确保走远卸载区块后终端仍能找到她
             if (this.tickCount == 1 || (this.tickCount % 20) == 0) {
@@ -1901,10 +1922,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     private void emitClimbHandGripFeedback(Vec3 handPos) {
-        if (!(this.level() instanceof ServerLevel serverLevel) || this.footstepSoundScale <= 0.001F) {
+        if (!(this.level() instanceof ServerLevel serverLevel)) {
             return;
         }
         float scale = this.getGiantessScale();
+        GiantessStompFeedback.emitClimbGripImpact(serverLevel, handPos, scale);
+
+        if (this.footstepSoundScale <= 0.001F) {
+            return;
+        }
         BlockPos blockPos = BlockPos.containing(handPos.x, handPos.y - 0.3D, handPos.z);
         BlockState state = serverLevel.getBlockState(blockPos);
         if (state.isAir()) {
@@ -1914,6 +1940,95 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float pitch = Mth.clamp(0.84F - scale * 0.005F, 0.52F, 0.84F);
         serverLevel.playSound(null, handPos.x, handPos.y, handPos.z,
                 state.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume, pitch);
+    }
+
+    /**
+     * 服务端驱动全身破坏扩展：
+     * 1. 生活姿态落座稳定瞬间触发一次贴地全身 OBB 压痕与沉稳音效；
+     * 2. 周期性执行全身 3D OBB 体积扫掠（仅对正在位移/旋转的部件生效，静止零开销）。
+     */
+    private void tickFullBodyDestructionServer() {
+        if (!(this.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        if (this.bodySweepForceTicks > 0) {
+            this.bodySweepForceTicks--;
+        }
+
+        // 1. 姿态落座压痕（坐下/单膝/趴下/猫睡落稳地面后触发一次）
+        int posture = this.getPosture();
+        if (this.postureSettleImpactPending && posture != POSTURE_STANDING && this.onGround()
+                && this.postureController.getPostureTicks() >= 10) {
+            this.postureSettleImpactPending = false;
+            GiantessStompFeedback.emitPostureSettleImpact(
+                    serverLevel, this, posture, this.postureController.isCliffEdgeSitting()
+            );
+            this.playPostureSettleSound(serverLevel);
+        }
+
+        // 2. 全身 OBB 体积扫掠：高速移动/抓取挥臂/姿态过渡期间每 3 tick 扫掠一次，常规每 6 tick 一次
+        boolean activeMotion = this.bodySweepForceTicks > 0
+                || this.getGrabState() != GRAB_IDLE
+                || this.macroLocomotion.getEffectiveRunBlend() > 0.25F
+                || this.getDeltaMovement().horizontalDistanceSqr() > 0.0025D;
+        int interval = activeMotion ? 3 : 6;
+        if ((this.tickCount % interval) == 0) {
+            GiantessDestructionEngine.enqueueFullBodyObbSweep(serverLevel, this, this.bodySweepForceTicks > 0);
+        }
+    }
+
+    private void playPostureSettleSound(ServerLevel serverLevel) {
+        if (this.footstepSoundScale <= 0.001F) {
+            return;
+        }
+        float scale = this.getGiantessScale();
+        BlockPos below = BlockPos.containing(this.getX(), this.getY() - 0.3D, this.getZ());
+        BlockState groundState = serverLevel.getBlockState(below);
+        if (groundState.isAir()) {
+            groundState = Blocks.GRASS_BLOCK.defaultBlockState();
+        }
+        float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 0.72F;
+        float pitch = Mth.clamp(0.76F - scale * 0.005F, 0.50F, 0.78F);
+        serverLevel.playSound(null, this.getX(), this.getY(), this.getZ(),
+                groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume, pitch);
+        if (scale >= 10.0F) {
+            serverLevel.playSound(null, this.getX(), this.getY(), this.getZ(),
+                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume * 0.80F, pitch);
+        }
+    }
+
+    /**
+     * 高空坠落重击着地时由运动引擎统一调用：触发大范围冲击波、强镜头震感、落地重响与砸坑破坏。
+     */
+    public void onHeavyGroundLanding(float fallDistance) {
+        if (!(this.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        float scale = this.getGiantessScale();
+        float triggerFall = Math.max(3.5F, scale * 0.22F);
+        if (fallDistance < triggerFall) {
+            return;
+        }
+        Vec3 impactPos = this.position();
+        double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, impactPos.x, impactPos.z, impactPos.y);
+        boolean isWater = waterDepth >= 0.8D;
+
+        GiantessStompFeedback.emitHeavyLandingImpact(serverLevel, this, impactPos, scale, fallDistance, isWater);
+
+        if (this.footstepSoundScale <= 0.001F) {
+            return;
+        }
+        float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 1.45F;
+        float pitch = Mth.clamp(0.68F - scale * 0.004F, 0.50F, 0.72F);
+        if (isWater) {
+            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
+                    SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, volume, pitch);
+        } else {
+            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
+                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume, pitch);
+            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
+                    SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, volume * 1.15F, 0.50F);
+        }
     }
 
     private void finishMantleClimb() {

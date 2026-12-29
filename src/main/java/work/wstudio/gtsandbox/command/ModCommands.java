@@ -257,6 +257,19 @@ public class ModCommands {
                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                             "§7[GTSandbox][破坏] 崩塌飞溅碎块已关闭"), false);
                                     return 1;
+                                })))
+                        .then(Commands.literal("body")
+                                .then(Commands.literal("on").executes(ctx -> {
+                                    Config.setFullBodyDestructionEnabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§6[GTSandbox][破坏] 全身破坏扩展已开启（全身 OBB 扫掠 / 姿态压痕 / 攀爬抓岩 / 高空重坠）"), false);
+                                    return 1;
+                                }))
+                                .then(Commands.literal("off").executes(ctx -> {
+                                    Config.setFullBodyDestructionEnabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§7[GTSandbox][破坏] 全身破坏扩展已关闭（仅保留脚印破坏）"), false);
+                                    return 1;
                                 }))))
                 .then(Commands.literal("stomp")
                         .executes(ctx -> {

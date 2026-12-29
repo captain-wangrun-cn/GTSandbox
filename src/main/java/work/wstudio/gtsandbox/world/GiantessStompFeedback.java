@@ -112,6 +112,116 @@ public final class GiantessStompFeedback {
         StompDamageRules.applyFootStompDamage(level, giantess, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
     }
 
+    /**
+     * 高空坠落重击砸地瞬间调用：派发强化冲击波粒子、远距强震感、大范围局部冲击坑与坠落压伤。
+     */
+    public static void emitHeavyLandingImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 impactPos,
+            float scale,
+            float fallDistance,
+            boolean isWater
+    ) {
+        if (level == null || impactPos == null) {
+            return;
+        }
+        float clampedScale = Math.max(1.0F, scale);
+        float fallRatio = Mth.clamp(fallDistance / Math.max(6.0F, clampedScale * 0.65F), 0.35F, 2.2F);
+        boolean heavy = fallDistance >= Math.max(6.0F, clampedScale * 0.42F);
+        float impactR = Mth.clamp(clampedScale * (0.20F + Math.min(0.22F, fallRatio * 0.14F)), 1.0F, 48.0F);
+
+        if (enableParticles) {
+            spawnImpactParticles(level, impactPos, clampedScale, Math.min(impactR, 18.0F), true, heavy, isWater);
+        }
+
+        if (enableCameraShake) {
+            float radius = Mth.clamp(28.0F + clampedScale * 4.8F, 30.0F, 1400.0F) * (heavy ? 1.35F : 1.10F);
+            float intensity = Mth.clamp((0.30F + clampedScale * 0.042F) * (0.95F + fallRatio * 0.45F), 0.35F, 4.2F);
+            int durationTicks = heavy ? 18 : 13;
+            broadcastCustomCameraShake(level, impactPos, intensity, radius, durationTicks);
+        }
+
+        if (!isWater) {
+            if (GiantessDestructionEngine.enableFullBodyDestruction) {
+                GiantessDestructionEngine.enqueueLocalizedImpact(level, impactPos, impactR, clampedScale, heavy);
+            }
+        } else if (GiantessDestructionEngine.destructionLevel == GiantessDestructionEngine.DestructionLevel.CATACLYSM
+                && clampedScale >= 18.0F) {
+            GiantessDestructionEngine.enqueueFootprintDestruction(
+                    level, giantess, impactPos, clampedScale, true, heavy, true
+            );
+        }
+
+        StompDamageRules.applyFootStompDamage(
+                level, giantess, impactPos, clampedScale, Math.min(impactR, 22.0F), true, heavy, isWater
+        );
+    }
+
+    /**
+     * 生活姿态（坐下 / 单膝 / 趴下 / 猫咪蜷缩睡觉）稳定落座瞬间调用：
+     * 派发柔和贴地尘雾、沉稳微震与基于真实贴地 OBB 轮廓的全身地表压痕。
+     */
+    public static void emitPostureSettleImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            int posture,
+            boolean cliffEdgeSitting
+    ) {
+        if (level == null || giantess == null) {
+            return;
+        }
+        float clampedScale = Math.max(1.0F, giantess.getGiantessScale());
+        Vec3 pos = giantess.position();
+        boolean isWater = giantess.isInWater();
+        float spreadR = Mth.clamp(clampedScale * 0.18F, 0.65F, 16.0F);
+
+        if (enableParticles) {
+            spawnImpactParticles(level, pos, clampedScale, spreadR, false, false, isWater);
+        }
+
+        if (enableCameraShake) {
+            float radius = Mth.clamp(18.0F + clampedScale * 2.8F, 20.0F, 900.0F);
+            float intensity = Mth.clamp(0.14F + clampedScale * 0.022F, 0.16F, 2.2F);
+            broadcastCustomCameraShake(level, pos, intensity, radius, 9);
+        }
+
+        GiantessDestructionEngine.enqueuePostureSettleDestruction(level, giantess, posture, cliffEdgeSitting);
+    }
+
+    /**
+     * 攀爬手掌扣紧岩壁瞬间调用：派发局部碎石粒子、极轻镜头微震与受保护的岩壁抓痕清理。
+     */
+    public static void emitClimbGripImpact(ServerLevel level, Vec3 handPos, float scale) {
+        if (level == null || handPos == null) {
+            return;
+        }
+        float clampedScale = Math.max(1.0F, scale);
+        if (enableParticles) {
+            BlockState groundState = sampleGroundState(level, handPos);
+            BlockParticleOption dust = new BlockParticleOption(ParticleTypes.BLOCK, groundState);
+            double viewRadius = Mth.clamp(48.0D + clampedScale * 2.5D, 64.0D, 640.0D);
+            spawnLongRangeParticles(
+                    level, dust,
+                    handPos.x, handPos.y + 0.1D, handPos.z,
+                    Math.min(10, 4 + Mth.floor(clampedScale * 0.08F)),
+                    0.25D + clampedScale * 0.015D,
+                    0.20D,
+                    0.25D + clampedScale * 0.015D,
+                    0.12D,
+                    viewRadius * viewRadius
+            );
+        }
+
+        if (enableCameraShake && clampedScale >= 6.0F) {
+            float radius = Mth.clamp(14.0F + clampedScale * 1.8F, 16.0F, 520.0F);
+            float intensity = Mth.clamp(0.08F + clampedScale * 0.012F, 0.09F, 1.2F);
+            broadcastCustomCameraShake(level, handPos, intensity, radius, 6);
+        }
+
+        GiantessDestructionEngine.enqueueClimbGripDestruction(level, handPos, clampedScale);
+    }
+
     // ==================== 1. 冲击波粒子 ====================
 
     private static void spawnImpactParticles(
@@ -322,14 +432,23 @@ public final class GiantessStompFeedback {
         float intensity = Mth.clamp(0.18F + scale * 0.032F, 0.22F, 3.2F)
                 * (isStrideRun ? 1.55F : isJog ? 1.15F : 0.85F);
         int durationTicks = isStrideRun ? 14 : 10;
+        broadcastCustomCameraShake(level, footPos, intensity, radius, durationTicks);
+    }
 
+    private static void broadcastCustomCameraShake(
+            ServerLevel level,
+            Vec3 origin,
+            float intensity,
+            float radius,
+            int durationTicks
+    ) {
         S2CCameraShakePacket packet = new S2CCameraShakePacket(
-                footPos.x, footPos.y, footPos.z,
+                origin.x, origin.y, origin.z,
                 intensity, radius, durationTicks
         );
         ModNetwork.CHANNEL.send(
                 PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
-                        footPos.x, footPos.y, footPos.z, radius, level.dimension())),
+                        origin.x, origin.y, origin.z, radius, level.dimension())),
                 packet
         );
     }

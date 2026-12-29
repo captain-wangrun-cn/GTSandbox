@@ -94,6 +94,10 @@ public class Config {
             .comment("Enable capped falling-block debris splash during collapse/cataclysm stomps")
             .define("enableDebrisEntities", true);
 
+    private static final ForgeConfigSpec.BooleanValue ENABLE_FULL_BODY_DESTRUCTION = BUILDER
+            .comment("Enable full-body OBB sweep, posture settle, climb grip, and heavy landing destruction")
+            .define("enableFullBodyDestruction", true);
+
     private static final ForgeConfigSpec.BooleanValue ENABLE_VISION_SYSTEM = BUILDER
             .comment("Enable true head-bone frustum vision & LOS awareness (replaces global radar LookAt)")
             .define("enableVisionSystem", true);
@@ -123,6 +127,7 @@ public class Config {
         GiantessDestructionEngine.setDestructionLevel(configuredLevel);
         GiantessDestructionEngine.setMaxBlocksPerTick(DESTRUCTION_MAX_BLOCKS_PER_TICK.get());
         GiantessDestructionEngine.enableDebrisEntities = ENABLE_DEBRIS_ENTITIES.get();
+        GiantessDestructionEngine.enableFullBodyDestruction = ENABLE_FULL_BODY_DESTRUCTION.get();
 
         // 同步真实视觉与落脚点避让默认模式
         GiantessVisionSystem.enabled = ENABLE_VISION_SYSTEM.get();
@@ -217,6 +222,14 @@ public class Config {
     public static void setDebrisEntitiesEnabled(boolean enabled) {
         GiantessDestructionEngine.enableDebrisEntities = enabled;
         saveBoolean(ENABLE_DEBRIS_ENTITIES, enabled);
+    }
+
+    /**
+     * 更新并持久化全身破坏扩展开关（全身 OBB 扫掠、姿态压痕、攀爬抓岩与高空重坠）。
+     */
+    public static void setFullBodyDestructionEnabled(boolean enabled) {
+        GiantessDestructionEngine.enableFullBodyDestruction = enabled;
+        saveBoolean(ENABLE_FULL_BODY_DESTRUCTION, enabled);
     }
 
     /**
