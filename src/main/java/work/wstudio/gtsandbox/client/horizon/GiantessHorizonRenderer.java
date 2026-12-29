@@ -12,8 +12,6 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
-import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
@@ -55,7 +53,8 @@ public final class GiantessHorizonRenderer {
 
     private static final double MIN_RENDER_DIST = 64.0D;
     private static final double MIN_RENDER_DIST_SQ = MIN_RENDER_DIST * MIN_RENDER_DIST;
-    private static final double HAZE_DECAY_DISTANCE = 520.0D;
+    private static final double MIN_VISIBLE_ANGLE_TAN = 0.032D;     // 最小可见身高张角（约 1.8°，再小直接淡出防小点）
+    private static final double ANGLE_FADE_START_TAN = 0.048D;      // 小视角开始柔和渐隐阈值
 
     // 3D 方向面微明暗系数（保留立体体积感，同时随距离空气透视自然淡化为剪影）
     private static final float SHADE_TOP = 1.06F;
@@ -110,11 +109,6 @@ public final class GiantessHorizonRenderer {
         Camera camera = event.getCamera();
         Vec3 camPos = camera.getPosition();
         Vector3f camLook = camera.getLookVector();
-        LevelRenderer levelRenderer = event.getLevelRenderer();
-
-        double effectiveRdBlocks = mc.options.getEffectiveRenderDistance() * 16.0D;
-        double realRenderCutoff = Math.min(effectiveRdBlocks * 0.88D, 480.0D);
-        double realRenderCutoffSq = realRenderCutoff * realRenderCutoff;
 
         // 收集当前客户端已加载的真实 GiantessDummyEntity，用于零误差防重影检测
         Map<UUID, GiantessDummyEntity> loadedRealGiants = new HashMap<>(8);
@@ -139,17 +133,17 @@ public final class GiantessHorizonRenderer {
 
             double dist = Math.sqrt(distSq);
 
-            // 1. Anti-Double-Render 严格防重影检查：真实实体正在渲染范围内时彻底跳过地平线代理
+            // 过远缩成小点时直接跳过绘制，杜绝天际线出现莫名像素点
+            double heightAngleTan = (scale * 2.0D) / Math.max(1.0D, dist);
+            if (heightAngleTan < MIN_VISIBLE_ANGLE_TAN) {
+                continue;
+            }
+
+            // 1. Anti-Double-Render 严格防重影检查：只要真实实体已加载且在自身渲染距离内，一律交给真实精细模型
             GiantessDummyEntity realEntity = loadedRealGiants.get(tracked.getUuid());
             if (realEntity != null) {
                 double realDistSq = realEntity.position().distanceToSqr(camPos);
-                if (dist < realRenderCutoff || realDistSq < realRenderCutoffSq) {
-                    continue;
-                }
-                BlockPos realBlockPos = realEntity.blockPosition();
-                if (realEntity.shouldRenderAtSqrDistance(realDistSq)
-                        && (level.isOutsideBuildHeight(realBlockPos.getY())
-                        || levelRenderer.isChunkCompiled(realBlockPos))) {
+                if (realEntity.shouldRenderAtSqrDistance(realDistSq)) {
                     continue;
                 }
             }
@@ -243,17 +237,26 @@ public final class GiantessHorizonRenderer {
 
                 float drawScale = (float) (scale * projFactor);
 
-                // 4. 指数级大气空气透视雾化与超远距柔和消融（随 100x~500x 最大地平线视距动态延展）
+                // 4. 克制的大气空气透视雾化（保留角色本色避免中距泛白成“白模”）与远距完全渐隐至 0
                 double maxRenderDist = ColossalTerrainSampler.getHorizonMaxRenderDist(scale);
-                double fadeStart = maxRenderDist * 0.75D;
-                double hazeDecay = scale > 100.0F ? HAZE_DECAY_DISTANCE * (1.0D + (scale - 100.0F) / 400.0D) : HAZE_DECAY_DISTANCE;
-                float haze = Mth.clamp((float) (1.0D - Math.exp(-dist / hazeDecay)), 0.18F, 0.84F);
-                float alpha = 1.0F;
+                double distRatio = Mth.clamp(dist / Math.max(1.0D, maxRenderDist), 0.0D, 1.0D);
+                float haze = Mth.clamp((float) (distRatio * distRatio * 0.65D), 0.0F, 0.65F);
+
+                double fadeStart = maxRenderDist * 0.70D;
+                float distAlpha = 1.0F;
                 if (dist > fadeStart) {
                     float fadeT = (float) Mth.clamp(
                             (dist - fadeStart) / Math.max(1.0D, maxRenderDist - fadeStart),
                             0.0D, 1.0D);
-                    alpha = Mth.lerp(fadeT, 1.0F, 0.28F);
+                    distAlpha = 1.0F - fadeT;
+                }
+                double heightAngleTan = (scale * 2.0D) / Math.max(1.0D, dist);
+                float angleAlpha = (float) Mth.clamp(
+                        (heightAngleTan - MIN_VISIBLE_ANGLE_TAN) / (ANGLE_FADE_START_TAN - MIN_VISIBLE_ANGLE_TAN),
+                        0.0D, 1.0D);
+                float alpha = distAlpha * angleAlpha;
+                if (alpha <= 0.02F) {
+                    continue;
                 }
 
                 GiantessModelDescriptor.HorizonPalette palette =

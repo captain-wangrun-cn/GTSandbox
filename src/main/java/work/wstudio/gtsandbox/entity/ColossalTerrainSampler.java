@@ -317,11 +317,15 @@ public final class ColossalTerrainSampler {
 
     /**
      * 返回超远距地平线剪影最大渲染距离（格）：
-     * 100x 及以下保持 2400 格，100x ～ 500x 平滑扩展至 6000 格（6 公里破云天际线）。
+     * <ul>
+     *   <li>100x 及以下按真实体型平滑缩放（1.5x≈196 格、10x≈400 格、50x≈1360 格、100x=2400 格），
+     *       避免小体型在两公里外缩成一个孤立小点；</li>
+     *   <li>100x ～ 500x 平滑扩展至 6000 格（6 公里破云天际线）。</li>
+     * </ul>
      */
     public static double getHorizonMaxRenderDist(float scale) {
         if (scale <= COLOSSAL_THRESHOLD_SCALE) {
-            return BASE_HORIZON_RENDER_DIST;
+            return Mth.clamp(scale * 24.0D + 160.0D, 180.0D, BASE_HORIZON_RENDER_DIST);
         }
         float t = Mth.clamp(
                 (scale - COLOSSAL_THRESHOLD_SCALE) / (MAX_COLOSSAL_SCALE - COLOSSAL_THRESHOLD_SCALE),
