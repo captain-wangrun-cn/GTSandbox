@@ -41,30 +41,31 @@ public final class BoneCollisionBaker {
     private static final float PRE_MERGE_MIN_THICKNESS_PX = 0.14F;
     private static final float PRE_MERGE_MIN_VOLUME_PX3 = 0.10F;
     // 聚类合并完成后再过滤依然孤立的微小饰品/纽扣
-    private static final float POST_MERGE_MIN_VOLUME_PX3 = 1.0F;
+    private static final float POST_MERGE_MIN_VOLUME_PX3 = 0.95F;
     private static final float AXIS_SNAP_COS = 0.9994F;      // 仅 ~2° 内吸附为规范正交轴，严格保留裙摆/衣袖真实倾角！
     private static final float STRICT_ALIGN_COS = 0.985F;    // Pass 1：~10° 内同朝向切片允许合并（兼容圆角倒角切片）
     private static final float RELAXED_ALIGN_COS = 0.920F;   // Pass 2：~23° 内相切曲面切片允许顺弧合并（如胸/臀渐变斜片）
+    private static final float SUB_BONE_ALIGN_COS = 0.880F;  // 子骨曲面预聚类：~28° 内沿同子骨切线顺弧合并
     private static final float STRICT_MAX_GAP_PX = 0.55F;
     private static final float STRICT_MAX_WASTE = 0.18F;
     private static final float RELAXED_MAX_GAP_PX = 1.05F;
     private static final float RELAXED_MAX_WASTE = 0.28F;
-    private static final float BUDGET_MAX_GAP_PX = 1.65F;
-    private static final float BUDGET_MAX_WASTE = 0.38F;     // 硬上限：绝不生成鼓出空气砖，超预算时宁紧勿胖
+    private static final float BUDGET_MAX_GAP_PX = 1.55F;
+    private static final float BUDGET_MAX_WASTE = 0.36F;     // 硬上限：绝不生成鼓出空气砖，超预算时宁紧勿胖
 
-    /** 每根核心驱动骨骼的局部 OBB 数量预算（总和 69 <= 96，给足曲面胸臀/外套/靴子/手套精细分块名额） */
+    /** 每根核心驱动骨骼的局部 OBB 数量预算（总和 96 <= 128，给足曲面胸臀/外套/靴子/手套对称精细分块名额） */
     private static final int[] PER_BONE_BUDGET = {
-            10, // 0: PELVIS（腰臀曲面与多片倾斜裙摆）
-            20, // 1: TORSO（躯干/对称曲面胸部/领口/多层外衣/挂躯干衣摆）
+            14, // 0: PELVIS（腰臀曲面与多片倾斜裙摆）
+            40, // 1: TORSO（躯干/左右对称曲面胸部/外侧弧/领口/多层外衣/外套衣摆）
             1,  // 2: HEAD（头颅与主发块合并为单一实心无缝头顶平台，杜绝发片夹缝卡人！）
             4,  // 3: LEFT_ARM_UPPER（上臂 + 宽袖口/肩饰）
             5,  // 4: LEFT_ARM_LOWER（前臂 + 宽袖口 + 精细手套/手掌）
             4,  // 5: RIGHT_ARM_UPPER
             5,  // 6: RIGHT_ARM_LOWER
             4,  // 7: LEFT_LEG_UPPER
-            6,  // 8: LEFT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
+            7,  // 8: LEFT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
             4,  // 9: RIGHT_LEG_UPPER
-            6   // 10: RIGHT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
+            7   // 10: RIGHT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
     };
 
     private BoneCollisionBaker() {
@@ -241,13 +242,19 @@ public final class BoneCollisionBaker {
 
         if (activeDriver >= 0 && !bone.getCubes().isEmpty()) {
             Vector3f originGt = driverOriginsGt[activeDriver];
-            List<LocalObb> targetBucket = buckets.get(activeDriver);
+            List<LocalObb> boneBoxes = new ArrayList<>(bone.getCubes().size());
             for (GeoCube cube : bone.getCubes()) {
                 LocalObb obb = extractLocalObb(cube, local, originGt, visualScale, totalYOffsetPx, xSign, zSign);
                 if (obb != null) {
-                    targetBucket.add(obb);
+                    boneBoxes.add(obb);
                 }
             }
+            // 对由大量小体积曲面斜片构成的非驱动子骨（如对称胸部、臀部弧面、靴底鞋帮、衣摆），
+            // 先沿子骨自身局部坐标系做一次紧密预聚类，防止单个小切片在全局过滤时被误删或被主干挤出预算！
+            if (ownDriver == null && activeDriver != BakedBoneObb.BONE_HEAD && boneBoxes.size() >= 4) {
+                preClusterCurvedSubBone(boneBoxes, local, xSign, zSign);
+            }
+            buckets.get(activeDriver).addAll(boneBoxes);
         }
 
         for (GeoBone child : bone.getChildBones()) {
@@ -481,15 +488,65 @@ public final class BoneCollisionBaker {
      *   <li>Pass 3：若仍超单骨预算，按最小新增空体积定向合并相邻块，避免粗暴截断丢掉手掌或靴底。</li>
      * </ol>
      */
+    /**
+     * 对高精曲面子骨（如 {@code BreastCheekLeft/Right}、{@code BreastWrapLeft/Right}、{@code Glute*}、{@code Foot}）
+     * 在子骨自身朝向坐标系下执行紧凑顺弧预聚类，将零散微切片聚为贴合表面且零空气鼓包的对称薄斜盒。
+     */
+    private static void preClusterCurvedSubBone(
+            List<LocalObb> boneBoxes,
+            Matrix4f boneMatrix,
+            float xSign,
+            float zSign
+    ) {
+        int smallCount = 0;
+        for (LocalObb box : boneBoxes) {
+            if (box.volume() < 2.2F) {
+                smallCount++;
+            }
+        }
+        if (smallCount < boneBoxes.size() * 0.6F) {
+            return;
+        }
+        Vector3f[] boneBasis = extractBoneBasisGt(boneMatrix, xSign, zSign);
+        mergeLoop(boneBoxes, 0.45F, 0.25F, SUB_BONE_ALIGN_COS, 1, false, boneBasis);
+        if (boneBoxes.size() > 3) {
+            mergeLoop(boneBoxes, 0.65F, 0.42F, 0.0F, 3, true, boneBasis);
+        }
+    }
+
+    @Nullable
+    private static Vector3f[] extractBoneBasisGt(Matrix4f boneMatrix, float xSign, float zSign) {
+        Vector3f dx = boneMatrix.transformDirection(new Vector3f(1.0F, 0.0F, 0.0F));
+        dx.set(dx.x * xSign, dx.y, dx.z * zSign);
+        if (dx.lengthSquared() < 1.0E-6F) {
+            return null;
+        }
+        dx.normalize();
+
+        Vector3f dy = boneMatrix.transformDirection(new Vector3f(0.0F, 1.0F, 0.0F));
+        dy.set(dy.x * xSign, dy.y, dy.z * zSign);
+        dy.fma(-dy.dot(dx), dx);
+        if (dy.lengthSquared() < 1.0E-6F) {
+            return null;
+        }
+        dy.normalize();
+        Vector3f dz = new Vector3f(dx).cross(dy);
+        if (dz.lengthSquared() < 1.0E-6F) {
+            return null;
+        }
+        dz.normalize();
+        return new Vector3f[]{dx, dy, dz};
+    }
+
     private static List<LocalObb> clusterAndSimplify(List<LocalObb> input, int budget) {
         List<LocalObb> boxes = new ArrayList<>(input);
 
         // Pass 1：严格低浪费合并（不跨越空气、不拉胖异形轮廓）
-        mergeLoop(boxes, STRICT_MAX_GAP_PX, STRICT_MAX_WASTE, STRICT_ALIGN_COS, 1, false);
+        mergeLoop(boxes, STRICT_MAX_GAP_PX, STRICT_MAX_WASTE, STRICT_ALIGN_COS, 1, false, null);
 
         // Pass 2：适度放宽容差继续收敛相邻切片
         if (boxes.size() > budget) {
-            mergeLoop(boxes, RELAXED_MAX_GAP_PX, RELAXED_MAX_WASTE, RELAXED_ALIGN_COS, budget, false);
+            mergeLoop(boxes, RELAXED_MAX_GAP_PX, RELAXED_MAX_WASTE, RELAXED_ALIGN_COS, budget, false, null);
         }
 
         // 合并后过滤真正孤立的微小饰品/纽扣（若全小则保底留最大块）
@@ -510,9 +567,9 @@ public final class BoneCollisionBaker {
             boxes = filtered;
         }
 
-        // Pass 3：超出预算时仅在严格低空气浪费（<= 38%）前提下收敛相邻轮廓，并用最优参考基杜绝歪斜空气砖
+        // Pass 3：超出预算时仅在严格低空气浪费（<= 36%）前提下收敛相邻轮廓，并用最优参考基杜绝歪斜空气砖
         if (boxes.size() > budget) {
-            mergeLoop(boxes, BUDGET_MAX_GAP_PX, BUDGET_MAX_WASTE, 0.0F, budget, true);
+            mergeLoop(boxes, BUDGET_MAX_GAP_PX, BUDGET_MAX_WASTE, 0.0F, budget, true, null);
         }
 
         // 兜底：若仍超出预算，按体积降序保留主轮廓盒
@@ -529,7 +586,8 @@ public final class BoneCollisionBaker {
             float maxWasteRatio,
             float minAlignCos,
             int minCount,
-            boolean ignoreOrientation
+            boolean ignoreOrientation,
+            @Nullable Vector3f[] extraBasis
     ) {
         while (boxes.size() > minCount) {
             int bestI = -1;
@@ -544,7 +602,7 @@ public final class BoneCollisionBaker {
                     if (!ignoreOrientation && !areOrientationsCompatible(a, b, minAlignCos)) {
                         continue;
                     }
-                    MergeCandidate cand = evaluateMerge(a, b, maxGapPx, maxWasteRatio);
+                    MergeCandidate cand = evaluateMerge(a, b, maxGapPx, maxWasteRatio, extraBasis);
                     if (cand != null && cand.score < bestScore) {
                         bestScore = cand.score;
                         bestI = i;
@@ -566,8 +624,14 @@ public final class BoneCollisionBaker {
     }
 
     @Nullable
-    private static MergeCandidate evaluateMerge(LocalObb a, LocalObb b, float maxGapPx, float maxWasteRatio) {
-        // 同时评估「主参考块局部基」「次块局部基」与「正交规范基」，取包围盒最紧凑者，
+    private static MergeCandidate evaluateMerge(
+            LocalObb a,
+            LocalObb b,
+            float maxGapPx,
+            float maxWasteRatio,
+            @Nullable Vector3f[] extraBasis
+    ) {
+        // 同时评估「主参考块局部基」「次块局部基」「正交规范基」与可选「子骨局部基」，取包围盒最紧凑者，
         // 彻底避免不同倾角的曲面斜片强行沿单一斜轴合并时鼓出巨大的歪斜空气尖角！
         LocalObb ref = a.volume() >= b.volume() ? a : b;
         LocalObb other = (ref == a) ? b : a;
@@ -589,6 +653,13 @@ public final class BoneCollisionBaker {
             MergeCandidate ortho = evaluateMergeOnBasis(a, b, cx, cy, cz, true, maxGapPx, maxWasteRatio);
             if (ortho != null && (best == null || ortho.merged.volume() < best.merged.volume() * 0.96F)) {
                 best = ortho;
+            }
+        }
+        if (extraBasis != null && extraBasis.length == 3) {
+            MergeCandidate sub = evaluateMergeOnBasis(
+                    a, b, extraBasis[0], extraBasis[1], extraBasis[2], false, maxGapPx, maxWasteRatio);
+            if (sub != null && (best == null || sub.merged.volume() < best.merged.volume() * 0.96F)) {
+                best = sub;
             }
         }
         return best;

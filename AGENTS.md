@@ -70,7 +70,13 @@
 
 - **构建约定**：默认**不要主动执行** Gradle 构建或编译命令（`gradlew build` / `compileJava`），除非用户明确要求。
 - **依赖与目录**：修改 `build.gradle` 或新增依赖时，同步更新 `gradle.properties` 与 `src/main/resources/META-INF/mods.toml`；禁止提交 `run/`、`.gradle/`、`build/`、`.idea/`；完成里程碑时同步更新 `TODO.md`。
-- **Git 提交格式**：首行采用 `type(scope): 中文简述`（`type`/`scope` 小写英文，冒号后一空格，简述末尾无句号；破坏性变更在冒号前加 `!`）。
-  - **多行提交说明**：允许使用多行 commit message；当单次提交包含多个改动时，首行之后空 1 行，以 `- ` 分条列出各项改动要点。
+- **Git 提交格式**：采用 `type(scope): 中文简述`（`type`/`scope` 小写英文，`scope` 可省略；冒号后一空格，简述末尾无句号；破坏性变更在冒号前加 `!`）。
+  - **多行提交说明**：允许连续多行，**按“一个独立类型 / 功能 / 解决的问题占一行”编写，每行均采用 `type(scope): 中文简述` 格式**；单一改动保持单行，不强行拆分。
   - 常用 `type`：`feat` / `fix` / `refactor` / `perf` / `art` / `docs` / `build` / `ci` / `chore` / `test`。
-  - 示例：`feat(locomotion): 新增双模式奔跑状态机`、`fix(obb): 修复靠近巨大娘 OBB 时的缓降副作用`。
+  - 单行示例：`feat(locomotion): 新增双模式奔跑状态机`、`fix(obb): 修复靠近巨大娘 OBB 时的缓降副作用`。
+  - 多行示例：
+    ```text
+    feat(model): 内置艾琳双模型与角色模型库预览菜单
+    fix(obb): 新增子骨曲面预聚类修复侧胸与马丁靴碰撞缺失
+    docs(agents): 同步多行提交规范
+    ```
