@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * 巨大娘模型统一目录（双端安全，无任何 net.minecraft.client.* 引用）：
- * - 始终内置 {@code dummy}（体素白模）与 {@code anime}（秦弦）；
+ * - 始终内置 {@code dummy}（体素白模）、{@code anime}（秦弦）、{@code aileen_coat}（艾琳白外套）与 {@code aileen_nocoat}（艾琳无外套）；
  * - 客户端热加载 {@code data/gtsandbox/models/} 外置模型包后，将外置模型描述符注册到此目录；
  * - 服务端不强制拦截外置模型 ID，确保任意合法外置 ID 可正常写入 NBT 并在联机时透传同步，
  *   未安装该外置包的客户端会自动回退至内置模型渲染而不崩溃。
@@ -20,6 +20,8 @@ public final class GiantessModelCatalog {
 
     public static final String MODEL_DUMMY = "dummy";
     public static final String MODEL_ANIME = "anime";
+    public static final String MODEL_AILEEN_COAT = "aileen_coat";
+    public static final String MODEL_AILEEN_NOCOAT = "aileen_nocoat";
     public static final String DEFAULT_MODEL_ID = MODEL_DUMMY;
     public static final String EXTERNAL_PREFIX = "ext:";
     public static final int MAX_MODEL_ID_LENGTH = 96;
@@ -28,6 +30,7 @@ public final class GiantessModelCatalog {
             MODEL_DUMMY,
             "体素白模",
             "GTSandbox",
+            "MITNC-1.1",
             "标准 32px 原生 14 骨体素白模（精确对齐 12 块 3D OBB）",
             false,
             false,
@@ -41,6 +44,7 @@ public final class GiantessModelCatalog {
             MODEL_ANIME,
             "秦弦 (内置精模)",
             "GTSandbox",
+            "MITNC-1.1",
             "128x128 二次元体素精模（含满帧发丝/百褶裙次级物理与眨眼）",
             false,
             true,
@@ -50,40 +54,114 @@ public final class GiantessModelCatalog {
             "原生 14/14 核心骨 + 11 次级物理骨"
     );
 
-    private static volatile Map<String, GiantessModelDescriptor> catalogById = createBuiltinMap();
-    private static volatile List<GiantessModelDescriptor> orderedCatalog = List.of(BUILTIN_DUMMY, BUILTIN_ANIME);
+    public static final GiantessModelDescriptor BUILTIN_AILEEN_COAT = new GiantessModelDescriptor(
+            MODEL_AILEEN_COAT,
+            "艾琳",
+            "WR",
+            "All Rights Reserved",
+            "白色露肩战术风衣版，含衣摆次级物理与原创眨眼呼吸动画",
+            false,
+            true,
+            GiantessModelDescriptor.HorizonPalette.AILEEN_COAT_DEFAULT,
+            ModelAlignmentMetrics.IDENTITY,
+            GiantessRigProportions.STANDARD,
+            "内置 16/16 双段 IK + 脚踝贴地 + 衣摆/发丝物理"
+    );
+
+    public static final GiantessModelDescriptor BUILTIN_AILEEN_NOCOAT = new GiantessModelDescriptor(
+            MODEL_AILEEN_NOCOAT,
+            "艾琳（无外套）",
+            "WR",
+            "All Rights Reserved",
+            "战术常服无外套版，含腰间飘带与原创眨眼呼吸动画",
+            false,
+            true,
+            GiantessModelDescriptor.HorizonPalette.AILEEN_NOCOAT_DEFAULT,
+            ModelAlignmentMetrics.IDENTITY,
+            GiantessRigProportions.STANDARD,
+            "内置 16/16 双段 IK + 脚踝贴地 + 发丝/飘带物理"
+    );
+
+    private static final Map<String, GiantessModelDescriptor> BUILTIN_DEFAULTS = createDefaultBuiltinMap();
+    private static volatile Map<String, GiantessModelDescriptor> builtinOverrides = new LinkedHashMap<>(BUILTIN_DEFAULTS);
+    private static volatile List<GiantessModelDescriptor> externalCache = List.of();
+    private static volatile Map<String, GiantessModelDescriptor> catalogById = Collections.unmodifiableMap(new LinkedHashMap<>(BUILTIN_DEFAULTS));
+    private static volatile List<GiantessModelDescriptor> orderedCatalog = List.copyOf(BUILTIN_DEFAULTS.values());
 
     private GiantessModelCatalog() {
     }
 
-    private static Map<String, GiantessModelDescriptor> createBuiltinMap() {
+    private static Map<String, GiantessModelDescriptor> createDefaultBuiltinMap() {
         Map<String, GiantessModelDescriptor> map = new LinkedHashMap<>();
         map.put(MODEL_DUMMY, BUILTIN_DUMMY);
         map.put(MODEL_ANIME, BUILTIN_ANIME);
+        map.put(MODEL_AILEEN_COAT, BUILTIN_AILEEN_COAT);
+        map.put(MODEL_AILEEN_NOCOAT, BUILTIN_AILEEN_NOCOAT);
         return Collections.unmodifiableMap(map);
+    }
+
+    /**
+     * 更新内置高精模型的运行时烘焙对齐参数与 12 块 OBB 比例（由客户端加载内置精模后调用）。
+     */
+    public static synchronized void updateBuiltinRigData(
+            String modelId,
+            ModelAlignmentMetrics alignment,
+            GiantessRigProportions proportions,
+            String rigSummary
+    ) {
+        String normalized = normalizeModelId(modelId);
+        GiantessModelDescriptor base = BUILTIN_DEFAULTS.get(normalized);
+        if (base == null) {
+            return;
+        }
+        GiantessModelDescriptor updated = new GiantessModelDescriptor(
+                base.modelId(),
+                base.displayName(),
+                base.author(),
+                base.license(),
+                base.description(),
+                false,
+                base.softClothStyle(),
+                base.horizonPalette(),
+                alignment != null ? alignment : base.alignment(),
+                proportions != null ? proportions : base.rigProportions(),
+                rigSummary != null && !rigSummary.isBlank() ? rigSummary : base.rigSummary()
+        );
+        Map<String, GiantessModelDescriptor> nextBuiltins = new LinkedHashMap<>(builtinOverrides);
+        nextBuiltins.put(normalized, updated);
+        builtinOverrides = nextBuiltins;
+        rebuildCatalogLocked();
     }
 
     /**
      * 更新外置模型包目录（由客户端外置模型管理器在启动和热重载时调用）。
      */
     public static synchronized void setExternalDescriptors(List<GiantessModelDescriptor> externalList) {
-        Map<String, GiantessModelDescriptor> nextMap = new LinkedHashMap<>();
-        nextMap.put(MODEL_DUMMY, BUILTIN_DUMMY);
-        nextMap.put(MODEL_ANIME, BUILTIN_ANIME);
-
+        List<GiantessModelDescriptor> safeList = new ArrayList<>();
         if (externalList != null) {
             for (GiantessModelDescriptor descriptor : externalList) {
                 if (descriptor == null) {
                     continue;
                 }
                 String normalizedId = normalizeModelId(descriptor.modelId());
-                if (MODEL_DUMMY.equals(normalizedId) || MODEL_ANIME.equals(normalizedId)) {
+                if (isBuiltin(normalizedId)) {
                     continue;
                 }
+                safeList.add(descriptor);
+            }
+        }
+        externalCache = List.copyOf(safeList);
+        rebuildCatalogLocked();
+    }
+
+    private static void rebuildCatalogLocked() {
+        Map<String, GiantessModelDescriptor> nextMap = new LinkedHashMap<>(builtinOverrides);
+        for (GiantessModelDescriptor descriptor : externalCache) {
+            String normalizedId = normalizeModelId(descriptor.modelId());
+            if (!isBuiltin(normalizedId)) {
                 nextMap.put(normalizedId, descriptor);
             }
         }
-
         catalogById = Collections.unmodifiableMap(nextMap);
         orderedCatalog = List.copyOf(nextMap.values());
     }
@@ -96,11 +174,8 @@ public final class GiantessModelCatalog {
             return DEFAULT_MODEL_ID;
         }
         String trimmed = rawId.trim().toLowerCase(Locale.ROOT);
-        if (MODEL_DUMMY.equals(trimmed)) {
-            return MODEL_DUMMY;
-        }
-        if (MODEL_ANIME.equals(trimmed)) {
-            return MODEL_ANIME;
+        if (BUILTIN_DEFAULTS.containsKey(trimmed)) {
+            return trimmed;
         }
         if (trimmed.length() > MAX_MODEL_ID_LENGTH) {
             trimmed = trimmed.substring(0, MAX_MODEL_ID_LENGTH);
@@ -155,7 +230,7 @@ public final class GiantessModelCatalog {
 
     public static boolean isBuiltin(@Nullable String modelId) {
         String normalized = normalizeModelId(modelId);
-        return MODEL_DUMMY.equals(normalized) || MODEL_ANIME.equals(normalized);
+        return BUILTIN_DEFAULTS.containsKey(normalized);
     }
 
     public static List<GiantessModelDescriptor> getAllModels() {
@@ -172,7 +247,13 @@ public final class GiantessModelCatalog {
     }
 
     public static int getExternalModelCount() {
-        return Math.max(0, orderedCatalog.size() - 2);
+        int count = 0;
+        for (GiantessModelDescriptor descriptor : orderedCatalog) {
+            if (descriptor.external()) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Nullable

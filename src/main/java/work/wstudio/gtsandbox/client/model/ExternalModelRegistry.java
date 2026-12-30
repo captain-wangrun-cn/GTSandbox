@@ -95,11 +95,15 @@ public final class ExternalModelRegistry implements GiantessRenderProvider, Reso
     }
 
     /**
-     * 按优先级查找接管指定 modelId 的渲染提供者（外部扩展 -> 本外置包注册表 -> null 表示交由内置模型）。
+     * 按优先级查找接管指定 modelId 的渲染提供者（内置高精模型 -> 外部扩展 -> 本外置包注册表 -> null 表示交由经典内置模型）。
      */
     @Nullable
     public GiantessRenderProvider resolveProvider(@Nullable String rawModelId) {
         String modelId = GiantessModelCatalog.normalizeModelId(rawModelId);
+        BuiltinRigModelProvider builtinRig = BuiltinRigModelProvider.getInstance();
+        if (builtinRig.supports(modelId)) {
+            return builtinRig;
+        }
         if (GiantessModelCatalog.isBuiltin(modelId)) {
             return null;
         }
@@ -116,6 +120,7 @@ public final class ExternalModelRegistry implements GiantessRenderProvider, Reso
 
     @Override
     public void onResourceManagerReload(ResourceManager resourceManager) {
+        BuiltinRigModelProvider.getInstance().reload(resourceManager);
         this.reloadNow();
     }
 
@@ -174,12 +179,16 @@ public final class ExternalModelRegistry implements GiantessRenderProvider, Reso
     }
 
     /**
-     * 按模型逻辑 ResourceLocation 直接解析外置烘焙模型（多实体并发渲染零串台）。
+     * 按模型逻辑 ResourceLocation 直接解析外置或内置高精烘焙模型（多实体并发渲染零串台）。
      */
     @Nullable
     public BakedGeoModel resolveBakedModelByLocation(@Nullable ResourceLocation modelLocation) {
         if (modelLocation == null) {
             return null;
+        }
+        BakedGeoModel builtinRig = BuiltinRigModelProvider.getInstance().resolveBakedModelByLocation(modelLocation);
+        if (builtinRig != null) {
+            return builtinRig;
         }
         ExternalModelEntry entry = this.entriesByModelRes.get(modelLocation);
         if (entry != null) {

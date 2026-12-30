@@ -451,6 +451,22 @@ public class ModCommands {
                                                     + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_ANIME)), false);
                                     return 1;
                                 })))
+                        .then(Commands.literal("aileen_coat").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_COAT);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§d[GTSandbox] 已切换为："
+                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_AILEEN_COAT)), false);
+                                    return 1;
+                                })))
+                        .then(Commands.literal("aileen_nocoat").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_NOCOAT);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "§d[GTSandbox] 已切换为："
+                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_AILEEN_NOCOAT)), false);
+                                    return 1;
+                                })))
                         .then(Commands.literal("set")
                                 .then(Commands.argument("modelId", StringArgumentType.greedyString())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(

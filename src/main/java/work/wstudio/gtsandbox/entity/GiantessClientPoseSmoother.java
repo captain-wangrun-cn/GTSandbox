@@ -236,11 +236,23 @@ public final class GiantessClientPoseSmoother {
         out[CH_R_FOOT_SWING_PITCH] = e.getRightFootSwingPitchDeg();
     }
 
+    // ==================== 模型画廊演示动画预设（纯客户端预览实体驱动） ====================
+    public static final int DEMO_IDLE = 0;
+    public static final int DEMO_WALK = 1;
+    public static final int DEMO_RUN = 2;
+    public static final int DEMO_WAVE = 3;
+    public static final int DEMO_SIT = 4;
+    public static final int DEMO_SLEEP = 5;
+    public static final int DEMO_COUNT = 6;
+
     /**
      * 每渲染帧在 {@code GiantessDummyModel.setCustomAnimations(...)} 入口调用一次，
      * 将全骨骼姿态与次级物理推进到当前渲染帧精确时刻 {@code tickCount + partialTick}。
      */
     public void advanceToRenderFrame(GiantessDummyEntity entity, float partialTick) {
+        if (entity.isClientPreviewDummy()) {
+            return;
+        }
         if (!this.tickInitialized) {
             this.sampleClientTick(entity);
         }
@@ -470,5 +482,201 @@ public final class GiantessClientPoseSmoother {
 
     public float getSkirtRollDeg() {
         return this.skirtRoll.val;
+    }
+
+    /**
+     * 为模型展示画廊的纯客户端预览实体写入满帧平滑演示动作与次级发丝/裙摆物理。
+     */
+    public void applyShowcasePose(double timeSec, int demoMode, float dtSec) {
+        float t = (float) timeSec;
+        float dt = Mth.clamp(dtSec, 0.001F, 0.05F);
+        float[] target = new float[CHANNEL_COUNT];
+
+        float simFwdVel = 0.0F;
+        float simYawVel = 0.0F;
+        float simVertVel = 0.0F;
+
+        switch (demoMode) {
+            case DEMO_WALK -> {
+                float phase = t * 5.2F;
+                float stride = Mth.sin(phase);
+                float cosStride = Mth.cos(phase);
+                float liftL = Math.max(0.0F, cosStride);
+                float liftR = Math.max(0.0F, -cosStride);
+                target[CH_PELVIS_OFFSET] = -0.35F + Math.abs(cosStride) * 0.45F;
+                target[CH_PELVIS_SHIFT_X] = stride * 0.35F;
+                target[CH_TORSO_PITCH] = 4.5F + Math.abs(stride) * 1.2F;
+                target[CH_TORSO_ROLL] = -stride * 2.2F;
+                target[CH_HEAD_REL_YAW] = Mth.sin(t * 1.1F) * 6.0F;
+                target[CH_HEAD_PITCH] = 2.0F;
+
+                target[CH_L_LEG_UP_X] = stride * 28.0F + liftL * 8.0F;
+                target[CH_L_LEG_LOW_X] = -liftL * 42.0F - Math.max(0.0F, -stride) * 8.0F;
+                target[CH_R_LEG_UP_X] = -stride * 28.0F + liftR * 8.0F;
+                target[CH_R_LEG_LOW_X] = -liftR * 42.0F - Math.max(0.0F, stride) * 8.0F;
+
+                target[CH_L_FOOT_GROUND_W] = 1.0F - liftL;
+                target[CH_R_FOOT_GROUND_W] = 1.0F - liftR;
+                target[CH_L_FOOT_SWING_PITCH] = liftL * 10.0F;
+                target[CH_R_FOOT_SWING_PITCH] = liftR * 10.0F;
+
+                target[CH_L_ARM_UP_X] = -stride * 24.0F;
+                target[CH_L_ARM_UP_Z] = -5.0F;
+                target[CH_L_ARM_LOW_X] = 12.0F + Math.max(0.0F, -stride) * 14.0F;
+                target[CH_R_ARM_UP_X] = stride * 24.0F;
+                target[CH_R_ARM_UP_Z] = 5.0F;
+                target[CH_R_ARM_LOW_X] = 12.0F + Math.max(0.0F, stride) * 14.0F;
+
+                simFwdVel = 4.2F;
+                simVertVel = Mth.sin(phase * 2.0F) * 1.6F;
+            }
+            case DEMO_RUN -> {
+                float phase = t * 9.0F;
+                float stride = Mth.sin(phase);
+                float cosStride = Mth.cos(phase);
+                float liftL = Math.max(0.0F, cosStride);
+                float liftR = Math.max(0.0F, -cosStride);
+                target[CH_PELVIS_OFFSET] = -1.1F + Math.abs(cosStride) * 1.1F;
+                target[CH_PELVIS_SHIFT_X] = stride * 0.45F;
+                target[CH_TORSO_PITCH] = 13.5F + Math.abs(stride) * 2.5F;
+                target[CH_TORSO_ROLL] = -stride * 4.0F;
+                target[CH_HEAD_PITCH] = -6.0F;
+
+                target[CH_L_LEG_UP_X] = stride * 46.0F + liftL * 16.0F;
+                target[CH_L_LEG_LOW_X] = -liftL * 78.0F - Math.max(0.0F, -stride) * 18.0F;
+                target[CH_R_LEG_UP_X] = -stride * 46.0F + liftR * 16.0F;
+                target[CH_R_LEG_LOW_X] = -liftR * 78.0F - Math.max(0.0F, stride) * 18.0F;
+
+                target[CH_L_FOOT_GROUND_W] = Mth.clamp(1.0F - liftL * 1.4F, 0.0F, 1.0F);
+                target[CH_R_FOOT_GROUND_W] = Mth.clamp(1.0F - liftR * 1.4F, 0.0F, 1.0F);
+                target[CH_L_FOOT_SWING_PITCH] = liftL * 18.0F;
+                target[CH_R_FOOT_SWING_PITCH] = liftR * 18.0F;
+
+                target[CH_L_ARM_UP_X] = -stride * 44.0F;
+                target[CH_L_ARM_UP_Z] = -8.0F;
+                target[CH_L_ARM_LOW_X] = 52.0F + Math.max(0.0F, -stride) * 18.0F;
+                target[CH_R_ARM_UP_X] = stride * 44.0F;
+                target[CH_R_ARM_UP_Z] = 8.0F;
+                target[CH_R_ARM_LOW_X] = 52.0F + Math.max(0.0F, stride) * 18.0F;
+
+                simFwdVel = 9.5F;
+                simVertVel = Mth.sin(phase * 2.0F) * 3.8F;
+            }
+            case DEMO_WAVE -> {
+                float wave = Mth.sin(t * 7.2F);
+                target[CH_PELVIS_OFFSET] = 0.0F;
+                target[CH_TORSO_PITCH] = -2.0F;
+                target[CH_TORSO_ROLL] = -4.0F + wave * 1.2F;
+                target[CH_HEAD_REL_YAW] = 8.0F + Mth.sin(t * 1.8F) * 4.0F;
+                target[CH_HEAD_PITCH] = -3.0F;
+
+                target[CH_L_LEG_UP_Z] = -3.0F;
+                target[CH_R_LEG_UP_Z] = 3.0F;
+                target[CH_L_FOOT_GROUND_W] = 1.0F;
+                target[CH_R_FOOT_GROUND_W] = 1.0F;
+
+                // 左手自然轻摆，右手高举挥手致意
+                target[CH_L_ARM_UP_X] = 6.0F;
+                target[CH_L_ARM_UP_Z] = -9.0F;
+                target[CH_L_ARM_LOW_X] = 18.0F;
+
+                target[CH_R_ARM_UP_X] = 128.0F;
+                target[CH_R_ARM_UP_Y] = -14.0F;
+                target[CH_R_ARM_UP_Z] = 24.0F + wave * 15.0F;
+                target[CH_R_ARM_LOW_X] = 28.0F + wave * 14.0F;
+
+                simYawVel = wave * 28.0F;
+            }
+            case DEMO_SIT -> {
+                float sway = Mth.sin(t * 2.2F);
+                target[CH_PELVIS_OFFSET] = -6.8F + Mth.sin(t * 1.5F) * 0.12F;
+                target[CH_TORSO_PITCH] = 4.0F;
+                target[CH_HEAD_REL_YAW] = Mth.sin(t * 0.9F) * 10.0F;
+                target[CH_HEAD_PITCH] = 4.0F;
+
+                target[CH_L_LEG_UP_X] = 82.0F;
+                target[CH_L_LEG_UP_Z] = -5.5F;
+                target[CH_L_LEG_LOW_X] = -76.0F + sway * 7.0F;
+                target[CH_R_LEG_UP_X] = 82.0F;
+                target[CH_R_LEG_UP_Z] = 5.5F;
+                target[CH_R_LEG_LOW_X] = -76.0F - sway * 7.0F;
+
+                target[CH_L_ARM_UP_X] = 22.0F;
+                target[CH_L_ARM_UP_Z] = -11.0F;
+                target[CH_L_ARM_LOW_X] = 24.0F;
+                target[CH_R_ARM_UP_X] = 22.0F;
+                target[CH_R_ARM_UP_Z] = 11.0F;
+                target[CH_R_ARM_LOW_X] = 24.0F;
+            }
+            case DEMO_SLEEP -> {
+                float breath = Mth.sin(t * 1.4F);
+                target[CH_PELVIS_OFFSET] = -6.2F + breath * 0.18F;
+                target[CH_TORSO_PITCH] = 15.0F + breath * 1.6F;
+                target[CH_TORSO_ROLL] = 5.0F;
+                target[CH_HEAD_REL_YAW] = 12.0F;
+                target[CH_HEAD_PITCH] = 18.0F + breath * 1.2F;
+
+                target[CH_L_LEG_UP_X] = 74.0F;
+                target[CH_L_LEG_UP_Z] = -8.0F;
+                target[CH_L_LEG_LOW_X] = -88.0F;
+                target[CH_R_LEG_UP_X] = 78.0F;
+                target[CH_R_LEG_UP_Z] = 8.0F;
+                target[CH_R_LEG_LOW_X] = -92.0F;
+
+                target[CH_L_ARM_UP_X] = 36.0F;
+                target[CH_L_ARM_UP_Z] = -14.0F;
+                target[CH_L_ARM_LOW_X] = 48.0F;
+                target[CH_R_ARM_UP_X] = 36.0F;
+                target[CH_R_ARM_UP_Z] = 14.0F;
+                target[CH_R_ARM_LOW_X] = 48.0F;
+            }
+            default -> {
+                // DEMO_IDLE：双脚稳稳贴地（不上下漂移），仅做胸腔微呼吸、自然垂臂与微微顾盼
+                float breath = Mth.sin(t * 1.6F);
+                target[CH_PELVIS_OFFSET] = 0.0F;
+                target[CH_TORSO_PITCH] = breath * 0.9F;
+                target[CH_HEAD_REL_YAW] = Mth.sin(t * 0.75F) * 9.0F;
+                target[CH_HEAD_PITCH] = Mth.sin(t * 0.55F + 0.8F) * 3.0F;
+
+                target[CH_L_LEG_UP_Z] = -2.2F;
+                target[CH_R_LEG_UP_Z] = 2.2F;
+                target[CH_L_FOOT_GROUND_W] = 1.0F;
+                target[CH_R_FOOT_GROUND_W] = 1.0F;
+
+                target[CH_L_ARM_UP_X] = breath * 1.8F;
+                target[CH_L_ARM_UP_Z] = -6.0F - breath * 1.2F;
+                target[CH_L_ARM_LOW_X] = 7.0F + breath * 1.5F;
+                target[CH_R_ARM_UP_X] = -breath * 1.8F;
+                target[CH_R_ARM_UP_Z] = 6.0F + breath * 1.2F;
+                target[CH_R_ARM_LOW_X] = 7.0F + breath * 1.5F;
+
+                simFwdVel = 0.4F + Mth.sin(t * 1.3F) * 0.35F;
+            }
+        }
+
+        // 切换动作时平滑过渡，无生硬瞬跳
+        float blend = 1.0F - (float) Math.exp(-12.0D * dt);
+        for (int i = 0; i < CHANNEL_COUNT; i++) {
+            this.smoothVal[i] = Mth.lerp(blend, this.smoothVal[i], target[i]);
+            this.smoothVel[i] = 0.0F;
+        }
+
+        // 同步驱动发丝与裙摆/外套衣摆次级物理
+        float idleBreeze = Mth.sin(t * 2.1F) * 1.4F;
+        float hairBackTarget = Mth.clamp(simFwdVel * 2.6F + idleBreeze, -10.0F, 34.0F);
+        float ponytailTarget = Mth.clamp(simFwdVel * 3.2F + simVertVel * 1.5F + idleBreeze * 1.3F, -14.0F, 42.0F);
+        float sideRollTarget = Mth.clamp(simYawVel * 0.16F + Mth.sin(t * 1.8F) * 1.5F, -14.0F, 14.0F);
+        float skirtPitchTarget = Mth.clamp(-simFwdVel * 1.8F - idleBreeze * 0.6F, -22.0F, 12.0F);
+        float skirtRollTarget = Mth.clamp(simYawVel * 0.14F, -14.0F, 14.0F);
+
+        this.backHairPitch.step(hairBackTarget, 90.0F, 12.0F, dt, 38.0F);
+        this.ponytailPitch.step(ponytailTarget, 82.0F, 10.5F, dt, 46.0F);
+        this.ponytailRoll.step(sideRollTarget, 76.0F, 10.0F, dt, 24.0F);
+        this.ahogePitch.step(Mth.clamp(simFwdVel * 1.6F + Mth.sin(t * 2.6F) * 3.0F, -14.0F, 22.0F), 110.0F, 11.0F, dt, 26.0F);
+        this.ahogeRoll.step(sideRollTarget * 1.2F, 105.0F, 10.5F, dt, 24.0F);
+        this.sideHairRoll.step(sideRollTarget, 92.0F, 12.5F, dt, 18.0F);
+        this.bangsPitch.step(Mth.clamp(-simFwdVel * 0.7F + Mth.sin(t * 1.7F) * 0.8F, -8.0F, 8.0F), 115.0F, 14.0F, dt, 10.0F);
+        this.skirtPitch.step(skirtPitchTarget, 88.0F, 12.0F, dt, 24.0F);
+        this.skirtRoll.step(skirtRollTarget, 88.0F, 12.0F, dt, 18.0F);
     }
 }

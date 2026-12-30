@@ -151,13 +151,18 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     @Override
     public void setCustomAnimations(GiantessDummyEntity animatable, long instanceId,
                                     AnimationState<GiantessDummyEntity> animationState) {
+        SkeletonRigProfile rig = this.resolveRigProfile(animatable);
+        // 关键防串台/防累加复位：GeckoLib 单例 BakedGeoModel 被同款多实体共享（如画廊缩略图与大展台同帧渲染），
+        // 且当动画时钟未推进（如缩略图 tickCount=0 或切换首帧）时 super.setCustomAnimations 不会重写未变关键帧；
+        // 在求值前统一将全部映射骨骼复位到 initialSnapshot，彻底根治躯干折腰与刘海/发丝无限累加翻卷！
+        this.resetMappedBonesToInitialSnapshot(rig);
+
         super.setCustomAnimations(animatable, instanceId, animationState);
 
         // 驱动客户端原生满帧平滑器（partialTick 内插 + 帧率无关解析临界阻尼微滤 + 满帧发丝/裙摆次级物理）
         GiantessClientPoseSmoother s = animatable.getClientPoseSmoother();
         s.advanceToRenderFrame(animatable, animationState.getPartialTick());
 
-        SkeletonRigProfile rig = this.resolveRigProfile(animatable);
         String modelId = resolveModelId(animatable);
         boolean isExternalModel = (rig != SkeletonRigProfile.NATIVE_PROFILE);
         boolean preserveRestPose = isExternalModel;
@@ -169,7 +174,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
         // 若当前实体的同步 OBB 解剖比例尚未与本地已加载的外置模型比例一致（例如旧存档或热重载后），
         // 自动补同步一次至服务端，使 12 块 3D OBB 与 2-Bone IK 立刻严丝合缝贴合当前模型轮廓！
-        if (isExternalModel) {
+        // 客户端模型画廊预览替身不驻留于服务端，严禁发送同步包。
+        if (isExternalModel && !animatable.isClientPreviewDummy()) {
             GiantessRigProportions desiredProps = rig.getProportions();
             if (!desiredProps.approxEquals(animatable.getRigProportions())) {
                 long nowMs = System.currentTimeMillis();
@@ -182,23 +188,14 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             }
         }
 
-        // 关键防飞走复位：外置模型通常使用无骨骼轨道的 EMPTY_LOOP_ANIMATION，
-        // GeckoLib 不会自动把未受关键帧驱动的骨骼复位回 initialSnapshot；
-        // 若直接用 getPosY()+offset 或 getRotX()+angle，每帧会无限累加把整个人推入地心或甩出视野！
-        if (isExternalModel) {
-            this.resetMappedBonesToInitialSnapshot(rig);
-        }
-
         float torsoPitchDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_PITCH);
         float torsoRollDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_ROLL);
-        // 外置模型经渲染器施加 visualScale 缩放，因此局部像素级骨盆位移需按 1 / visualScale 逆缩放，
+        // 外置模型与内置高精模型经渲染器施加 visualScale 缩放，因此局部像素级骨盆位移需按 1 / visualScale 逆缩放，
         // 保证最终世界空间中的下蹲、坐姿和重心侧移与 12 块 3D OBB 保持 100% 像素级同高！
+        // 注：待机呼吸由胸腔/躯干动画与次级物理表达，绝不对骨盆（连带双腿）叠加垂直正弦漂移，确保站立时双脚牢牢贴地。
         float invVisualScale = align.visualScale() > 0.05F ? (1.0F / align.visualScale()) : 1.0F;
-        float breathPx = isExternalModel
-                ? Mth.sin((animatable.tickCount + animationState.getPartialTick()) * 0.08F) * 0.08F
-                : 0.0F;
         float pelvisShiftX = s.get(GiantessClientPoseSmoother.CH_PELVIS_SHIFT_X) * invVisualScale;
-        float pelvisOffsetY = (s.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET) + breathPx) * invVisualScale;
+        float pelvisOffsetY = s.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET) * invVisualScale;
 
         // 1. 头部注视（高精度 32-bit 浮点朝向 + 满帧平滑，彻底消除原版 1.4° 旋转包量化锯齿）与低头看路平滑融合
         CoreGeoBone head = this.getSlotBone(rig, GiantessBoneSlot.HEAD);
@@ -227,13 +224,9 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             setBoneRotationDeg(head, finalHeadPitch, finalHeadYaw, finalHeadRoll, preserveRestPose);
         }
 
-        // 1.5 猫咪蜷缩睡眠态温柔闭眼（覆盖 idle 眨眼通道，安详合上眼睑）
+        // 1.5 猫咪蜷缩睡眠态温柔闭眼（覆盖 idle 眨眼通道，兼容单片眼睑贴片与双侧缩放压扁式眼眶）
         if (animatable.areEyesClosed()) {
-            CoreGeoBone eyelids = this.getSlotBone(rig, GiantessBoneSlot.EYELIDS);
-            if (eyelids != null) {
-                eyelids.setPosZ(eyelids.getInitialSnapshot().getOffsetZ() - 0.22F);
-                eyelids.setScaleY(1.0F);
-            }
+            this.applyClosedEyesPose(rig);
         }
 
         // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（支持无独立骨盆与非嵌套双腿外置模型）
@@ -442,6 +435,39 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         }
     }
 
+    /**
+     * 睡眠态温柔闭眼：
+     * - 优先识别双侧缩放式眼睑（如艾琳及常见二次元精模的 {@code LeftEyelid}/{@code RightEyelid}），
+     *   将其纵向压扁至闭合线并轻降眉毛，避免误前推 {@code Eyelid} 父骨导致眼球凸出；
+     * - 否则回退为单片闭眼贴片逻辑（如内置秦弦的 {@code eyelids}）。
+     */
+    private void applyClosedEyesPose(SkeletonRigProfile rig) {
+        CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
+        CoreGeoBone rightEyelid = this.getAnimationProcessor().getBone("RightEyelid");
+        if (leftEyelid != null || rightEyelid != null) {
+            if (leftEyelid != null) {
+                leftEyelid.setScaleY(0.05F);
+            }
+            if (rightEyelid != null) {
+                rightEyelid.setScaleY(0.05F);
+            }
+            CoreGeoBone leftEyebrow = this.getAnimationProcessor().getBone("LeftEyebrow");
+            if (leftEyebrow != null && leftEyebrow.getInitialSnapshot() != null) {
+                leftEyebrow.setPosY(leftEyebrow.getInitialSnapshot().getOffsetY() - 0.35F);
+            }
+            CoreGeoBone rightEyebrow = this.getAnimationProcessor().getBone("RightEyebrow");
+            if (rightEyebrow != null && rightEyebrow.getInitialSnapshot() != null) {
+                rightEyebrow.setPosY(rightEyebrow.getInitialSnapshot().getOffsetY() - 0.35F);
+            }
+            return;
+        }
+        CoreGeoBone eyelids = this.getSlotBone(rig, GiantessBoneSlot.EYELIDS);
+        if (eyelids != null && eyelids.getInitialSnapshot() != null) {
+            eyelids.setPosZ(eyelids.getInitialSnapshot().getOffsetZ() - 0.22F);
+            eyelids.setScaleY(1.0F);
+        }
+    }
+
     @Nullable
     private CoreGeoBone getSlotBone(SkeletonRigProfile rig, GiantessBoneSlot slot) {
         String boneName = rig.getBoneName(slot);
@@ -452,26 +478,37 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     }
 
     /**
-     * 每帧渲染外置模型前，将全部已映射槽位骨骼的位移与旋转复位至初始静态快照，
-     * 彻底避免无动画轨道的骨骼在 {@code getPosY() + offset} / {@code getRotX() + delta} 叠加中无限漂移飞走。
+     * 每帧动画求值前，将全部已映射槽位及双侧眼睑/眉毛骨骼的位移、旋转与缩放复位至初始静态快照，
+     * 彻底避免多实体同帧渲染（画廊缩略图 + 大展台）或动画时钟未推进时在 {@code +=} 叠加中无限翻卷或残留闭眼状态。
      */
     private void resetMappedBonesToInitialSnapshot(SkeletonRigProfile rig) {
         for (String boneName : rig.getSlotMappings().values()) {
-            CoreGeoBone bone = this.getAnimationProcessor().getBone(boneName);
-            if (bone == null) {
-                continue;
-            }
-            BoneSnapshot init = bone.getInitialSnapshot();
-            if (init == null) {
-                continue;
-            }
-            bone.setPosX(init.getOffsetX());
-            bone.setPosY(init.getOffsetY());
-            bone.setPosZ(init.getOffsetZ());
-            bone.setRotX(init.getRotX());
-            bone.setRotY(init.getRotY());
-            bone.setRotZ(init.getRotZ());
+            this.resetSingleBoneToInitialSnapshot(boneName);
         }
+        this.resetSingleBoneToInitialSnapshot("LeftEyelid");
+        this.resetSingleBoneToInitialSnapshot("RightEyelid");
+        this.resetSingleBoneToInitialSnapshot("LeftEyebrow");
+        this.resetSingleBoneToInitialSnapshot("RightEyebrow");
+    }
+
+    private void resetSingleBoneToInitialSnapshot(String boneName) {
+        CoreGeoBone bone = this.getAnimationProcessor().getBone(boneName);
+        if (bone == null) {
+            return;
+        }
+        BoneSnapshot init = bone.getInitialSnapshot();
+        if (init == null) {
+            return;
+        }
+        bone.setPosX(init.getOffsetX());
+        bone.setPosY(init.getOffsetY());
+        bone.setPosZ(init.getOffsetZ());
+        bone.setRotX(init.getRotX());
+        bone.setRotY(init.getRotY());
+        bone.setRotZ(init.getRotZ());
+        bone.setScaleX(init.getScaleX());
+        bone.setScaleY(init.getScaleY());
+        bone.setScaleZ(init.getScaleZ());
     }
 
     /**

@@ -91,8 +91,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public static final String MODEL_DUMMY = "dummy";
     public static final String MODEL_ANIME = "anime";
+    public static final String MODEL_AILEEN_COAT = "aileen_coat";
+    public static final String MODEL_AILEEN_NOCOAT = "aileen_nocoat";
     public static final String DEFAULT_MODEL_PRESET = MODEL_DUMMY;
-    public static final String[] MODEL_PRESETS = {MODEL_DUMMY, MODEL_ANIME};
+    public static final String[] MODEL_PRESETS = {MODEL_DUMMY, MODEL_ANIME, MODEL_AILEEN_COAT, MODEL_AILEEN_NOCOAT};
 
     // 步伐模式：日常默认 AUTO（平缓中远距自动触发 B 类轻快直立跑），A 类压迫感大步跑仅由指令触发！
     public static final int PACE_AUTO = 0;
@@ -283,6 +285,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private GiantessObbCollisionManager.OccupancyInfo lastOccupancy = GiantessObbCollisionManager.OccupancyInfo.EMPTY;
     @Nullable
     private GiantessClientPoseSmoother clientPoseSmoother = null;
+    private boolean clientPreviewDummy = false;
     private boolean clientBodyYawInitialized = false;
 
     // 服务端状态机与导航目标
@@ -838,7 +841,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         String normalized = normalizeModelPreset(preset);
         this.entityData.set(DATA_MODEL_PRESET, normalized);
         if (GiantessModelCatalog.isBuiltin(normalized)) {
-            this.setRigProportions(GiantessRigProportions.STANDARD);
+            this.setRigProportions(GiantessModelCatalog.getRigProportions(normalized));
         }
     }
 
@@ -1217,6 +1220,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.clientPoseSmoother = new GiantessClientPoseSmoother();
         }
         return this.clientPoseSmoother;
+    }
+
+    public boolean isClientPreviewDummy() {
+        return this.clientPreviewDummy;
+    }
+
+    public void setClientPreviewDummy(boolean previewDummy) {
+        this.clientPreviewDummy = previewDummy;
     }
 
     @Nullable

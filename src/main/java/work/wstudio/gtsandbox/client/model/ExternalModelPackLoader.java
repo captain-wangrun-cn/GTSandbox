@@ -350,6 +350,7 @@ public final class ExternalModelPackLoader {
         );
         String baseDisplayName = getString(obj, "name", rawPackName);
         String author = getString(obj, "author", "外置模型包");
+        String license = readLicense(obj, "未声明");
         String description = getString(obj, "description", "来自 " + MODELS_RELATIVE_PATH + "/" + rawPackName);
         String style = getString(obj, "style", "anime");
         boolean softCloth = !"dummy".equalsIgnoreCase(style);
@@ -405,7 +406,7 @@ public final class ExternalModelPackLoader {
                 String fullModelId = GiantessModelCatalog.EXTERNAL_PREFIX + idSeg
                         + (texArr.size() > 1 ? ("/" + variantId) : "");
                 outSpecs.add(new ModelSpec(
-                        fullModelId, variantName, author, description,
+                        fullModelId, variantName, author, license, description,
                         geoPath, texPath, animPath, idleAnim,
                         softCloth, customPalette, alignment, boneOverrides,
                         rawPackName + " (model.json)",
@@ -423,7 +424,7 @@ public final class ExternalModelPackLoader {
             }
             String fullModelId = GiantessModelCatalog.EXTERNAL_PREFIX + idSeg;
             outSpecs.add(new ModelSpec(
-                    fullModelId, baseDisplayName, author, description,
+                    fullModelId, baseDisplayName, author, license, description,
                     geoPath, texPath, animPath, idleAnim,
                     softCloth, customPalette, alignment, boneOverrides,
                     rawPackName + " (model.json)",
@@ -455,6 +456,7 @@ public final class ExternalModelPackLoader {
             String baseDir = parentDirOf(manifestPath);
             String packName = getString(root, "pack_name", rawPackName);
             String author = readAuthors(root, "车万女仆模型包");
+            String license = readLicense(root, "未声明");
 
             if (!root.has("model_list") || !root.get("model_list").isJsonArray()) {
                 return;
@@ -520,6 +522,7 @@ public final class ExternalModelPackLoader {
                         fullId,
                         displayName,
                         author,
+                        license,
                         "兼容车万女仆模型包：" + packName,
                         geoPath,
                         texPath,
@@ -562,12 +565,14 @@ public final class ExternalModelPackLoader {
 
             String displayName = baseNameOf(rawPackName);
             String author = "开源 YSM 模型包";
+            String license = "未声明";
             String description = "兼容开源未加密 YSM 规范包";
 
             if (root.has("metadata") && root.get("metadata").isJsonObject()) {
                 JsonObject meta = root.getAsJsonObject("metadata");
                 displayName = getString(meta, "name", displayName);
                 author = readAuthors(meta, author);
+                license = readLicense(meta, license);
                 String tips = getString(meta, "tips", null);
                 if (tips != null) {
                     description = tips.replace('\n', ' ');
@@ -576,9 +581,11 @@ public final class ExternalModelPackLoader {
                 JsonObject props = root.getAsJsonObject("properties");
                 displayName = getString(props, "name", displayName);
                 author = readAuthors(props, author);
+                license = readLicense(props, license);
             } else {
                 displayName = getString(root, "name", displayName);
                 author = readAuthors(root, author);
+                license = readLicense(root, license);
             }
 
             String geoPath = null;
@@ -640,7 +647,7 @@ public final class ExternalModelPackLoader {
                 String varDisplay = texRefs.size() > 1 ? (displayName + " - " + texRef.label) : displayName;
 
                 outSpecs.add(new ModelSpec(
-                        fullId, varDisplay, author, description,
+                        fullId, varDisplay, author, license, description,
                         geoPath, texRef.path, null, null,
                         true, null, SkeletonBoneMapper.AlignmentOverride.DEFAULT, Map.of(),
                         rawPackName + " (ysm.json)",
@@ -684,7 +691,7 @@ public final class ExternalModelPackLoader {
                         + (usablePngs.size() > 1 ? ("/" + varSeg) : "");
                 String label = usablePngs.size() > 1 ? (packLabel + " - " + stem) : packLabel;
                 outSpecs.add(new ModelSpec(
-                        fullId, label, "外置模型包",
+                        fullId, label, "外置模型包", "未声明",
                         looksLikeYsmPack ? "自动识别未加密 YSM 扁平包 (main.json)" : "零配置自动识别 (.geo.json + .png)",
                         geoPath, texPath, defaultAnim, null,
                         true, null, SkeletonBoneMapper.AlignmentOverride.DEFAULT, Map.of(),
@@ -701,7 +708,7 @@ public final class ExternalModelPackLoader {
                 String geoSeg = GiantessModelCatalog.sanitizeIdSegment(geoStem, "geo_" + (i + 1));
                 String fullId = GiantessModelCatalog.EXTERNAL_PREFIX + packIdSeg + "/" + geoSeg;
                 outSpecs.add(new ModelSpec(
-                        fullId, packLabel + " - " + geoStem, "外置模型包", "零配置自动识别 (多几何包)",
+                        fullId, packLabel + " - " + geoStem, "外置模型包", "未声明", "零配置自动识别 (多几何包)",
                         geoPath, matchedTex, matchedAnim, null,
                         true, null, SkeletonBoneMapper.AlignmentOverride.DEFAULT, Map.of(),
                         rawPackName + " (自动识别)",
@@ -815,6 +822,7 @@ public final class ExternalModelPackLoader {
                 finalId,
                 spec.displayName,
                 spec.author,
+                spec.license,
                 spec.description,
                 true,
                 spec.softCloth,
@@ -1552,10 +1560,40 @@ public final class ExternalModelPackLoader {
     private record NamedTextureRef(String label, String path) {
     }
 
+    /**
+     * 解析模型包声明的协议字段（兼容字符串形式 {@code "MIT"} 与 YSM 对象形式 {@code {"type": "All Rights Reserved"}}）。
+     */
+    private static String readLicense(JsonObject obj, String fallback) {
+        if (obj == null) {
+            return fallback;
+        }
+        String[] keys = {"license", "pack_license"};
+        for (String key : keys) {
+            if (!obj.has(key)) {
+                continue;
+            }
+            JsonElement el = obj.get(key);
+            if (el.isJsonPrimitive()) {
+                String raw = el.getAsString().trim();
+                if (!raw.isEmpty()) {
+                    return raw;
+                }
+            } else if (el.isJsonObject()) {
+                JsonObject licObj = el.getAsJsonObject();
+                String type = getString(licObj, "type", getString(licObj, "name", null));
+                if (type != null && !type.isBlank()) {
+                    return type.trim();
+                }
+            }
+        }
+        return fallback;
+    }
+
     private record ModelSpec(
             String modelId,
             String displayName,
             String author,
+            String license,
             String description,
             String geoPath,
             String texturePath,

@@ -8,6 +8,7 @@ public record GiantessModelDescriptor(
         String modelId,
         String displayName,
         String author,
+        String license,
         String description,
         boolean external,
         boolean softClothStyle,
@@ -47,6 +48,28 @@ public record GiantessModelDescriptor(
                 0.82F, 0.90F, 0.98F,
                 0.96F, 0.86F, 0.80F,
                 0.94F, 0.96F, 0.99F,
+                true
+        );
+
+        /** 内置艾琳（白外套版）剪影色 */
+        public static final HorizonPalette AILEEN_COAT_DEFAULT = new HorizonPalette(
+                0.18F, 0.20F, 0.25F,
+                0.92F, 0.94F, 0.98F,
+                0.93F, 0.95F, 0.99F,
+                0.90F, 0.93F, 0.98F,
+                0.96F, 0.87F, 0.82F,
+                0.88F, 0.91F, 0.96F,
+                true
+        );
+
+        /** 内置艾琳（无外套战术版）剪影色 */
+        public static final HorizonPalette AILEEN_NOCOAT_DEFAULT = new HorizonPalette(
+                0.18F, 0.20F, 0.25F,
+                0.16F, 0.19F, 0.26F,
+                0.22F, 0.28F, 0.38F,
+                0.95F, 0.86F, 0.81F,
+                0.96F, 0.87F, 0.82F,
+                0.88F, 0.91F, 0.96F,
                 true
         );
     }

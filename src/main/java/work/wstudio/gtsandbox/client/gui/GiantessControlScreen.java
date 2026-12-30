@@ -20,8 +20,6 @@ import org.lwjgl.glfw.GLFW;
 import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.client.GiantessPointSelectController;
 import work.wstudio.gtsandbox.client.fx.GiantessCameraShakeHandler;
-import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
-import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
 import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
@@ -174,8 +172,6 @@ public class GiantessControlScreen extends Screen {
     @Nullable
     private TerminalButton quickModeButton;
     @Nullable
-    private TerminalButton modelSelectorButton;
-    @Nullable
     private TerminalButton soundSelectorButton;
     @Nullable
     private TerminalButton shakeSelectorButton;
@@ -268,8 +264,8 @@ public class GiantessControlScreen extends Screen {
             this.previewH = this.rightH;
             this.mainModelY = this.previewY + this.previewH;
         } else {
-            this.mainModelH = compact ? 52 : 58;
-            this.previewH = Math.max(92, this.rightH - this.mainModelH - (compact ? 5 : 7));
+            this.mainModelH = compact ? 36 : 40;
+            this.previewH = Math.max(96, this.rightH - this.mainModelH - (compact ? 5 : 7));
             this.mainModelY = this.previewY + this.previewH + (compact ? 5 : 7);
         }
 
@@ -404,7 +400,6 @@ public class GiantessControlScreen extends Screen {
         this.listPage = Mth.clamp(this.listPage, 0, this.getMaxPage());
 
         this.quickModeButton = null;
-        this.modelSelectorButton = null;
         this.soundSelectorButton = null;
         this.shakeSelectorButton = null;
         this.damageSelectorButton = null;
@@ -795,93 +790,66 @@ public class GiantessControlScreen extends Screen {
     }
 
     /**
-     * 主页左侧 3D 预览正下方的「模型外观」卡片（仅创造终端开放）。
+     * 主页左侧 3D 预览正下方的「模型外观」卡片（仅创造终端开放）：
+     * 点击主按钮打开独立角色模型库菜单，支持 3D 实时预览、动作演示与详细档案查看。
      */
     private void buildMainModelCard(@Nullable GiantessSummary selected) {
         if (this.mainModelH <= 0) {
             return;
         }
-        boolean hasSelection = selected != null;
         List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
         String currentModelId = selected != null
                 ? GiantessModelCatalog.normalizeModelId(selected.modelPreset())
                 : GiantessModelCatalog.DEFAULT_MODEL_ID;
-        int currentModelIdx = findModelIndex(allModels, currentModelId);
         GiantessModelDescriptor currentDesc = GiantessModelCatalog.findDescriptor(currentModelId);
 
         int padX = 4;
-        int gap = 2;
         int mInnerX = this.previewX + padX;
         int mInnerW = this.previewW - padX * 2;
-        int mHeader = this.mainModelH < 56 ? 14 : 15;
-        int mRowH = Math.max(15, Math.min(18, (this.mainModelH - mHeader - gap - 4) / 2));
+        int mHeader = this.mainModelH < 38 ? 14 : 15;
+        int mRowH = Math.max(16, Math.min(20, this.mainModelH - mHeader - 4));
         int mRow0Y = this.mainModelY + mHeader;
-        int mRow1Y = mRow0Y + mRowH + gap;
-
-        int navW = this.previewW < 106 ? 13 : 15;
-        int centerW = Math.max(32, mInnerW - navW * 2 - gap * 2);
-
-        TerminalButton prevModelBtn = TerminalButton.of(
-                mInnerX, mRow0Y, navW, mRowH,
-                SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
-                btn -> this.cycleSelectedModel(selected, -1),
-                TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("切换到上一个内置/外置模型"))
-        );
-        prevModelBtn.active = hasSelection && allModels.size() > 1;
-        this.addRenderableWidget(prevModelBtn);
 
         boolean isExternalModel = currentDesc != null && currentDesc.external();
-        String displayName = GiantessModelCatalog.getDisplayName(currentModelId);
-        Component centerLabel;
-        if (centerW >= 62) {
-            Component modelIcon = UiIcons.icon(
-                    isExternalModel ? UiIcons.EXTERNAL : UiIcons.MODEL,
-                    isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
-            int maxNameW = Math.max(14, centerW - this.font.width(modelIcon) - 10);
-            String clipped = this.font.plainSubstrByWidth(displayName, maxNameW);
-            centerLabel = Component.empty()
-                    .append(modelIcon)
-                    .append(SilverKeyIcons.text(" "))
-                    .append(SilverKeyIcons.text(clipped, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN));
-        } else {
-            String clipped = this.font.plainSubstrByWidth(displayName, Math.max(14, centerW - 6));
-            centerLabel = SilverKeyIcons.text(clipped, isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN);
-        }
-        TerminalButton selectorBtn = TerminalButton.of(
-                mInnerX + navW + gap, mRow0Y, centerW, mRowH,
-                centerLabel,
-                btn -> this.cycleSelectedModel(selected, 1),
+        String displayName = selected != null
+                ? GiantessModelCatalog.getDisplayName(currentModelId)
+                : "打开模型菜单";
+        String buttonText = selected != null
+                ? (mInnerW >= 96 ? ("模型库 · " + displayName) : displayName)
+                : "打开模型菜单";
+        Component menuLabel = this.buildModelMenuButtonLabel(
+                mInnerW, isExternalModel, buttonText);
+
+        TerminalButton openGalleryBtn = TerminalButton.of(
+                mInnerX, mRow0Y, mInnerW, mRowH,
+                menuLabel,
+                btn -> this.openModelGallery(selected),
                 isExternalModel ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION_ACTIVE,
                 Tooltip.create(buildModelTooltip(currentModelId, currentDesc, allModels.size()))
         );
-        selectorBtn.active = hasSelection && !allModels.isEmpty();
-        this.modelSelectorButton = selectorBtn;
-        this.addRenderableWidget(selectorBtn);
+        openGalleryBtn.active = !allModels.isEmpty();
+        this.addRenderableWidget(openGalleryBtn);
+    }
 
-        TerminalButton nextModelBtn = TerminalButton.of(
-                mInnerX + navW + gap + centerW + gap, mRow0Y,
-                mInnerW - navW - gap - centerW - gap, mRowH,
-                SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
-                btn -> this.cycleSelectedModel(selected, 1),
-                TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("切换到下一个内置/外置模型"))
-        );
-        nextModelBtn.active = hasSelection && allModels.size() > 1;
-        this.addRenderableWidget(nextModelBtn);
-
-        String reloadText = mInnerW >= 92 ? "重载外置模型包" : "重载模型包";
-        this.addRenderableWidget(TerminalButton.of(
-                mInnerX, mRow1Y, mInnerW, mRowH,
-                UiIcons.buttonLabel(this.font, mInnerW, UiIcons.REFRESH, ChatFormatting.YELLOW,
-                        reloadText, ChatFormatting.YELLOW),
-                btn -> this.reloadExternalModelPacks(),
-                TerminalButton.Variant.ACCENT_GOLD,
-                Tooltip.create(Component.literal(
-                        "无重启热重载 data/gtsandbox/models/ 外置模型包\n当前模型序号："
-                                + (currentModelIdx >= 0 ? (currentModelIdx + 1) + "/" + allModels.size() : "未安装")
-                                + " · 外置模型数：" + GiantessModelCatalog.getExternalModelCount()))
-        ));
+    private Component buildModelMenuButtonLabel(int buttonWidth, boolean isExternalModel, String text) {
+        ChatFormatting color = isExternalModel ? ChatFormatting.AQUA : ChatFormatting.GREEN;
+        Component icon = UiIcons.icon(isExternalModel ? UiIcons.EXTERNAL : UiIcons.MODEL, color);
+        String tail = " ›";
+        int iconW = this.font.width(icon) + this.font.width(" ");
+        int tailW = this.font.width(tail);
+        if (buttonWidth >= 72) {
+            int maxTextW = Math.max(18, buttonWidth - iconW - tailW - 8);
+            String clipped = this.font.width(text) <= maxTextW
+                    ? text
+                    : this.font.plainSubstrByWidth(text, Math.max(8, maxTextW - this.font.width("…"))) + "…";
+            return Component.empty()
+                    .append(icon)
+                    .append(SilverKeyIcons.text(" "))
+                    .append(SilverKeyIcons.text(clipped, color))
+                    .append(SilverKeyIcons.text(tail, ChatFormatting.GRAY));
+        }
+        String clipped = this.font.plainSubstrByWidth(text, Math.max(14, buttonWidth - 6));
+        return SilverKeyIcons.text(clipped, color);
     }
 
     // ==================== 4. 数值页（集中收纳体型、声音、震感与踩踏伤害倍率） ====================
@@ -1631,15 +1599,6 @@ public class GiantessControlScreen extends Screen {
         return String.format(Locale.ROOT, "%.2fx", hundredths / 100.0F);
     }
 
-    private static int findModelIndex(List<GiantessModelDescriptor> allModels, String modelId) {
-        for (int i = 0; i < allModels.size(); i++) {
-            if (allModels.get(i).modelId().equals(modelId)) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
     private static Component buildModelTooltip(
             String modelId,
             @Nullable GiantessModelDescriptor desc,
@@ -1647,9 +1606,8 @@ public class GiantessControlScreen extends Screen {
     ) {
         Component clickHint = Component.empty()
                 .append(SilverKeyIcons.mouseLeft())
-                .append(SilverKeyIcons.text(" 下一个 · ", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.text(String.format(" 上一个（共 %d 个可用）", totalModels), ChatFormatting.GRAY));
+                .append(SilverKeyIcons.text(String.format(" 打开角色模型库（共 %d 个可用 · 支持 3D 预览与演示动画）", totalModels),
+                        ChatFormatting.AQUA));
         if (desc == null) {
             return Component.literal(String.format(
                     "模型 ID：%s\n§c当前客户端未安装该外置模型包（渲染已自动回退内置精模）\n", modelId))
@@ -1666,33 +1624,22 @@ public class GiantessControlScreen extends Screen {
         )).append(clickHint);
     }
 
-    private void cycleSelectedModel(@Nullable GiantessSummary selected, int delta) {
-        if (selected == null) {
+    private void openModelGallery(@Nullable GiantessSummary selected) {
+        if (this.minecraft == null) {
             return;
         }
-        List<GiantessModelDescriptor> allModels = GiantessModelCatalog.getAllModels();
-        if (allModels.isEmpty()) {
-            return;
-        }
-        String currentId = GiantessModelCatalog.normalizeModelId(selected.modelPreset());
-        int idx = findModelIndex(allModels, currentId);
-        int nextIdx = idx < 0 ? 0 : Math.floorMod(idx + delta, allModels.size());
-        String nextModelId = allModels.get(nextIdx).modelId();
-        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SGiantessSetModelPacket(
-                selected.uuid(), nextModelId, GiantessModelCatalog.getRigProportions(nextModelId), true));
+        UUID uuid = selected != null ? selected.uuid() : null;
+        String label = selected != null ? selected.label() : "仅预览";
+        String currentId = selected != null ? selected.modelPreset() : GiantessModelCatalog.DEFAULT_MODEL_ID;
+        this.minecraft.setScreen(new GiantessModelGalleryScreen(this, uuid, label, currentId));
     }
 
-    private void reloadExternalModelPacks() {
-        ExternalModelPackLoader.LoadReport report = ExternalModelRegistry.getInstance().reloadNow();
-        if (this.minecraft != null && this.minecraft.player != null) {
-            String msg = String.format("§a[模型包热重载] 已扫描 %d 个包，成功加载 %d 个外置模型",
-                    report.scannedPackCount(), report.entries().size());
-            if (report.skippedEncryptedCount() > 0) {
-                msg += String.format(" §7(跳过 %d 个加密 .ysm)", report.skippedEncryptedCount());
-            }
-            this.minecraft.player.displayClientMessage(Component.literal(msg), true);
-        }
-        this.rebuildWidgets();
+    /**
+     * 当玩家在 {@link GiantessModelGalleryScreen} 中应用新模型时，主动向服务端拉取最新摘要以同步终端显示。
+     */
+    void onExternalModelSelectionApplied(UUID targetUuid, String appliedModelId) {
+        this.selectedUuid = targetUuid;
+        this.requestRefresh();
     }
 
     private void requestRefresh() {
@@ -1769,10 +1716,6 @@ public class GiantessControlScreen extends Screen {
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             if (this.quickModeButton != null && this.quickModeButton.isMouseOver(mouseX, mouseY)) {
                 this.cycleQuickMode(-1);
-                return true;
-            }
-            if (this.modelSelectorButton != null && this.modelSelectorButton.isMouseOver(mouseX, mouseY)) {
-                this.cycleSelectedModel(this.getSelectedSummary(), -1);
                 return true;
             }
             if (this.soundSelectorButton != null && this.soundSelectorButton.isMouseOver(mouseX, mouseY)) {

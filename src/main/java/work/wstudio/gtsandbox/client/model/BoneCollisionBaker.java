@@ -37,28 +37,34 @@ import java.util.Map;
  */
 public final class BoneCollisionBaker {
 
-    private static final float MIN_THICKNESS_PX = 0.28F;
-    private static final float MIN_VOLUME_PX3 = 2.2F;
+    // 合并前仅过滤纯纸片级 2D 贴片（避免把高精体素模型的手套、鞋底、高跟、外衣切片在聚类前误删）
+    private static final float PRE_MERGE_MIN_THICKNESS_PX = 0.14F;
+    private static final float PRE_MERGE_MIN_VOLUME_PX3 = 0.10F;
+    // 聚类合并完成后再过滤依然孤立的微小饰品/纽扣
+    private static final float POST_MERGE_MIN_VOLUME_PX3 = 1.0F;
     private static final float AXIS_SNAP_COS = 0.9994F;      // 仅 ~2° 内吸附为规范正交轴，严格保留裙摆/衣袖真实倾角！
-    private static final float MERGE_ALIGN_COS = 0.990F;     // 仅 ~8° 内同朝向面板允许合并，严禁前后/左右裙片跨空合并成大砖块！
+    private static final float STRICT_ALIGN_COS = 0.985F;    // Pass 1：~10° 内同朝向切片允许合并（兼容圆角倒角切片）
+    private static final float RELAXED_ALIGN_COS = 0.920F;   // Pass 2：~23° 内相切曲面切片允许顺弧合并（如胸/臀渐变斜片）
     private static final float STRICT_MAX_GAP_PX = 0.55F;
     private static final float STRICT_MAX_WASTE = 0.18F;
     private static final float RELAXED_MAX_GAP_PX = 1.05F;
-    private static final float RELAXED_MAX_WASTE = 0.28F;    // 硬上限：合并盒真实空体积占比绝不超过 28%，彻底消灭级联虚胖！
+    private static final float RELAXED_MAX_WASTE = 0.28F;
+    private static final float BUDGET_MAX_GAP_PX = 1.65F;
+    private static final float BUDGET_MAX_WASTE = 0.38F;     // 硬上限：绝不生成鼓出空气砖，超预算时宁紧勿胖
 
-    /** 每根核心驱动骨骼的局部 OBB 数量预算（重点给足骨盆裙摆与躯干外衣名额，总计 <= 64） */
+    /** 每根核心驱动骨骼的局部 OBB 数量预算（总和 69 <= 96，给足曲面胸臀/外套/靴子/手套精细分块名额） */
     private static final int[] PER_BONE_BUDGET = {
-            10, // 0: PELVIS（腰臀与锥形多片倾斜裙摆）
-            12, // 1: TORSO（胸腹/领口/多层外衣/挂躯干裙摆）
+            10, // 0: PELVIS（腰臀曲面与多片倾斜裙摆）
+            20, // 1: TORSO（躯干/对称曲面胸部/领口/多层外衣/挂躯干衣摆）
             1,  // 2: HEAD（头颅与主发块合并为单一实心无缝头顶平台，杜绝发片夹缝卡人！）
             4,  // 3: LEFT_ARM_UPPER（上臂 + 宽袖口/肩饰）
-            4,  // 4: LEFT_ARM_LOWER（前臂 + 宽和服袖）
+            5,  // 4: LEFT_ARM_LOWER（前臂 + 宽袖口 + 精细手套/手掌）
             4,  // 5: RIGHT_ARM_UPPER
-            4,  // 6: RIGHT_ARM_LOWER
-            3,  // 7: LEFT_LEG_UPPER
-            4,  // 8: LEFT_LEG_LOWER（小腿 + 独立鞋掌/鞋尖）
-            3,  // 9: RIGHT_LEG_UPPER
-            4   // 10: RIGHT_LEG_LOWER（小腿 + 独立鞋掌/鞋尖）
+            5,  // 6: RIGHT_ARM_LOWER
+            4,  // 7: LEFT_LEG_UPPER
+            6,  // 8: LEFT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
+            4,  // 9: RIGHT_LEG_UPPER
+            6   // 10: RIGHT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
     };
 
     private BoneCollisionBaker() {
@@ -328,9 +334,9 @@ public final class BoneCollisionBaker {
         if (obb == null) {
             return null;
         }
-        // 过滤纸片级 2D 贴片与极小纽扣/饰品
+        // 合并前仅过滤纯纸片级 2D 贴片，保留高精体素模型的鞋底/高跟/手套/外衣切片参与聚类
         float minSide = Math.min(obb.hx, Math.min(obb.hy, obb.hz)) * 2.0F;
-        if (minSide < MIN_THICKNESS_PX || obb.volume() < MIN_VOLUME_PX3) {
+        if (minSide < PRE_MERGE_MIN_THICKNESS_PX || obb.volume() < PRE_MERGE_MIN_VOLUME_PX3) {
             return null;
         }
         return obb;
@@ -467,20 +473,49 @@ public final class BoneCollisionBaker {
     }
 
     /**
-     * 仿 UE Auto Convex / Multi-Box 贪心聚类：先在严格低空浪费阈值下合并相邻同向方块，再收敛至单骨预算。
+     * 仿 UE Auto Convex / Multi-Box 贪心聚类：
+     * <ol>
+     *   <li>Pass 1：严格低浪费同向合并，把高精模型的密集圆角切片无缝聚成完整手掌/靴底/外衣块；</li>
+     *   <li>Pass 2：适度放宽容差继续收敛相邻同向轮廓；</li>
+     *   <li>过滤合并后仍孤立存在的微小装饰（体积 &lt; 1.0 px³），保证至少保留 1 块主体；</li>
+     *   <li>Pass 3：若仍超单骨预算，按最小新增空体积定向合并相邻块，避免粗暴截断丢掉手掌或靴底。</li>
+     * </ol>
      */
     private static List<LocalObb> clusterAndSimplify(List<LocalObb> input, int budget) {
         List<LocalObb> boxes = new ArrayList<>(input);
 
         // Pass 1：严格低浪费合并（不跨越空气、不拉胖异形轮廓）
-        mergeLoop(boxes, STRICT_MAX_GAP_PX, STRICT_MAX_WASTE, 1);
+        mergeLoop(boxes, STRICT_MAX_GAP_PX, STRICT_MAX_WASTE, STRICT_ALIGN_COS, 1, false);
 
-        // Pass 2：若仍超出单骨预算，适度放宽合并容差继续收敛
+        // Pass 2：适度放宽容差继续收敛相邻切片
         if (boxes.size() > budget) {
-            mergeLoop(boxes, RELAXED_MAX_GAP_PX, RELAXED_MAX_WASTE, budget);
+            mergeLoop(boxes, RELAXED_MAX_GAP_PX, RELAXED_MAX_WASTE, RELAXED_ALIGN_COS, budget, false);
         }
 
-        // Pass 3：兜底按体积降序保留主轮廓盒（丢弃零碎微装饰）
+        // 合并后过滤真正孤立的微小饰品/纽扣（若全小则保底留最大块）
+        if (boxes.size() > 1) {
+            List<LocalObb> filtered = new ArrayList<>(boxes.size());
+            LocalObb largest = boxes.get(0);
+            for (LocalObb box : boxes) {
+                if (box.volume() > largest.volume()) {
+                    largest = box;
+                }
+                if (box.volume() >= POST_MERGE_MIN_VOLUME_PX3) {
+                    filtered.add(box);
+                }
+            }
+            if (filtered.isEmpty()) {
+                filtered.add(largest);
+            }
+            boxes = filtered;
+        }
+
+        // Pass 3：超出预算时仅在严格低空气浪费（<= 38%）前提下收敛相邻轮廓，并用最优参考基杜绝歪斜空气砖
+        if (boxes.size() > budget) {
+            mergeLoop(boxes, BUDGET_MAX_GAP_PX, BUDGET_MAX_WASTE, 0.0F, budget, true);
+        }
+
+        // 兜底：若仍超出预算，按体积降序保留主轮廓盒
         if (boxes.size() > budget) {
             boxes.sort(Comparator.comparingDouble(LocalObb::volume).reversed());
             return new ArrayList<>(boxes.subList(0, budget));
@@ -488,7 +523,14 @@ public final class BoneCollisionBaker {
         return boxes;
     }
 
-    private static void mergeLoop(List<LocalObb> boxes, float maxGapPx, float maxWasteRatio, int minCount) {
+    private static void mergeLoop(
+            List<LocalObb> boxes,
+            float maxGapPx,
+            float maxWasteRatio,
+            float minAlignCos,
+            int minCount,
+            boolean ignoreOrientation
+    ) {
         while (boxes.size() > minCount) {
             int bestI = -1;
             int bestJ = -1;
@@ -499,7 +541,7 @@ public final class BoneCollisionBaker {
                 LocalObb a = boxes.get(i);
                 for (int j = i + 1; j < boxes.size(); j++) {
                     LocalObb b = boxes.get(j);
-                    if (!areOrientationsCompatible(a, b)) {
+                    if (!ignoreOrientation && !areOrientationsCompatible(a, b, minAlignCos)) {
                         continue;
                     }
                     MergeCandidate cand = evaluateMerge(a, b, maxGapPx, maxWasteRatio);
@@ -525,27 +567,60 @@ public final class BoneCollisionBaker {
 
     @Nullable
     private static MergeCandidate evaluateMerge(LocalObb a, LocalObb b, float maxGapPx, float maxWasteRatio) {
-        // 以体积较大者的正交基作为合并参考坐标系
+        // 同时评估「主参考块局部基」「次块局部基」与「正交规范基」，取包围盒最紧凑者，
+        // 彻底避免不同倾角的曲面斜片强行沿单一斜轴合并时鼓出巨大的歪斜空气尖角！
         LocalObb ref = a.volume() >= b.volume() ? a : b;
         LocalObb other = (ref == a) ? b : a;
 
-        // 分别投影 ref 与 other 的 8 个顶点到 ref 的局部轴，精确检测间距与重叠体积
-        float[] rBounds = projectBounds(ref, ref.axX, ref.axY, ref.axZ);
-        float[] oBounds = projectBounds(other, ref.axX, ref.axY, ref.axZ);
+        MergeCandidate best = evaluateMergeOnBasis(
+                a, b, ref.axX, ref.axY, ref.axZ, ref.axisAligned, maxGapPx, maxWasteRatio);
 
-        float gapX = Math.max(0.0F, Math.max(rBounds[0] - oBounds[1], oBounds[0] - rBounds[1]));
-        float gapY = Math.max(0.0F, Math.max(rBounds[2] - oBounds[3], oBounds[2] - rBounds[3]));
-        float gapZ = Math.max(0.0F, Math.max(rBounds[4] - oBounds[5], oBounds[4] - rBounds[5]));
+        if (!other.axisAligned) {
+            MergeCandidate alt = evaluateMergeOnBasis(
+                    a, b, other.axX, other.axY, other.axZ, false, maxGapPx, maxWasteRatio);
+            if (alt != null && (best == null || alt.merged.volume() < best.merged.volume() * 0.98F)) {
+                best = alt;
+            }
+        }
+        if (!ref.axisAligned) {
+            Vector3f cx = new Vector3f(1.0F, 0.0F, 0.0F);
+            Vector3f cy = new Vector3f(0.0F, 1.0F, 0.0F);
+            Vector3f cz = new Vector3f(0.0F, 0.0F, 1.0F);
+            MergeCandidate ortho = evaluateMergeOnBasis(a, b, cx, cy, cz, true, maxGapPx, maxWasteRatio);
+            if (ortho != null && (best == null || ortho.merged.volume() < best.merged.volume() * 0.96F)) {
+                best = ortho;
+            }
+        }
+        return best;
+    }
+
+    @Nullable
+    private static MergeCandidate evaluateMergeOnBasis(
+            LocalObb a,
+            LocalObb b,
+            Vector3f axX,
+            Vector3f axY,
+            Vector3f axZ,
+            boolean axisAligned,
+            float maxGapPx,
+            float maxWasteRatio
+    ) {
+        float[] aBounds = projectBounds(a, axX, axY, axZ);
+        float[] bBounds = projectBounds(b, axX, axY, axZ);
+
+        float gapX = Math.max(0.0F, Math.max(aBounds[0] - bBounds[1], bBounds[0] - aBounds[1]));
+        float gapY = Math.max(0.0F, Math.max(aBounds[2] - bBounds[3], bBounds[2] - aBounds[3]));
+        float gapZ = Math.max(0.0F, Math.max(aBounds[4] - bBounds[5], bBounds[4] - aBounds[5]));
         if (gapX > maxGapPx || gapY > maxGapPx || gapZ > maxGapPx) {
             return null;
         }
 
-        float minX = Math.min(rBounds[0], oBounds[0]);
-        float maxX = Math.max(rBounds[1], oBounds[1]);
-        float minY = Math.min(rBounds[2], oBounds[2]);
-        float maxY = Math.max(rBounds[3], oBounds[3]);
-        float minZ = Math.min(rBounds[4], oBounds[4]);
-        float maxZ = Math.max(rBounds[5], oBounds[5]);
+        float minX = Math.min(aBounds[0], bBounds[0]);
+        float maxX = Math.max(aBounds[1], bBounds[1]);
+        float minY = Math.min(aBounds[2], bBounds[2]);
+        float maxY = Math.max(aBounds[3], bBounds[3]);
+        float minZ = Math.min(aBounds[4], bBounds[4]);
+        float maxZ = Math.max(aBounds[5], bBounds[5]);
 
         float mHx = (maxX - minX) * 0.5F;
         float mHy = (maxY - minY) * 0.5F;
@@ -555,9 +630,9 @@ public final class BoneCollisionBaker {
             return null;
         }
 
-        float ovX = Math.max(0.0F, Math.min(rBounds[1], oBounds[1]) - Math.max(rBounds[0], oBounds[0]));
-        float ovY = Math.max(0.0F, Math.min(rBounds[3], oBounds[3]) - Math.max(rBounds[2], oBounds[2]));
-        float ovZ = Math.max(0.0F, Math.min(rBounds[5], oBounds[5]) - Math.max(rBounds[4], oBounds[4]));
+        float ovX = Math.max(0.0F, Math.min(aBounds[1], bBounds[1]) - Math.max(aBounds[0], bBounds[0]));
+        float ovY = Math.max(0.0F, Math.min(aBounds[3], bBounds[3]) - Math.max(aBounds[2], bBounds[2]));
+        float ovZ = Math.max(0.0F, Math.min(aBounds[5], bBounds[5]) - Math.max(aBounds[4], bBounds[4]));
         float overlapVol = ovX * ovY * ovZ;
 
         // 关键：使用累计真实原始方块实体体积 solidVolume 计算空体积浪费率，彻底杜绝多次合并级联虚胖成巨型空气砖！
@@ -568,13 +643,13 @@ public final class BoneCollisionBaker {
         }
 
         Vector3f center = new Vector3f()
-                .fma((minX + maxX) * 0.5F, ref.axX)
-                .fma((minY + maxY) * 0.5F, ref.axY)
-                .fma((minZ + maxZ) * 0.5F, ref.axZ);
+                .fma((minX + maxX) * 0.5F, axX)
+                .fma((minY + maxY) * 0.5F, axY)
+                .fma((minZ + maxZ) * 0.5F, axZ);
         LocalObb merged = new LocalObb(
                 center, mHx, mHy, mHz,
-                new Vector3f(ref.axX), new Vector3f(ref.axY), new Vector3f(ref.axZ),
-                ref.axisAligned,
+                new Vector3f(axX), new Vector3f(axY), new Vector3f(axZ),
+                axisAligned,
                 combinedSolidVol
         );
         float gapPenalty = (gapX + gapY + gapZ) * 0.18F;
@@ -616,16 +691,14 @@ public final class BoneCollisionBaker {
         return new float[]{minX, maxX, minY, maxY, minZ, maxZ};
     }
 
-    private static boolean areOrientationsCompatible(LocalObb a, LocalObb b) {
+    private static boolean areOrientationsCompatible(LocalObb a, LocalObb b, float minAlignCos) {
         if (a.axisAligned && b.axisAligned) {
             return true;
         }
-        if (a.axisAligned != b.axisAligned) {
-            return false;
-        }
-        return maxAbsDotWithBasis(a.axX, b) >= MERGE_ALIGN_COS
-                && maxAbsDotWithBasis(a.axY, b) >= MERGE_ALIGN_COS
-                && maxAbsDotWithBasis(a.axZ, b) >= MERGE_ALIGN_COS;
+        // 允许带微倾角（如 ±3°~±10° 圆角切片）的非正交块合并入正交主干，统一以大体积块为基轴
+        return maxAbsDotWithBasis(a.axX, b) >= minAlignCos
+                && maxAbsDotWithBasis(a.axY, b) >= minAlignCos
+                && maxAbsDotWithBasis(a.axZ, b) >= minAlignCos;
     }
 
     private static float maxAbsDotWithBasis(Vector3f v, LocalObb b) {
