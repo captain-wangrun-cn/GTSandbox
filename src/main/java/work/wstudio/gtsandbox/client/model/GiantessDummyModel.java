@@ -15,6 +15,7 @@ import software.bernie.geckolib.model.GeoModel;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.entity.GiantessClientPoseSmoother;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessKinematics;
 import work.wstudio.gtsandbox.model.GiantessBoneSlot;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
@@ -317,6 +318,24 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         }
         if (rightLegLower != null) {
             setBoneRotationDeg(rightLegLower, rLegLowX, 0.0F, 0.0F, false);
+        }
+
+        // 3.2 踝关节水平贴地补偿（仅当模型存在独立脚掌子骨且嵌套于小腿下时启用；无独立脚骨的内置模型安全跳过）
+        CoreGeoBone leftFoot = this.getSlotBone(rig, GiantessBoneSlot.LEFT_FOOT);
+        if (leftFoot != null && leftLegLower != null && rig.isLeftFootParentedToLegLower()) {
+            float lGroundW = s.get(GiantessClientPoseSmoother.CH_L_FOOT_GROUND_W);
+            float lSwingPitch = s.get(GiantessClientPoseSmoother.CH_L_FOOT_SWING_PITCH);
+            GiantessKinematics.FootAnkleResult leftAnkle = GiantessKinematics.computeAnkleCompensation(
+                    lLegX, lLegY, lLegZ, lLegLowX, lGroundW, lSwingPitch);
+            setBoneRotationDeg(leftFoot, leftAnkle.rotXDeg(), 0.0F, leftAnkle.rotZDeg(), preserveRestPose);
+        }
+        CoreGeoBone rightFoot = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_FOOT);
+        if (rightFoot != null && rightLegLower != null && rig.isRightFootParentedToLegLower()) {
+            float rGroundW = s.get(GiantessClientPoseSmoother.CH_R_FOOT_GROUND_W);
+            float rSwingPitch = s.get(GiantessClientPoseSmoother.CH_R_FOOT_SWING_PITCH);
+            GiantessKinematics.FootAnkleResult rightAnkle = GiantessKinematics.computeAnkleCompensation(
+                    rLegX, rLegY, rLegZ, rLegLowX, rGroundW, rSwingPitch);
+            setBoneRotationDeg(rightFoot, rightAnkle.rotXDeg(), 0.0F, rightAnkle.rotZDeg(), preserveRestPose);
         }
 
         // 3.5 分片百褶裙：满帧大腿顶起防穿模 + 轻柔空气次级微摆（始终基于 getInitialSnapshot 绝对赋值，绝不累加飞舞！）

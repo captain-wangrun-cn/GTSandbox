@@ -27,6 +27,10 @@ public enum GiantessBoneSlot {
     RIGHT_LEG_UPPER("right_leg_upper", "右大腿", true),
     RIGHT_LEG_LOWER("right_leg_lower", "右小腿", true),
 
+    // ==================== 可选脚掌接地补偿槽位（2，兼容外置带脚骨精模与未来内置模型） ====================
+    LEFT_FOOT("left_foot", "左脚掌", false),
+    RIGHT_FOOT("right_foot", "右脚掌", false),
+
     // ==================== 可选次级物理槽位（11） ====================
     EYELIDS("eyelids", "眼睑", false),
     SKIRT_FRONT("skirt_front", "前裙摆", false),

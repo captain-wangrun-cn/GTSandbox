@@ -39,6 +39,13 @@ public final class GiantessKinematics {
     }
 
     /**
+     * 踝关节水平贴地补偿结果（相对小腿子骨骼的局部 X/Z 旋转角，角度制）。
+     */
+    public record FootAnkleResult(float rotXDeg, float rotZDeg) {
+        public static final FootAnkleResult ZERO = new FootAnkleResult(0.0F, 0.0F);
+    }
+
+    /**
      * 双段肢体正向运动学结果：提供上段起止点与下段起止点，用于沿骨骼多段采样细化碰撞箱。
      */
     public record LimbChainPx(Vec3 pivotPx, Vec3 midJointPx, Vec3 endPosPx) {
@@ -158,8 +165,10 @@ public final class GiantessKinematics {
         double ty = targetPx.y;
         double tz = targetPx.z;
 
-        // 若目标落在躯干胸腔圆柱内部（|x| < 4.5, z ∈ [-2.6, 2.8], y ∈ [10, 25]），推到胸前或本侧肩外侧
-        if (Math.abs(tx) < 4.4D && tz > -2.6D && tz < 2.8D && ty > 10.0D && ty < 25.0D) {
+        // 若目标落在躯干胸腔圆柱内部（随肩部实际高度动态缩放，兼容深蹲低俯抓取），推到胸前或本侧肩外侧
+        double chestTopY = shoulderPx.y + 2.0D;
+        double chestBottomY = Math.max(1.5D, shoulderPx.y - 11.5D);
+        if (Math.abs(tx) < 4.4D && tz > -2.6D && tz < 2.8D && ty > chestBottomY && ty < chestTopY) {
             if (tz <= 0.5D) {
                 tz = -2.8D;
             } else {
@@ -188,7 +197,7 @@ public final class GiantessKinematics {
         double dist = Mth.clamp(rawDist, minReach, maxReach);
 
         // 2. 肩关节解剖学水平偏航限位（rotY > 0 向右侧 -X 转，rotY < 0 向左侧 +X 转）
-        // 右臂向外最多 +68°、跨胸向内最多 -42°；左臂完全镜像（向外 -68°、向内 +42°）
+        // 在胸前抓物时适当放宽跨胸内收偏航至 50°，确保大体型俯身也能轻松触及正中地面目标
         double horizDist = Math.hypot(diff.x, diff.z);
         float upperRotYDeg = 0.0F;
         if (horizDist > 1.0E-3D) {
@@ -197,9 +206,10 @@ public final class GiantessKinematics {
             if (Math.abs(rawRotY) > 115.0F) {
                 rawRotY = isLeftArm ? -32.0F : 32.0F;
             }
+            float maxCrossInward = (tz < -2.4D) ? 64.0F : 42.0F;
             upperRotYDeg = isLeftArm
-                    ? Mth.clamp(rawRotY, -68.0F, 42.0F)
-                    : Mth.clamp(rawRotY, -42.0F, 68.0F);
+                    ? Mth.clamp(rawRotY, -68.0F, maxCrossInward)
+                    : Mth.clamp(rawRotY, -maxCrossInward, 68.0F);
         }
 
         double forwardProj = -diff.x * Mth.sin(upperRotYDeg * Mth.DEG_TO_RAD)
@@ -215,11 +225,11 @@ public final class GiantessKinematics {
                 / (2.0D * upperLen * lowerLen), -1.0D, 1.0D);
         float elbowBendDeg = 180.0F - (float) Math.toDegrees(Math.acos(cosBeta));
 
-        // 3. 肩关节解剖学俯仰限位：后伸不超过 -48°（跨胸内收时严禁后伸穿胸），前举不超过 +158°
+        // 3. 肩关节解剖学俯仰限位：后伸不超过 -48°（跨胸内收时严禁后伸穿胸），前举放宽至 +162° 以贴合大角度俯身伸手
         boolean crossingInward = isLeftArm ? (upperRotYDeg > 14.0F) : (upperRotYDeg < -14.0F);
         float minPitchDeg = crossingInward ? -8.0F : -48.0F;
-        float upperRotXDeg = Mth.clamp(baseAngleDeg - alphaDeg, minPitchDeg, 158.0F);
-        float lowerRotXDeg = Mth.clamp(elbowBendDeg, 4.0F, 142.0F);
+        float upperRotXDeg = Mth.clamp(baseAngleDeg - alphaDeg, minPitchDeg, 162.0F);
+        float lowerRotXDeg = Mth.clamp(elbowBendDeg, 2.0F, 142.0F);
 
         return new ArmIKResult(upperRotXDeg, upperRotYDeg, lowerRotXDeg);
     }
@@ -255,13 +265,14 @@ public final class GiantessKinematics {
         Vec3 planeDiff = rotateY(rotateZGeo(diff, -upperRotZDeg), -upperRotYDeg);
         double forward = -planeDiff.z;
         // 解剖学安全护栏：脚部绝不允许被地形拉扯到高于胯部（防止深坑卡滞时双腿向上畸形折叠进胸腔）
-        double down = Math.max(2.2D, -planeDiff.y);
+        // 下限适度放宽至 1.8px，支撑大体型深屈膝俯身抓人时不提前截断锁死
+        double down = Math.max(1.8D, -planeDiff.y);
         double planeDist = Math.hypot(forward, down);
         if (planeDist < 1.0E-4D) {
             return new LegIKResult(0.0F, upperRotYDeg, upperRotZDeg, 0.0F);
         }
 
-        double minReach = Math.max(Math.abs(upperLen - lowerLen) + 1.4D, 2.6D);
+        double minReach = Math.max(Math.abs(upperLen - lowerLen) + 0.9D, 2.35D);
         double maxReach = upperLen + lowerLen - 0.03D;
         double dist = Mth.clamp(planeDist, minReach, maxReach);
 
@@ -276,7 +287,7 @@ public final class GiantessKinematics {
         float kneeBendDeg = 180.0F - (float) Math.toDegrees(Math.acos(cosBeta));
 
         float upperRotXDeg = Mth.clamp(baseAngleDeg + alphaDeg, -75.0F, 138.0F);
-        float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -148.0F, 0.0F);
+        float lowerRotXDeg = Mth.clamp(-kneeBendDeg, -152.0F, 0.0F);
 
         return new LegIKResult(upperRotXDeg, upperRotYDeg, upperRotZDeg, lowerRotXDeg);
     }
@@ -287,10 +298,47 @@ public final class GiantessKinematics {
     }
 
     /**
-     * 上肢简易避障（抬升距离随体型 scale 自动缩放）。
+     * 精确计算踝关节水平贴地补偿（严格对齐 GeckoLib R_z * R_y * R_x 骨骼层级）：
+     * <ul>
+     *   <li>{@code groundWeight = 1.0}：将模型地面法线 {@code (0, 1, 0)} 精确逆旋回小腿局部空间，
+     *       求解脚掌局部 {@code (rotX, rotZ)} 使脚底板 100% 平行紧贴水平地面（含任意屈膝、外展与髋部偏航）；</li>
+     *   <li>{@code groundWeight = 0.0}：释放踝关节回 {@code swingPitchDeg}（迈步抬脚微垂、悬崖荡脚、趴姿/猫睡放松）。</li>
+     * </ul>
+     */
+    public static FootAnkleResult computeAnkleCompensation(
+            float legUpXDeg, float legUpYDeg, float legUpZDeg, float legLowXDeg,
+            float groundWeight, float swingPitchDeg
+    ) {
+        float w = Mth.clamp(groundWeight, 0.0F, 1.0F);
+        float compPitch = 0.0F;
+        float compRoll = 0.0F;
+        if (w > 1.0E-3F) {
+            float shinPitch = legUpXDeg + legLowXDeg;
+            Vec3 up1 = rotateZGeo(new Vec3(0.0D, 1.0D, 0.0D), -legUpZDeg);
+            Vec3 up2 = rotateY(up1, -legUpYDeg);
+            Vec3 upInShin = rotateX(up2, -shinPitch);
+            compPitch = (float) Math.toDegrees(Math.asin(Mth.clamp(upInShin.z, -1.0D, 1.0D)));
+            compRoll = (float) Math.toDegrees(Math.atan2(upInShin.x, upInShin.y));
+        }
+        float targetX = Mth.clamp(compPitch * w + swingPitchDeg * (1.0F - w), -42.0F, 45.0F);
+        float targetZ = Mth.clamp(compRoll * w, -22.0F, 22.0F);
+        return new FootAnkleResult(targetX, targetZ);
+    }
+
+    /**
+     * 上肢路径避障（严格保护地面贴近目标）：
+     * <ul>
+     *   <li>仅在中途确实隔着实心墙面/山岩时施加有上限的平滑越障抬升；</li>
+     *   <li>若射线命中点本身贴近目标终点（如擦到玩家脚下草地/台阶），严禁对终点施加随 {@code scale} 放大的抬升偏移，
+     *       确保 50x~500x 大体型抓取地面玩家时手掌精确落向 {@code desiredTargetWorld}。</li>
+     * </ul>
      */
     public static Vec3 computeObstacleAwareTarget(Level level, GiantessDummyEntity entity,
                                                   Vec3 shoulderWorld, Vec3 desiredTargetWorld) {
+        double totalDist = shoulderWorld.distanceTo(desiredTargetWorld);
+        if (totalDist < 0.8D) {
+            return desiredTargetWorld;
+        }
         ClipContext ctx = new ClipContext(
                 shoulderWorld,
                 desiredTargetWorld,
@@ -303,17 +351,42 @@ public final class GiantessKinematics {
             return desiredTargetWorld;
         }
 
-        double stepLift = Math.max(1.5D, entity.getGiantessScale() * 0.15D);
+        Vec3 hitPos = hit.getLocation();
+        double distHitToTarget = hitPos.distanceTo(desiredTargetWorld);
+        double scale = entity.getGiantessScale();
+        // 命中点紧邻目标点（只是擦到了地面方块、草坡或玩家立足台阶边缘）：直接收敛到真实目标，绝不抬高悬空！
+        double groundContactTolerance = Math.max(1.8D, scale * 0.09D);
+        if (distHitToTarget <= groundContactTolerance) {
+            return desiredTargetWorld;
+        }
+
+        // 若当前右手掌心已经逼近目标，末端必须精准贴合目标，停止越障抬升
+        Vec3 currentHand = entity.getRightGrabAnchorWorld();
+        double convergeDist = Math.max(2.6D, scale * 0.16D);
+        double handConvergeFactor = 1.0D;
+        if (currentHand.lengthSqr() > 0.01D) {
+            double handToTarget = currentHand.distanceTo(desiredTargetWorld);
+            if (handToTarget <= convergeDist) {
+                return desiredTargetWorld;
+            }
+            handConvergeFactor = Mth.clamp((handToTarget - convergeDist) / convergeDist, 0.0D, 1.0D);
+        }
+
+        // 中途确实存在实心墙体：沿水平方向试探合理的小幅度抬升，并严格封顶防止 100x~500x 手悬高空！
+        double stepLift = Mth.clamp(scale * 0.06D, 1.0D, 4.5D);
+        double maxTotalLift = Math.min(stepLift * 2.5D, totalDist * 0.25D);
         for (int i = 1; i <= 3; i++) {
-            Vec3 lifted = desiredTargetWorld.add(0.0D, stepLift * i, 0.0D);
+            double lift = Math.min(stepLift * i, maxTotalLift);
+            Vec3 lifted = desiredTargetWorld.add(0.0D, lift, 0.0D);
             BlockHitResult retry = level.clip(new ClipContext(
                     shoulderWorld, lifted,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, entity));
             if (retry.getType() == HitResult.Type.MISS) {
-                return desiredTargetWorld.lerp(lifted, 0.65D);
+                double ratio = Mth.clamp((distHitToTarget - groundContactTolerance) / Math.max(2.0D, totalDist * 0.55D), 0.0D, 0.65D);
+                return desiredTargetWorld.lerp(lifted, ratio * handConvergeFactor);
             }
         }
-        return desiredTargetWorld.add(0.0D, stepLift, 0.0D);
+        return desiredTargetWorld;
     }
 
     /**

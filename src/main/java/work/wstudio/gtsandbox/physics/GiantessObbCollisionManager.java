@@ -43,6 +43,9 @@ public final class GiantessObbCollisionManager {
     private record ThrowGrace(int giantessEntityId, long expireMs) {
     }
 
+    private record ArmPlaceGrace(int giantessEntityId, long expireMs, boolean fullBody) {
+    }
+
     private record StandingState(int giantessEntityId, long lastStandMs) {
     }
 
@@ -66,6 +69,9 @@ public final class GiantessObbCollisionManager {
     /** 抛飞出手的短暂自身 OBB 碰撞豁免期，确保甩出的玩家绝不撞到巨娘自己的前臂/手掌被当场截停！ */
     private static final Map<UUID, ThrowGrace> CLIENT_THROW_GRACE = new ConcurrentHashMap<>();
     private static final Map<UUID, ThrowGrace> SERVER_THROW_GRACE = new ConcurrentHashMap<>();
+    /** 放到世界地面/松手撤掌时的短暂手臂 OBB 撤离豁免期，杜绝 100x 巨掌把刚放下的玩家顶上 20 格高空摔死！ */
+    private static final Map<UUID, ArmPlaceGrace> CLIENT_ARM_PLACE_GRACE = new ConcurrentHashMap<>();
+    private static final Map<UUID, ArmPlaceGrace> SERVER_ARM_PLACE_GRACE = new ConcurrentHashMap<>();
 
     private GiantessObbCollisionManager() {
     }
@@ -242,6 +248,75 @@ public final class GiantessObbCollisionManager {
         return true;
     }
 
+    /**
+     * 授予短暂手臂/手掌 OBB 撤离豁免期（仅跳过该巨娘的臂/掌/双掌托台碰撞，保留躯干/头/肩/腿实体碰撞）。
+     */
+    public static void grantArmPlaceGrace(Entity entity, int giantessEntityId, long durationMs) {
+        grantArmPlaceGrace(entity, giantessEntityId, durationMs, false);
+    }
+
+    /**
+     * 授予针对指定巨娘的撤离碰撞豁免期：
+     * - {@code fullBody = false}：仅跳过臂/掌/双掌托台（如主动 Shift 从掌心跳下）；
+     * - {@code fullBody = true}：临时跳过该巨娘全身全部 OBB（用于放到世界地面后起身撤离，绝不顶飞/扫飞玩家，不影响世界地形）。
+     */
+    public static void grantArmPlaceGrace(Entity entity, int giantessEntityId, long durationMs, boolean fullBody) {
+        if (entity == null || durationMs <= 0L) {
+            return;
+        }
+        ArmPlaceGrace grace = new ArmPlaceGrace(giantessEntityId, System.currentTimeMillis() + durationMs, fullBody);
+        if (entity.level().isClientSide) {
+            CLIENT_ARM_PLACE_GRACE.put(entity.getUUID(), grace);
+            CLIENT_STANDING.remove(entity.getUUID());
+        } else {
+            SERVER_ARM_PLACE_GRACE.put(entity.getUUID(), grace);
+            SERVER_STANDING.remove(entity.getUUID());
+        }
+    }
+
+    public static boolean isInArmPlaceGrace(Entity entity, int giantessEntityId) {
+        if (entity == null) {
+            return false;
+        }
+        Map<UUID, ArmPlaceGrace> map = entity.level().isClientSide ? CLIENT_ARM_PLACE_GRACE : SERVER_ARM_PLACE_GRACE;
+        ArmPlaceGrace grace = map.get(entity.getUUID());
+        if (grace == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() > grace.expireMs()) {
+            map.remove(entity.getUUID());
+            return false;
+        }
+        return grace.giantessEntityId() == giantessEntityId;
+    }
+
+    public static boolean isInFullBodyPlaceGrace(Entity entity, int giantessEntityId) {
+        if (entity == null) {
+            return false;
+        }
+        Map<UUID, ArmPlaceGrace> map = entity.level().isClientSide ? CLIENT_ARM_PLACE_GRACE : SERVER_ARM_PLACE_GRACE;
+        ArmPlaceGrace grace = map.get(entity.getUUID());
+        if (grace == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() > grace.expireMs()) {
+            map.remove(entity.getUUID());
+            return false;
+        }
+        return grace.giantessEntityId() == giantessEntityId && grace.fullBody();
+    }
+
+    /**
+     * 判断指定 OBB 在手臂撤离豁免期间是否应跳过碰撞推离（兼容内置与外置烘焙模型）。
+     */
+    public static boolean isArmWithdrawalExemptPart(GiantessObbRig rig, OrientedBox obb) {
+        return obb.region == OrientedBox.BodyRegion.ARM
+                || obb.partId.startsWith("arm_l_")
+                || obb.partId.startsWith("arm_r_")
+                || GiantessObbRig.CUPPED_PALM_PLATFORM_ID.equals(obb.partId)
+                || rig.isLowerArmBox(obb);
+    }
+
     public record OccupancyInfo(
             boolean playerOnHead,
             boolean playerOnShoulder,
@@ -309,14 +384,27 @@ public final class GiantessObbCollisionManager {
                 double halfR = Math.max(curBox.getXsize(), curBox.getZsize()) * 0.45D;
 
                 for (GiantessDummyEntity g : giantesses) {
-                    if (g.getGrabbedEntity() == entity || isInThrowGrace(entity, g.getId())) {
+                    if (isInThrowGrace(entity, g.getId()) || isInFullBodyPlaceGrace(entity, g.getId())) {
                         continue;
                     }
+                    boolean onHoldingPlatform = g.isHoldingPlayerFreeWalkPlatform(entity);
+                    if (g.getGrabbedEntity() == entity && !onHoldingPlatform) {
+                        continue;
+                    }
+                    boolean armGrace = isInArmPlaceGrace(entity, g.getId());
                     GiantessObbRig rig = g.getObbRig();
                     if (!rig.getTotalBroadPhase().intersects(curBox)) {
                         continue;
                     }
                     for (OrientedBox obb : rig.getCurrentBoxes()) {
+                        // 撤手防顶飞豁免：跳过巨娘自身臂/掌/双掌托台
+                        if (armGrace && isArmWithdrawalExemptPart(rig, obb)) {
+                            continue;
+                        }
+                        // 双掌自由走动平台段：跳过左右前臂接缝子盒，统一由无缝闭合的 cupped_palm_platform 承托
+                        if (onHoldingPlatform && rig.isLowerArmBox(obb)) {
+                            continue;
+                        }
                         // 若实体在本次移动前就已被旋转部件（如转头）吞入深处，且本帧正在朝外/朝上挣脱，则放行逃逸绝不死锁！
                         OrientedBox.SatContact startPen = obb.intersectAABB(startBox);
                         if (startPen != null && startPen.depth() > 0.16D) {
@@ -561,7 +649,7 @@ public final class GiantessObbCollisionManager {
 
         AABB scanBox = rig.getTotalBroadPhase().inflate(1.2D, detectMargin + 0.6D, 1.2D);
         List<Entity> nearby = level.getEntities(giantess, scanBox,
-                e -> e != giantess && e != grabbed && !e.noPhysics);
+                e -> e != giantess && (e != grabbed || giantess.isHoldingPlayerFreeWalkPlatform(e)) && !e.noPhysics);
 
         boolean playerOnHead = false;
         boolean playerOnShoulder = false;
@@ -572,9 +660,11 @@ public final class GiantessObbCollisionManager {
         int giantessId = giantess.getId();
 
         for (Entity entity : nearby) {
-            if (isInThrowGrace(entity, giantessId)) {
+            if (isInThrowGrace(entity, giantessId) || isInFullBodyPlaceGrace(entity, giantessId)) {
                 continue;
             }
+            boolean onHoldingPlatform = giantess.isHoldingPlayerFreeWalkPlatform(entity);
+            boolean armGrace = isInArmPlaceGrace(entity, giantessId);
             // 创造模式飞行中或正在攀爬巨娘身体时，绝不触发地面携带/吸附（彻底消灭飞过她身旁被吸住的粘滞感！）
             if (entity instanceof Player player) {
                 if (player.getAbilities().flying || player.isSpectator() || BodyClimbStateRegistry.isClimbing(player)) {
@@ -588,7 +678,7 @@ public final class GiantessObbCollisionManager {
                     && prevStand.giantessEntityId() == giantessId
                     && (nowMs - prevStand.lastStandMs()) <= 120L;
             // 滞回探测半径：收紧离边容差，避免滑出边缘后在半空仍被磁吸拖住缓降
-            double effectiveMargin = wasStanding ? detectMargin : 0.08D;
+            double effectiveMargin = (wasStanding || onHoldingPlatform) ? detectMargin : 0.08D;
 
             AABB eBox = entity.getBoundingBox();
             // 1. 严格挑选唯一最贴合脚底的主承托 OBB（绝不让多个部件反复叠推同一个实体！）
@@ -597,11 +687,20 @@ public final class GiantessObbCollisionManager {
             double bestGap = 0.0D;
 
             for (int i = 0; i < prevBoxes.size(); i++) {
-                double gap = prevBoxes.get(i).querySupportSurfaceGap(eBox, effectiveMargin);
+                OrientedBox candidate = prevBoxes.get(i);
+                if (armGrace && isArmWithdrawalExemptPart(rig, candidate)) {
+                    continue;
+                }
+                if (onHoldingPlatform && rig.isLowerArmBox(candidate)) {
+                    continue;
+                }
+                double gap = candidate.querySupportSurfaceGap(eBox, effectiveMargin);
                 if (!Double.isNaN(gap)) {
                     double absGap = Math.abs(gap);
-                    OrientedBox.BodyRegion r = prevBoxes.get(i).region;
-                    double bias = (r == OrientedBox.BodyRegion.SHOULDER || r == OrientedBox.BodyRegion.HEAD) ? -0.04D : 0.0D;
+                    OrientedBox.BodyRegion r = candidate.region;
+                    double bias = (r == OrientedBox.BodyRegion.SHOULDER
+                            || r == OrientedBox.BodyRegion.HEAD
+                            || GiantessObbRig.CUPPED_PALM_PLATFORM_ID.equals(candidate.partId)) ? -0.04D : 0.0D;
                     if (absGap + bias < bestAbsGap) {
                         bestAbsGap = absGap + bias;
                         bestGap = gap;
@@ -703,9 +802,11 @@ public final class GiantessObbCollisionManager {
 
         // 4. 双端一致防穿透弹出保护（旋转头部/挥臂扫入实体时直接无递归安全弹出，彻底杜绝卡进头部与服务端 moved wrongly 死循环！）
         for (Entity entity : nearby) {
-            if (isInThrowGrace(entity, giantess.getId())) {
+            if (isInThrowGrace(entity, giantess.getId()) || isInFullBodyPlaceGrace(entity, giantess.getId())) {
                 continue;
             }
+            boolean onHoldingPlatform = giantess.isHoldingPlayerFreeWalkPlatform(entity);
+            boolean armGrace = isInArmPlaceGrace(entity, giantess.getId());
             if (entity instanceof Player p) {
                 if (p.getAbilities().flying || p.isSpectator() || BodyClimbStateRegistry.isClimbing(p)) {
                     continue;
@@ -718,6 +819,12 @@ public final class GiantessObbCollisionManager {
             boolean ejectedAny = false;
             boolean landedOnTop = false;
             for (OrientedBox obb : currBoxes) {
+                if (armGrace && isArmWithdrawalExemptPart(rig, obb)) {
+                    continue;
+                }
+                if (onHoldingPlatform && rig.isLowerArmBox(obb)) {
+                    continue;
+                }
                 OrientedBox.SatContact contact = obb.intersectAABB(eBox);
                 if (contact == null || contact.depth() <= 0.05D) {
                     continue;

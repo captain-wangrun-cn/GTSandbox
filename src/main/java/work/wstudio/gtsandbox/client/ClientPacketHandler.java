@@ -7,6 +7,7 @@ import net.minecraft.world.phys.Vec3;
 import work.wstudio.gtsandbox.client.gui.GiantessControlScreen;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
+import work.wstudio.gtsandbox.physics.GiantessPhysicsEvents;
 
 /**
  * 仅客户端执行的网络包处理器，确保服务端永不加载任何 net.minecraft.client.* 类。
@@ -48,11 +49,25 @@ public final class ClientPacketHandler {
             player.getAbilities().flying = false;
             player.onUpdateAbilities();
         }
-        // 先授予 750ms 巨娘自身 OBB 碰撞豁免，再立刻设置清晰起飞点与完整弹道初速度！
-        GiantessObbCollisionManager.grantThrowGrace(player, msg.giantessEntityId(), 750L);
+        // 先授予 1200ms 巨娘自身 OBB 碰撞豁免（覆盖 100x~500x 抡圆挥臂收势），再立刻设置起飞点、初速度与自适应弹道参数！
+        GiantessObbCollisionManager.grantThrowGrace(player, msg.giantessEntityId(), 1200L);
+        Vec3 launchVel = new Vec3(msg.vx(), msg.vy(), msg.vz());
+        GiantessPhysicsEvents.BallisticProfile profile = new GiantessPhysicsEvents.BallisticProfile(
+                msg.horizDrag(), msg.effectiveGravity(), msg.vertDrag(), msg.ballisticTicks());
         player.setPos(msg.x(), msg.y(), msg.z());
-        player.setDeltaMovement(new Vec3(msg.vx(), msg.vy(), msg.vz()));
+        player.setDeltaMovement(launchVel);
         player.setOnGround(false);
         player.fallDistance = 0.0F;
+        GiantessPhysicsEvents.activateBallisticFlight(player, profile, launchVel);
+    }
+
+    public static void handleArmPlaceGrace(ModNetwork.S2CArmPlaceGracePacket msg) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null || msg.durationTicks() <= 0) {
+            return;
+        }
+        GiantessObbCollisionManager.grantArmPlaceGrace(
+                player, msg.giantessEntityId(), msg.durationTicks() * 50L, msg.fullBody());
     }
 }

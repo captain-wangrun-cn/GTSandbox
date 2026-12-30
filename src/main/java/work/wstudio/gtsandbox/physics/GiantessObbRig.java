@@ -12,7 +12,9 @@ import work.wstudio.gtsandbox.model.GiantessRigProportions;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 巨大娘全身 12 块真·3D 旋转刚体 OBB 骨架（与 GeckoLib 渲染骨骼及 2-Bone IK 100% 精确同构）：
@@ -27,11 +29,16 @@ import java.util.List;
  */
 public final class GiantessObbRig {
 
-    public static final int BOX_COUNT = BakedBoneObb.MAX_BAKED_OBBS + 2;
+    public static final int BOX_COUNT = BakedBoneObb.MAX_BAKED_OBBS + 3;
+    public static final String CUPPED_PALM_PLATFORM_ID = "cupped_palm_platform";
 
     private final List<OrientedBox> currBoxes = new ArrayList<>(BOX_COUNT);
     private final List<OrientedBox> prevBoxes = new ArrayList<>(BOX_COUNT);
+    private final List<OrientedBox> leftHandBoxes = new ArrayList<>(8);
     private final List<OrientedBox> rightHandBoxes = new ArrayList<>(8);
+    private final Set<String> lowerArmPartIds = new HashSet<>(8);
+    @Nullable
+    private OrientedBox cuppedPalmPlatform = null;
     private AABB totalBroadPhase = new AABB(0, 0, 0, 0, 0, 0);
     private boolean initialized = false;
     private float lastBodyYawDeg = 0.0F;
@@ -78,6 +85,27 @@ public final class GiantessObbRig {
     }
 
     /**
+     * 返回当前 tick 合拢双掌托台 OBB（仅在 {@code GRAB_HOLDING} 期间存在）。
+     */
+    @Nullable
+    public OrientedBox findCuppedPalmPlatform() {
+        return this.cuppedPalmPlatform;
+    }
+
+    /**
+     * 判断指定 OBB 是否属于左右前臂/手掌末端（按 partId 匹配以同时兼容 prevBoxes/currBoxes 及外置烘焙模型）。
+     */
+    public boolean isLowerArmBox(OrientedBox box) {
+        if (box == null || CUPPED_PALM_PLATFORM_ID.equals(box.partId)) {
+            return false;
+        }
+        if ("arm_l_low".equals(box.partId) || "arm_r_low".equals(box.partId)) {
+            return true;
+        }
+        return this.lowerArmPartIds.contains(box.partId);
+    }
+
+    /**
      * 每 tick 依据实体当前位姿与同步关节角重建全身 12 块精确 3D 旋转 OBB。
      */
     public void rebuild(GiantessDummyEntity entity) {
@@ -87,7 +115,10 @@ public final class GiantessObbRig {
             this.lastBodyYawDeg = this.currBodyYawDeg;
         }
         this.currBoxes.clear();
+        this.leftHandBoxes.clear();
         this.rightHandBoxes.clear();
+        this.lowerArmPartIds.clear();
+        this.cuppedPalmPlatform = null;
 
         float scale = entity.getGiantessScale();
         double unit = scale / 16.0D;
@@ -197,12 +228,19 @@ public final class GiantessObbRig {
             addLegObbs(entity, bodyYaw, unit, true,
                     p, p.hipX() + shiftX, pelvisPx,
                     entity.getLeftLegUpperRotX(), entity.getLeftLegUpperRotY(),
-                    entity.getLeftLegUpperRotZ(), entity.getLeftLegLowerRotX());
+                    entity.getLeftLegUpperRotZ(), entity.getLeftLegLowerRotX(),
+                    entity.getLeftFootGroundWeight(), entity.getLeftFootSwingPitchDeg());
 
             addLegObbs(entity, bodyYaw, unit, false,
                     p, -p.hipX() + shiftX, pelvisPx,
                     entity.getRightLegUpperRotX(), entity.getRightLegUpperRotY(),
-                    entity.getRightLegUpperRotZ(), entity.getRightLegLowerRotX());
+                    entity.getRightLegUpperRotZ(), entity.getRightLegLowerRotX(),
+                    entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg());
+        }
+
+        // 双手捧持态：基于真实左右前臂/手掌世界坐标追加无缝闭合的水平「双掌托台 OBB」，彻底消除 100x~500x 手缝掉落与穿模！
+        if (entity.getGrabState() == GiantessDummyEntity.GRAB_HOLDING) {
+            this.appendCuppedPalmPlatform(entity, bodyYaw, unit, p);
         }
 
         // 汇总全身外包粗筛盒
@@ -310,17 +348,33 @@ public final class GiantessObbRig {
                     axX, axY, axZ
             );
             this.currBoxes.add(obb);
-            if (b.boneId() == BakedBoneObb.BONE_RIGHT_ARM_LOWER) {
+            if (b.boneId() == BakedBoneObb.BONE_LEFT_ARM_LOWER) {
+                this.leftHandBoxes.add(obb);
+                this.lowerArmPartIds.add(obb.partId);
+            } else if (b.boneId() == BakedBoneObb.BONE_RIGHT_ARM_LOWER) {
                 this.rightHandBoxes.add(obb);
+                this.lowerArmPartIds.add(obb.partId);
             }
         }
-        // 单段右臂外置模型回退使用右上臂烘焙盒作为托举表面
+        // 单段左右臂外置模型回退使用对应上臂烘焙盒作为托举表面
+        if (this.leftHandBoxes.isEmpty()) {
+            for (int i = 0; i < baked.size(); i++) {
+                if (baked.get(i).boneId() == BakedBoneObb.BONE_LEFT_ARM_UPPER) {
+                    OrientedBox match = this.findCurrBox("baked_" + i);
+                    if (match != null) {
+                        this.leftHandBoxes.add(match);
+                        this.lowerArmPartIds.add(match.partId);
+                    }
+                }
+            }
+        }
         if (this.rightHandBoxes.isEmpty()) {
             for (int i = 0; i < baked.size(); i++) {
                 if (baked.get(i).boneId() == BakedBoneObb.BONE_RIGHT_ARM_UPPER) {
                     OrientedBox match = this.findCurrBox("baked_" + i);
                     if (match != null) {
                         this.rightHandBoxes.add(match);
+                        this.lowerArmPartIds.add(match.partId);
                     }
                 }
             }
@@ -336,6 +390,43 @@ public final class GiantessObbRig {
      *       让第一人称低头即可越过掌缘俯瞰大地，回头可完整仰望巨娘面庞。</li>
      * </ul>
      */
+    /**
+     * 按当前体型与右手前臂/掌心真实 3D 体积判定目标是否被伸出的右手掌触碰（彻底取消固定 4.2 格上限）：
+     * <ul>
+     *   <li>仅采样 {@code rightHandBoxes} 沿前臂末段 55% 的掌心区（避免肘部/腋下误判抓人）；</li>
+     *   <li>同步结合指尖/掌心中心 {@code rightGrabAnchorWorld} 的按体型等比容差半径，确保 1.5x~500x 全尺度稳定捕获。</li>
+     * </ul>
+     */
+    public boolean isPointTouchedByRightPalm(GiantessDummyEntity entity, Vec3 targetCenter,
+                                             AABB targetBox, float scale, GiantessRigProportions rig) {
+        Vec3 handAnchor = entity.getRightGrabAnchorWorld();
+        double palmRadius = Math.max(1.55D, scale * (rig.armLowerHalfW() * 1.25D + 0.55D) / 16.0D + 0.75D);
+        if (handAnchor.lengthSqr() > 0.01D) {
+            if (handAnchor.distanceTo(targetCenter) <= palmRadius
+                    || targetBox.inflate(palmRadius * 0.60D).contains(handAnchor)) {
+                return true;
+            }
+        }
+        if (!this.initialized || this.rightHandBoxes.isEmpty()) {
+            return false;
+        }
+        // 只判定前臂/手掌末端区域（局部 Y <= +hy * 0.15，避免肘关节后缘误抓），按体型给柔和抓握容差
+        double touchPad = Math.max(0.85D, scale * 0.035D + 0.55D);
+        for (OrientedBox box : this.rightHandBoxes) {
+            Vec3 localPt = box.worldToLocal(targetCenter);
+            double palmTopLocalY = box.hy * 0.15D;
+            double dx = Math.max(0.0D, Math.abs(localPt.x) - box.hx);
+            double dy = localPt.y > palmTopLocalY
+                    ? (localPt.y - palmTopLocalY)
+                    : Math.max(0.0D, -box.hy - localPt.y);
+            double dz = Math.max(0.0D, Math.abs(localPt.z) - box.hz);
+            if (dx * dx + dy * dy + dz * dz <= touchPad * touchPad) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public Vec3 computeRightPalmHoldAnchor(GiantessDummyEntity entity, Vec3 fallbackEndWorld) {
         if (!this.initialized || this.rightHandBoxes.isEmpty()) {
             return fallbackEndWorld;
@@ -542,15 +633,188 @@ public final class GiantessObbRig {
                 lAxX, lAxY, lAxZ
         );
         this.currBoxes.add(lowerArmBox);
-        if (!isLeft) {
+        this.lowerArmPartIds.add(lowerArmBox.partId);
+        if (isLeft) {
+            this.leftHandBoxes.add(lowerArmBox);
+        } else {
             this.rightHandBoxes.add(lowerArmBox);
         }
+    }
+
+    /**
+     * 在 {@code GRAB_HOLDING} 状态下，依据真实左右手掌/腕部末端 48%~52% 区域的世界坐标构建一块无缝水平闭合的「双掌托台 OBB」：
+     * - 严格截取靠近 {@code leftGrabAnchorWorld / rightGrabAnchorWorld} 的真实手掌末端（排除肘部与胸前 V 字空洞！）；
+     * - 顶面高度与当前模型的真实渲染手掌顶面严格对齐（白模 2.00px、动漫精模按手掌立方体对齐并内收 1.02px 偏移）；
+     * - 水平完全覆盖并拢双掌并无缝弥合胸前正中接缝，供玩家在 1.5x~500x 全尺度自由走动、跳跃、转身！
+     */
+    private void appendCuppedPalmPlatform(GiantessDummyEntity entity, float bodyYaw, double unit,
+                                          GiantessRigProportions p) {
+        int totalHands = this.leftHandBoxes.size() + this.rightHandBoxes.size();
+        if (totalHands == 0) {
+            return;
+        }
+
+        Vec3 platAxisX = OrientedBox.modelDirToWorld(bodyYaw, new Vec3(1.0D, 0.0D, 0.0D));
+        Vec3 platAxisY = new Vec3(0.0D, 1.0D, 0.0D);
+        Vec3 platAxisZ = OrientedBox.modelDirToWorld(bodyYaw, new Vec3(0.0D, 0.0D, 1.0D));
+        Vec3 origin = entity.position();
+
+        // 依据真实模型手掌立方体厚度与偏心对齐顶面，避免 100x 下浮空、埋脚或偏回胸口
+        boolean isBaked = p.hasBakedObbs();
+        String preset = entity.getModelPreset();
+        boolean isAnime = !isBaked && GiantessDummyEntity.MODEL_ANIME.equals(preset);
+        boolean isDummy = !isBaked && GiantessDummyEntity.MODEL_DUMMY.equals(preset);
+
+        double visualHalfDepthPx;
+        if (isBaked) {
+            visualHalfDepthPx = p.armLowerHalfD();
+        } else if (isDummy) {
+            visualHalfDepthPx = 2.00D;
+        } else if (isAnime) {
+            // 动漫精模手部立方体 halfD = 0.96px、袖口 halfD = 1.42px，取贴合手掌略含袖沿的 1.05px
+            visualHalfDepthPx = 1.05D;
+        } else {
+            visualHalfDepthPx = p.armLowerHalfD();
+        }
+        double effHalfDWorld = visualHalfDepthPx * unit;
+
+        double minU = Double.POSITIVE_INFINITY;
+        double maxU = Double.NEGATIVE_INFINITY;
+        double minV = Double.POSITIVE_INFINITY;
+        double maxV = Double.NEGATIVE_INFINITY;
+        double sumTopY = 0.0D;
+        double sumThick = 0.0D;
+        int validCount = 0;
+
+        for (int listIdx = 0; listIdx < 2; listIdx++) {
+            boolean isLeft = (listIdx == 0);
+            List<OrientedBox> boxes = isLeft ? this.leftHandBoxes : this.rightHandBoxes;
+            if (boxes.isEmpty()) {
+                continue;
+            }
+            Vec3 anchor = isLeft ? entity.getLeftGrabAnchorWorld() : entity.getRightGrabAnchorWorld();
+            boolean hasAnchor = anchor.lengthSqr() > 0.01D;
+
+            // 外置烘焙模型可能包含袖口/前臂/手掌/手指多块子盒，筛选靠近手掌末端的子盒构建平台
+            double maxAnchorDist = 0.0D;
+            double minAnchorDist = Double.POSITIVE_INFINITY;
+            if (isBaked && hasAnchor && boxes.size() > 1) {
+                for (OrientedBox b : boxes) {
+                    double d = b.center.distanceTo(anchor);
+                    maxAnchorDist = Math.max(maxAnchorDist, d);
+                    minAnchorDist = Math.min(minAnchorDist, d);
+                }
+            }
+            double keepDistLimit = Math.max(minAnchorDist + Math.max(0.45D, unit * 2.5D), maxAnchorDist * 0.65D);
+
+            for (OrientedBox box : boxes) {
+                if (isBaked && hasAnchor && boxes.size() > 1 && box.center.distanceTo(anchor) > keepDistLimit) {
+                    continue;
+                }
+
+                Vec3 palmCenter = box.center;
+                double segHx = box.hx;
+                double segHy = box.hy;
+                double segHz = box.hz;
+
+                if (!isBaked) {
+                    // 标准模型 lowerArmBox 局部 +Y 指向手肘，-Y 指向手腕/手掌末端：严格只取末段 48%（[-hy, -0.04*hy]）
+                    double distalShift = -box.hy * 0.52D;
+                    palmCenter = box.center.add(box.axisY.scale(distalShift));
+                    segHy = box.hy * 0.48D;
+                    segHz = effHalfDWorld;
+                    if (isAnime) {
+                        // 动漫精模手部立方体相对肩/肘枢轴内收 1.02px（pivot ±5.50 vs 手掌中心 ±4.48）
+                        double sideSign = isLeft ? 1.0D : -1.0D;
+                        palmCenter = palmCenter.add(box.axisX.scale(-sideSign * 1.02D * unit));
+                        segHx = 1.15D * unit;
+                    } else if (isDummy) {
+                        segHx = 1.50D * unit;
+                    }
+                } else if (hasAnchor) {
+                    // 烘焙长条前臂子盒：沿最指向 handAnchor 的主轴只取末段 52% 手掌区域
+                    double minHalf = Math.min(box.hx, Math.min(box.hy, box.hz));
+                    double maxHalf = Math.max(box.hx, Math.max(box.hy, box.hz));
+                    if (maxHalf > Math.max(0.1D, minHalf * 1.6D)) {
+                        Vec3 toAnchor = anchor.subtract(box.center);
+                        double dx = toAnchor.dot(box.axisX);
+                        double dy = toAnchor.dot(box.axisY);
+                        double dz = toAnchor.dot(box.axisZ);
+                        double px = Math.abs(dx) * (box.hx / maxHalf);
+                        double py = Math.abs(dy) * (box.hy / maxHalf);
+                        double pz = Math.abs(dz) * (box.hz / maxHalf);
+                        if (px >= py && px >= pz) {
+                            double sign = dx >= 0.0D ? 1.0D : -1.0D;
+                            palmCenter = box.center.add(box.axisX.scale(sign * box.hx * 0.48D));
+                            segHx = box.hx * 0.52D;
+                        } else if (py >= px && py >= pz) {
+                            double sign = dy >= 0.0D ? 1.0D : -1.0D;
+                            palmCenter = box.center.add(box.axisY.scale(sign * box.hy * 0.48D));
+                            segHy = box.hy * 0.52D;
+                        } else {
+                            double sign = dz >= 0.0D ? 1.0D : -1.0D;
+                            palmCenter = box.center.add(box.axisZ.scale(sign * box.hz * 0.48D));
+                            segHz = box.hz * 0.52D;
+                        }
+                    }
+                }
+
+                Vec3 rel = palmCenter.subtract(origin);
+                double cu = rel.dot(platAxisX);
+                double cv = rel.dot(platAxisZ);
+                double extU = Math.abs(box.axisX.dot(platAxisX)) * segHx
+                        + Math.abs(box.axisY.dot(platAxisX)) * segHy
+                        + Math.abs(box.axisZ.dot(platAxisX)) * segHz;
+                double extV = Math.abs(box.axisX.dot(platAxisZ)) * segHx
+                        + Math.abs(box.axisY.dot(platAxisZ)) * segHy
+                        + Math.abs(box.axisZ.dot(platAxisZ)) * segHz;
+                minU = Math.min(minU, cu - extU);
+                maxU = Math.max(maxU, cu + extU);
+                minV = Math.min(minV, cv - extV);
+                maxV = Math.max(maxV, cv + extV);
+
+                double boxHalfUp = Math.abs(box.axisX.y) * segHx
+                        + Math.abs(box.axisY.y) * segHy
+                        + Math.abs(box.axisZ.y) * segHz;
+                sumTopY += palmCenter.y + boxHalfUp;
+                sumThick += Math.max(0.35D, boxHalfUp);
+                validCount++;
+            }
+        }
+
+        if (validCount == 0 || minU >= maxU || minV >= maxV) {
+            return;
+        }
+
+        double halfW = Math.max(0.95D, (maxU - minU) * 0.5D);
+        double halfD = Math.max(0.95D, (maxV - minV) * 0.5D);
+        double halfH = Math.max(0.35D, isBaked ? (sumThick / validCount) : effHalfDWorld);
+
+        double centerU = (minU + maxU) * 0.5D;
+        double centerV = (minV + maxV) * 0.5D;
+        double platformTopY = sumTopY / validCount;
+
+        Vec3 platCenter = origin
+                .add(platAxisX.scale(centerU))
+                .add(platAxisZ.scale(centerV));
+        platCenter = new Vec3(platCenter.x, platformTopY - halfH, platCenter.z);
+
+        OrientedBox platform = new OrientedBox(
+                CUPPED_PALM_PLATFORM_ID,
+                OrientedBox.BodyRegion.ARM,
+                platCenter,
+                halfW, halfH, halfD,
+                platAxisX, platAxisY, platAxisZ
+        );
+        this.cuppedPalmPlatform = platform;
+        this.currBoxes.add(platform);
     }
 
     private void addLegObbs(GiantessDummyEntity entity, float bodyYaw, double unit, boolean isLeft,
                             GiantessRigProportions p,
                             double hipPxX, double pelvisPx,
-                            float upX, float upY, float upZ, float lowX) {
+                            float upX, float upY, float upZ, float lowX,
+                            float footGroundW, float footSwingPitch) {
         String prefix = isLeft ? "leg_l" : "leg_r";
         double sideSign = isLeft ? 1.0D : -1.0D;
         Vec3 kneeOffset = new Vec3(sideSign * p.legKneeOutX(), -p.legUpperLen(), p.legKneeOffsetZ());
@@ -587,21 +851,33 @@ public final class GiantessObbRig {
                 lAxX, lAxY, lAxZ
         ));
 
-        // 若模型存在独立鞋子/脚掌子骨，在脚底额外构建精准贴地的脚掌 OBB（含鞋尖，不拉胖整条小腿）
+        // 若模型存在独立鞋子/脚掌子骨，同步施加踝关节水平贴地补偿，使脚掌 OBB 严丝合缝平行贴合地面
         if (p.hasFootObb()) {
+            GiantessKinematics.FootAnkleResult ankle = GiantessKinematics.computeAnkleCompensation(
+                    upX, upY, upZ, lowX, footGroundW, footSwingPitch);
+            Vec3 fAxX = dirFootToWorld(bodyYaw, new Vec3(1, 0, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ);
+            Vec3 fAxY = dirFootToWorld(bodyYaw, new Vec3(0, 1, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ);
+            Vec3 fAxZ = dirFootToWorld(bodyYaw, new Vec3(0, 0, 1), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ);
             Vec3 footEndWorld = GiantessKinematics.modelPxToWorldAtYaw(
                     entity, bodyYaw, chain.endPosPx().x, chain.endPosPx().y, chain.endPosPx().z);
             Vec3 footCenter = footEndWorld
-                    .add(lAxX.scale(legOutWorld))
-                    .add(lAxY.scale(p.footHalfH() * unit))
-                    .add(lAxZ.scale(p.footOffsetZ() * unit));
+                    .add(fAxX.scale(legOutWorld))
+                    .add(fAxY.scale(p.footHalfH() * unit))
+                    .add(fAxZ.scale(p.footOffsetZ() * unit));
             this.currBoxes.add(new OrientedBox(
                     isLeft ? "foot_l" : "foot_r", OrientedBox.BodyRegion.FOOT,
                     footCenter,
                     p.footHalfW() * unit, p.footHalfH() * unit, p.footHalfD() * unit,
-                    lAxX, lAxY, lAxZ
+                    fAxX, fAxY, fAxZ
             ));
         }
+    }
+
+    private static Vec3 dirFootToWorld(float bodyYaw, Vec3 localDir,
+                                       float footRotX, float footRotZ,
+                                       float shinRotX, float shinRotY, float shinRotZ) {
+        Vec3 inShin = GiantessKinematics.rotateZGeo(GiantessKinematics.rotateX(localDir, footRotX), footRotZ);
+        return dirLimbToWorld(bodyYaw, inShin, shinRotX, shinRotY, shinRotZ);
     }
 
     private static Vec3 pointFromTorsoPx(double px, double py, double pz,

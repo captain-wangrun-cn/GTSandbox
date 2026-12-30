@@ -32,6 +32,8 @@ public final class SkeletonRigProfile {
     private final boolean hasRightArmLower;
     private final boolean hasLeftLegLower;
     private final boolean hasRightLegLower;
+    private final boolean leftFootParentedToLegLower;
+    private final boolean rightFootParentedToLegLower;
     private final int matchedCoreCount;
     private final int matchedSecondaryCount;
     private final ModelAlignmentMetrics alignment;
@@ -51,6 +53,8 @@ public final class SkeletonRigProfile {
             boolean hasRightArmLower,
             boolean hasLeftLegLower,
             boolean hasRightLegLower,
+            boolean leftFootParentedToLegLower,
+            boolean rightFootParentedToLegLower,
             int matchedCoreCount,
             int matchedSecondaryCount,
             ModelAlignmentMetrics alignment,
@@ -70,6 +74,8 @@ public final class SkeletonRigProfile {
         this.hasRightArmLower = hasRightArmLower;
         this.hasLeftLegLower = hasLeftLegLower;
         this.hasRightLegLower = hasRightLegLower;
+        this.leftFootParentedToLegLower = leftFootParentedToLegLower;
+        this.rightFootParentedToLegLower = rightFootParentedToLegLower;
         this.matchedCoreCount = matchedCoreCount;
         this.matchedSecondaryCount = matchedSecondaryCount;
         this.alignment = alignment;
@@ -87,7 +93,8 @@ public final class SkeletonRigProfile {
                 map,
                 true, true, true, true, true, true,
                 true, true, true, true,
-                14, 11,
+                true, true,
+                14, 13,
                 ModelAlignmentMetrics.IDENTITY,
                 GiantessRigProportions.STANDARD,
                 List.of("原生 GTSandbox 14 核心骨 + 11 次级物理骨（零误差对齐）"),
@@ -142,6 +149,14 @@ public final class SkeletonRigProfile {
 
     public boolean hasRightLegLower() {
         return this.hasRightLegLower;
+    }
+
+    public boolean isLeftFootParentedToLegLower() {
+        return this.leftFootParentedToLegLower;
+    }
+
+    public boolean isRightFootParentedToLegLower() {
+        return this.rightFootParentedToLegLower;
     }
 
     public int getMatchedCoreCount() {

@@ -100,7 +100,7 @@ public final class SkeletonBoneMapper {
         });
         map.put(GiantessBoneSlot.LEFT_LEG_LOWER, new String[]{
                 "leftleglower", "lowerleftleg", "leftlowerleg", "leftshin", "shinleft", "leftcalf",
-                "legleftlower", "legllower", "leftleg2", "legleft2", "leftknee", "leftfoot"
+                "legleftlower", "legllower", "leftleg2", "legleft2", "leftknee"
         });
 
         map.put(GiantessBoneSlot.RIGHT_LEG_UPPER, new String[]{
@@ -109,7 +109,14 @@ public final class SkeletonBoneMapper {
         });
         map.put(GiantessBoneSlot.RIGHT_LEG_LOWER, new String[]{
                 "rightleglower", "lowerrightleg", "rightlowerleg", "rightshin", "shinright", "rightcalf",
-                "legrightlower", "legrlower", "rightleg2", "legright2", "rightknee", "rightfoot"
+                "legrightlower", "legrlower", "rightleg2", "legright2", "rightknee"
+        });
+
+        map.put(GiantessBoneSlot.LEFT_FOOT, new String[]{
+                "leftfoot", "footleft", "lfoot", "footl", "leftshoe", "shoeleft", "leftboot", "leftankle"
+        });
+        map.put(GiantessBoneSlot.RIGHT_FOOT, new String[]{
+                "rightfoot", "footright", "rfoot", "footr", "rightshoe", "shoeright", "rightboot", "rightankle"
         });
 
         // 可选次级物理槽位（兼容秦弦规范、车万女仆与开源动漫模型常见命名）
@@ -221,15 +228,45 @@ public final class SkeletonBoneMapper {
         probeLowerLimbChild(resolved, GiantessBoneSlot.RIGHT_ARM_UPPER, GiantessBoneSlot.RIGHT_ARM_LOWER, claimedCoreBones,
                 "lower", "forearm", "elbow", "arm2", "arm_2", "hand", "sleeve");
         probeLowerLimbChild(resolved, GiantessBoneSlot.LEFT_LEG_UPPER, GiantessBoneSlot.LEFT_LEG_LOWER, claimedCoreBones,
-                "lower", "shin", "calf", "knee", "leg2", "leg_2", "foot");
+                "lower", "shin", "calf", "knee", "leg2", "leg_2");
         probeLowerLimbChild(resolved, GiantessBoneSlot.RIGHT_LEG_UPPER, GiantessBoneSlot.RIGHT_LEG_LOWER, claimedCoreBones,
-                "lower", "shin", "calf", "knee", "leg2", "leg_2", "foot");
+                "lower", "shin", "calf", "knee", "leg2", "leg_2");
 
-        // 避免上段与下段误指同一根骨（比如单段手臂同时命中）
+        // 优先匹配独立脚掌/鞋子子骨（供踝关节水平贴地补偿使用）；
+        // 仅当某条腿既无真正小腿骨、又存在 foot 子骨时，才由小腿槽位兜底接管并保持脚掌槽位为空
+        probeFootChild(resolved, GiantessBoneSlot.LEFT_LEG_LOWER, GiantessBoneSlot.LEFT_LEG_UPPER,
+                GiantessBoneSlot.LEFT_FOOT, claimedCoreBones);
+        probeFootChild(resolved, GiantessBoneSlot.RIGHT_LEG_LOWER, GiantessBoneSlot.RIGHT_LEG_UPPER,
+                GiantessBoneSlot.RIGHT_FOOT, claimedCoreBones);
+
+        if (!resolved.containsKey(GiantessBoneSlot.LEFT_LEG_LOWER)) {
+            GeoBone fallbackFoot = resolved.remove(GiantessBoneSlot.LEFT_FOOT);
+            if (fallbackFoot != null) {
+                resolved.put(GiantessBoneSlot.LEFT_LEG_LOWER, fallbackFoot);
+            } else {
+                probeLowerLimbChild(resolved, GiantessBoneSlot.LEFT_LEG_UPPER, GiantessBoneSlot.LEFT_LEG_LOWER,
+                        claimedCoreBones, "foot", "shoe", "boot");
+            }
+        }
+        if (!resolved.containsKey(GiantessBoneSlot.RIGHT_LEG_LOWER)) {
+            GeoBone fallbackFoot = resolved.remove(GiantessBoneSlot.RIGHT_FOOT);
+            if (fallbackFoot != null) {
+                resolved.put(GiantessBoneSlot.RIGHT_LEG_LOWER, fallbackFoot);
+            } else {
+                probeLowerLimbChild(resolved, GiantessBoneSlot.RIGHT_LEG_UPPER, GiantessBoneSlot.RIGHT_LEG_LOWER,
+                        claimedCoreBones, "foot", "shoe", "boot");
+            }
+        }
+
+        // 避免上段与下段误指同一根骨（比如单段手臂同时命中），并防止脚掌与小腿指向同一骨
         deduplicateSegmentPair(resolved, GiantessBoneSlot.LEFT_ARM_UPPER, GiantessBoneSlot.LEFT_ARM_LOWER);
         deduplicateSegmentPair(resolved, GiantessBoneSlot.RIGHT_ARM_UPPER, GiantessBoneSlot.RIGHT_ARM_LOWER);
         deduplicateSegmentPair(resolved, GiantessBoneSlot.LEFT_LEG_UPPER, GiantessBoneSlot.LEFT_LEG_LOWER);
         deduplicateSegmentPair(resolved, GiantessBoneSlot.RIGHT_LEG_UPPER, GiantessBoneSlot.RIGHT_LEG_LOWER);
+        deduplicateSegmentPair(resolved, GiantessBoneSlot.LEFT_LEG_LOWER, GiantessBoneSlot.LEFT_FOOT);
+        deduplicateSegmentPair(resolved, GiantessBoneSlot.RIGHT_LEG_LOWER, GiantessBoneSlot.RIGHT_FOOT);
+        deduplicateSegmentPair(resolved, GiantessBoneSlot.LEFT_LEG_UPPER, GiantessBoneSlot.LEFT_FOOT);
+        deduplicateSegmentPair(resolved, GiantessBoneSlot.RIGHT_LEG_UPPER, GiantessBoneSlot.RIGHT_FOOT);
 
         // 避免 pelvis 和 torso 误指同一根骨
         if (resolved.get(GiantessBoneSlot.PELVIS) != null
@@ -295,6 +332,12 @@ public final class SkeletonBoneMapper {
         boolean hasRightArmLower = resolved.containsKey(GiantessBoneSlot.RIGHT_ARM_LOWER);
         boolean hasLeftLegLower = resolved.containsKey(GiantessBoneSlot.LEFT_LEG_LOWER);
         boolean hasRightLegLower = resolved.containsKey(GiantessBoneSlot.RIGHT_LEG_LOWER);
+        GeoBone lLegLow = resolved.get(GiantessBoneSlot.LEFT_LEG_LOWER);
+        GeoBone rLegLow = resolved.get(GiantessBoneSlot.RIGHT_LEG_LOWER);
+        GeoBone lFoot = resolved.get(GiantessBoneSlot.LEFT_FOOT);
+        GeoBone rFoot = resolved.get(GiantessBoneSlot.RIGHT_FOOT);
+        boolean leftFootParentedToLegLower = lLegLow != null && lFoot != null && isDescendantOf(lFoot, lLegLow);
+        boolean rightFootParentedToLegLower = rLegLow != null && rFoot != null && isDescendantOf(rFoot, rLegLow);
 
         // 7. 测量模型真实静态几何包络（像素单位）并计算 32px OBB 严格对齐与 12 块精确解剖比例
         MeasuredGeometry measured = measureGeometryAndProportions(model, resolved, alignmentOverride);
@@ -341,6 +384,8 @@ public final class SkeletonBoneMapper {
                 hasRightArmLower,
                 hasLeftLegLower,
                 hasRightLegLower,
+                leftFootParentedToLegLower,
+                rightFootParentedToLegLower,
                 coreCount,
                 secondaryCount,
                 alignment,
@@ -493,6 +538,41 @@ public final class SkeletonBoneMapper {
                         return;
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 在小腿（或大腿）子骨中探测独立脚掌/鞋子骨骼，供踝关节水平贴地补偿精确驱动。
+     */
+    private static void probeFootChild(
+            EnumMap<GiantessBoneSlot, GeoBone> resolved,
+            GiantessBoneSlot legLowerSlot,
+            GiantessBoneSlot legUpperSlot,
+            GiantessBoneSlot footSlot,
+            Set<String> claimed
+    ) {
+        if (resolved.containsKey(footSlot)) {
+            return;
+        }
+        GeoBone parent = resolved.get(legLowerSlot);
+        if (parent == null) {
+            parent = resolved.get(legUpperSlot);
+        }
+        if (parent == null || parent.getChildBones().isEmpty()) {
+            return;
+        }
+        for (GeoBone child : parent.getChildBones()) {
+            if (claimed.contains(child.getName()) || isAuxiliaryLocatorBone(child.getName())) {
+                continue;
+            }
+            String cleaned = cleanName(child.getName());
+            if ((cleaned.contains("foot") || cleaned.contains("shoe") || cleaned.contains("boot")
+                    || cleaned.contains("ankle") || cleaned.contains("heel"))
+                    && child.getPivotY() <= parent.getPivotY() + 0.5F) {
+                resolved.put(footSlot, child);
+                claimed.add(child.getName());
+                return;
             }
         }
     }
@@ -1155,7 +1235,13 @@ public final class SkeletonBoneMapper {
         if (bone == resolved.get(GiantessBoneSlot.TORSO)) {
             return RegionTag.TORSO;
         }
-        // 在小腿子树内将独立脚掌/鞋子子骨剥离出来，避免前伸鞋尖把整根小腿 OBB 拉胖！
+        // 在小腿子树内或直接命中脚掌槽位时将独立脚掌/鞋子剥离出来，避免前伸鞋尖把整根小腿 OBB 拉胖！
+        if (bone == resolved.get(GiantessBoneSlot.LEFT_FOOT)) {
+            return RegionTag.LEFT_FOOT;
+        }
+        if (bone == resolved.get(GiantessBoneSlot.RIGHT_FOOT)) {
+            return RegionTag.RIGHT_FOOT;
+        }
         if ((inherited == RegionTag.LEFT_LEG_LOWER || inherited == RegionTag.LEFT_LEG_UPPER)
                 && isFootSubBone(bone.getName())) {
             return RegionTag.LEFT_FOOT;
@@ -1226,13 +1312,15 @@ public final class SkeletonBoneMapper {
                 p.torsoCenterY(), p.torsoHalfW() * 2.0F, p.torsoHalfD() * 2.0F,
                 p.shoulderX(), p.shoulderY(), p.armUpperLen(), p.armLowerLen()));
         lines.add(String.format(Locale.ROOT,
-                "结构模式: 骨盆=%s | 腿挂骨盆=%s | 左臂=%s 右臂=%s | 左腿=%s 右腿=%s",
+                "结构模式: 骨盆=%s | 腿挂骨盆=%s | 左臂=%s 右臂=%s | 左腿=%s 右腿=%s | 脚踝贴地=%s/%s",
                 hasPelvis ? "独立" : "无(启用全身偏移补偿)",
                 legsParentedToPelvis ? "是" : "否(同步双腿补偿)",
                 hasLeftArmLower ? "双段IK" : "单段等效IK",
                 hasRightArmLower ? "双段IK" : "单段等效IK",
                 hasLeftLegLower ? "双段IK" : "单段等效IK",
-                hasRightLegLower ? "双段IK" : "单段等效IK"));
+                hasRightLegLower ? "双段IK" : "单段等效IK",
+                slotToName.containsKey(GiantessBoneSlot.LEFT_FOOT) ? "启用" : "无脚骨",
+                slotToName.containsKey(GiantessBoneSlot.RIGHT_FOOT) ? "启用" : "无脚骨"));
 
         for (GiantessBoneSlot slot : GiantessBoneSlot.values()) {
             String mapped = slotToName.get(slot);

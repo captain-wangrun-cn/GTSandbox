@@ -36,6 +36,8 @@ public final class GiantessPostureController {
             float leftArmIkWeight, float leftArmUpX, float leftArmUpY, float leftArmUpZ, float leftArmLowX,
             float rightArmIkWeight, float rightArmUpX, float rightArmUpY, float rightArmUpZ, float rightArmLowX,
             float headWatchWeight, float headWatchPitchDeg, float headWatchYawDeg,
+            float leftFootGroundWeight, float rightFootGroundWeight,
+            float leftFootSwingPitchDeg, float rightFootSwingPitchDeg,
             boolean eyesClosed
     ) {
     }
@@ -93,6 +95,7 @@ public final class GiantessPostureController {
                     0, 0, 0, -3, 8,
                     0, 0, 0, 3, 8,
                     0, 0, 0,
+                    1.0F, 1.0F, 0.0F, 0.0F,
                     false
             );
         };
@@ -196,6 +199,10 @@ public final class GiantessPostureController {
                 1.0F, leftArmIK.upperRotXDeg(), leftArmIK.upperRotYDeg(), -7.0F, leftArmIK.lowerRotXDeg(),
                 rightArmBusy ? 0.0F : 1.0F, rightArmIK.upperRotXDeg(), rightArmIK.upperRotYDeg(), 7.0F, rightArmIK.lowerRotXDeg(),
                 watchW, watchPitch, 0.0F,
+                this.cliffEdgeSitting ? 0.0F : 1.0F,
+                this.cliffEdgeSitting ? 0.0F : 1.0F,
+                this.cliffEdgeSitting ? -12.0F : 0.0F,
+                this.cliffEdgeSitting ? -12.0F : 0.0F,
                 false
         );
     }
@@ -263,6 +270,7 @@ public final class GiantessPostureController {
                 1.0F, leftArmIK.upperRotXDeg(), leftArmIK.upperRotYDeg(), -5.0F, leftArmIK.lowerRotXDeg(),
                 rightArmBusy ? 0.0F : 1.0F, rightArmIK.upperRotXDeg(), rightArmIK.upperRotYDeg(), 5.0F, rightArmIK.lowerRotXDeg(),
                 0.0F, 0.0F, 0.0F,
+                1.0F, 0.0F, 0.0F, -16.0F,
                 false
         );
     }
@@ -321,6 +329,7 @@ public final class GiantessPostureController {
                 1.0F, leftArmIK.upperRotXDeg(), leftArmIK.upperRotYDeg(), -6.0F, leftArmIK.lowerRotXDeg(),
                 rightArmBusy ? 0.0F : 1.0F, rightArmIK.upperRotXDeg(), rightArmIK.upperRotYDeg(), 6.0F, rightArmIK.lowerRotXDeg(),
                 watchW, watchPitch, 0.0F,
+                0.0F, 0.0F, -15.0F, -15.0F,
                 false
         );
     }
@@ -372,6 +381,7 @@ public final class GiantessPostureController {
                 1.0F, lArmUpX, lArmUpY, lArmUpZ, lArmLowX,
                 rightArmBusy ? 0.0F : 1.0F, rArmUpX, rArmUpY, rArmUpZ, rArmLowX,
                 0.85F, 18.0F, 14.0F,
+                0.0F, 0.0F, -14.0F, -14.0F,
                 true
         );
     }

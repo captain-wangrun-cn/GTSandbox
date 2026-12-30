@@ -46,7 +46,12 @@ public final class GiantessClientPoseSmoother {
     public static final int CH_R_ARM_UP_Z = 23;
     public static final int CH_R_ARM_LOW_X = 24;
 
-    private static final int CHANNEL_COUNT = 25;
+    public static final int CH_L_FOOT_GROUND_W = 25;
+    public static final int CH_R_FOOT_GROUND_W = 26;
+    public static final int CH_L_FOOT_SWING_PITCH = 27;
+    public static final int CH_R_FOOT_SWING_PITCH = 28;
+
+    private static final int CHANNEL_COUNT = 29;
 
     /**
      * 主骨骼临界阻尼自然频率（rad/s）：
@@ -54,6 +59,12 @@ public final class GiantessClientPoseSmoother {
      * 同时把 20Hz 折线拐角与偶发 1-tick 同步抖动彻底磨平为 C² 光滑曲线。
      */
     private static final float MAIN_OMEGA = 44.0F;
+
+    /**
+     * 骨盆与着地支撑腿高频临界阻尼自然频率（rad/s）：
+     * 82 rad/s 对应约 12ms 极速响应（零超调），确保承重支撑脚紧钉世界坐标落点不产生渲染帧滑步发漂。
+     */
+    private static final float STANCE_OMEGA = 82.0F;
 
     private final float[] prevTick = new float[CHANNEL_COUNT];
     private final float[] currTick = new float[CHANNEL_COUNT];
@@ -141,6 +152,13 @@ public final class GiantessClientPoseSmoother {
         }
         System.arraycopy(this.currTick, 0, this.prevTick, 0, CHANNEL_COUNT);
         this.readChannelsInto(entity, this.currTick);
+        // 满力 360° 抡圆投掷收尾回绕右臂 X 角（±360° 等价角）时同步平移历史与平滑态，避免客户端倒转甩回
+        float armDelta = this.currTick[CH_R_ARM_UP_X] - this.prevTick[CH_R_ARM_UP_X];
+        if (Math.abs(armDelta) > 180.0F) {
+            float shift = Math.round(armDelta / 360.0F) * 360.0F;
+            this.prevTick[CH_R_ARM_UP_X] += shift;
+            this.smoothVal[CH_R_ARM_UP_X] += shift;
+        }
     }
 
     /**
@@ -211,6 +229,11 @@ public final class GiantessClientPoseSmoother {
         out[CH_R_ARM_UP_Y] = e.getRightArmIkUpperRotY();
         out[CH_R_ARM_UP_Z] = e.getRightArmUpperRotZ();
         out[CH_R_ARM_LOW_X] = e.getRightArmIkLowerRotX();
+
+        out[CH_L_FOOT_GROUND_W] = e.getLeftFootGroundWeight();
+        out[CH_R_FOOT_GROUND_W] = e.getRightFootGroundWeight();
+        out[CH_L_FOOT_SWING_PITCH] = e.getLeftFootSwingPitchDeg();
+        out[CH_R_FOOT_SWING_PITCH] = e.getRightFootSwingPitchDeg();
     }
 
     /**
@@ -261,15 +284,20 @@ public final class GiantessClientPoseSmoother {
         float dtSec = (float) Math.min(deltaTicks * 0.05D, 0.05D);
         this.lastRenderAnimTick = animTick;
 
-        // 1. 全 25 通道：partialTick 内插 + 帧率无关解析临界阻尼微滤（零超调、C² 光滑）
-        float exp = (float) Math.exp(-MAIN_OMEGA * dtSec);
+        // 1. 全 29 通道：partialTick 内插 + 分通道解析临界阻尼微滤（骨盆与着地支撑腿使用高频锁地阻尼消除滑步发漂）
+        float mainExp = (float) Math.exp(-MAIN_OMEGA * dtSec);
+        float stanceExp = (float) Math.exp(-STANCE_OMEGA * dtSec);
+        boolean leftLegStance = this.currTick[CH_L_FOOT_GROUND_W] >= 0.85F;
+        boolean rightLegStance = this.currTick[CH_R_FOOT_GROUND_W] >= 0.85F;
         for (int i = 0; i < CHANNEL_COUNT; i++) {
+            float omega = resolveChannelOmega(i, leftLegStance, rightLegStance);
+            float exp = (omega == STANCE_OMEGA) ? stanceExp : mainExp;
             float target = Mth.lerp(pt, this.prevTick[i], this.currTick[i]);
             float x = this.smoothVal[i] - target;
             float v = this.smoothVel[i];
-            float temp = v + MAIN_OMEGA * x;
+            float temp = v + omega * x;
             this.smoothVal[i] = target + (x + temp * dtSec) * exp;
-            this.smoothVel[i] = (v - temp * MAIN_OMEGA * dtSec) * exp;
+            this.smoothVel[i] = (v - temp * omega * dtSec) * exp;
         }
 
         // 2. 计算按体型归一化的满帧局部速度与角速度，驱动发丝与裙摆次级弹性物理
@@ -386,6 +414,22 @@ public final class GiantessClientPoseSmoother {
                 -7.5F, 7.5F);
         this.skirtPitch.step(skTargetPitch, 64.0F * freqMul, 10.2F * freqMul, dtSec, 13.0F);
         this.skirtRoll.step(skTargetRoll, 64.0F * freqMul, 10.2F * freqMul, dtSec, 8.5F);
+    }
+
+    private static float resolveChannelOmega(int channel, boolean leftLegStance, boolean rightLegStance) {
+        if (channel == CH_PELVIS_OFFSET || channel == CH_PELVIS_SHIFT_X) {
+            return STANCE_OMEGA;
+        }
+        if (leftLegStance && channel >= CH_L_LEG_UP_X && channel <= CH_L_LEG_LOW_X) {
+            return STANCE_OMEGA;
+        }
+        if (rightLegStance && channel >= CH_R_LEG_UP_X && channel <= CH_R_LEG_LOW_X) {
+            return STANCE_OMEGA;
+        }
+        if (channel == CH_L_FOOT_GROUND_W || channel == CH_R_FOOT_GROUND_W) {
+            return STANCE_OMEGA;
+        }
+        return MAIN_OMEGA;
     }
 
     public float get(int channel) {

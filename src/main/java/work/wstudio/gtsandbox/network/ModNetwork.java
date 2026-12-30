@@ -5,6 +5,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
@@ -29,6 +30,8 @@ import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
+import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
+import work.wstudio.gtsandbox.physics.GiantessPhysicsEvents;
 import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.GiantessRegistrySavedData;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
@@ -95,6 +98,7 @@ public final class ModNetwork {
     public static final int ACTION_CRUSH_LOOK = 34;
     public static final int ACTION_PALM_SLAM_LOOK = 35;
     public static final int ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL = 36;
+    public static final int ACTION_PREPARE_THROW = 37;
 
     private static int nextPacketId = 0;
 
@@ -166,6 +170,13 @@ public final class ModNetwork {
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
 
         CHANNEL.registerMessage(nextPacketId++,
+                S2CArmPlaceGracePacket.class,
+                S2CArmPlaceGracePacket::encode,
+                S2CArmPlaceGracePacket::decode,
+                S2CArmPlaceGracePacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        CHANNEL.registerMessage(nextPacketId++,
                 C2SGiantessSetModelPacket.class,
                 C2SGiantessSetModelPacket::encode,
                 C2SGiantessSetModelPacket::decode,
@@ -185,15 +196,48 @@ public final class ModNetwork {
                 C2SPointCommandPacket::decode,
                 C2SPointCommandPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SRadialCommandPacket.class,
+                C2SRadialCommandPacket::encode,
+                C2SRadialCommandPacket::decode,
+                C2SRadialCommandPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SPlaceCommandPacket.class,
+                C2SPlaceCommandPacket::encode,
+                C2SPlaceCommandPacket::decode,
+                C2SPlaceCommandPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        CHANNEL.registerMessage(nextPacketId++,
+                C2SThrowDirectionPacket.class,
+                C2SThrowDirectionPacket::encode,
+                C2SThrowDirectionPacket::decode,
+                C2SThrowDirectionPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 
-    public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId, Vec3 launchPos, Vec3 launchVel) {
+    public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId,
+                                         Vec3 launchPos, Vec3 launchVel,
+                                         GiantessPhysicsEvents.BallisticProfile profile) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new S2CThrowLaunchPacket(
                         giantessEntityId,
                         launchPos.x, launchPos.y, launchPos.z,
-                        launchVel.x, launchVel.y, launchVel.z
+                        launchVel.x, launchVel.y, launchVel.z,
+                        profile.ballisticTicks(),
+                        profile.horizDrag(),
+                        profile.effectiveGravity(),
+                        profile.vertDrag()
                 ));
+    }
+
+    public static void sendArmPlaceGraceTo(ServerPlayer player, int giantessEntityId,
+                                           int durationTicks, boolean fullBody) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new S2CArmPlaceGracePacket(giantessEntityId, durationTicks, fullBody));
     }
 
     /**
@@ -352,6 +396,7 @@ public final class ModNetwork {
                     ACTION_GRAB,
                     ACTION_RELEASE,
                     ACTION_THROW,
+                    ACTION_PREPARE_THROW,
                     ACTION_CLIMB,
                     ACTION_SET_PACE,
                     ACTION_RUSH_LOOK,
@@ -629,6 +674,9 @@ public final class ModNetwork {
                     }
                     case ACTION_THROW -> {
                         target.releaseImmediately(true);
+                    }
+                    case ACTION_PREPARE_THROW -> {
+                        target.startPrepareThrow(player);
                     }
                     case ACTION_CLIMB -> {
                         boolean ok = target.tryStartMantleClimb(target.yBodyRot);
@@ -1003,12 +1051,17 @@ public final class ModNetwork {
 
     /**
      * 巨娘蓄力抛飞玩家时由服务端直推客户端权威发射包：
-     * 立刻赋予完整抛射初速度、清理手掌碰撞豁免期，彻底解决单机/联机客户端滞后把玩家初速度清零的问题！
+     * 立刻赋予完整抛射初速度、自适应高空弹道阻力/重力曲线与自身 OBB 碰撞豁免期，
+     * 彻底解决单机/联机客户端滞后把玩家初速度清零或弹道失配的问题！
      */
     public record S2CThrowLaunchPacket(
             int giantessEntityId,
             double x, double y, double z,
-            double vx, double vy, double vz
+            double vx, double vy, double vz,
+            int ballisticTicks,
+            double horizDrag,
+            double effectiveGravity,
+            double vertDrag
     ) {
         public static void encode(S2CThrowLaunchPacket msg, FriendlyByteBuf buf) {
             buf.writeVarInt(msg.giantessEntityId);
@@ -1018,12 +1071,18 @@ public final class ModNetwork {
             buf.writeDouble(msg.vx);
             buf.writeDouble(msg.vy);
             buf.writeDouble(msg.vz);
+            buf.writeVarInt(msg.ballisticTicks);
+            buf.writeDouble(msg.horizDrag);
+            buf.writeDouble(msg.effectiveGravity);
+            buf.writeDouble(msg.vertDrag);
         }
 
         public static S2CThrowLaunchPacket decode(FriendlyByteBuf buf) {
             return new S2CThrowLaunchPacket(
                     buf.readVarInt(),
                     buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readVarInt(),
                     buf.readDouble(), buf.readDouble(), buf.readDouble()
             );
         }
@@ -1032,6 +1091,37 @@ public final class ModNetwork {
             NetworkEvent.Context ctx = ctxSupplier.get();
             ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                     () -> () -> ClientPacketHandler.handleThrowLaunch(msg)));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 巨娘放到世界地面/松手撤掌时同步 OBB 撤离豁免期至客户端，
+     * 防止 100x~500x 巨掌或起身时的头/躯干/腿 OBB 在客户端碰撞解算中把玩家顶上高空摔死。
+     */
+    public record S2CArmPlaceGracePacket(
+            int giantessEntityId,
+            int durationTicks,
+            boolean fullBody
+    ) {
+        public static void encode(S2CArmPlaceGracePacket msg, FriendlyByteBuf buf) {
+            buf.writeVarInt(msg.giantessEntityId);
+            buf.writeVarInt(msg.durationTicks);
+            buf.writeBoolean(msg.fullBody);
+        }
+
+        public static S2CArmPlaceGracePacket decode(FriendlyByteBuf buf) {
+            return new S2CArmPlaceGracePacket(
+                    buf.readVarInt(),
+                    buf.readVarInt(),
+                    buf.readBoolean()
+            );
+        }
+
+        public static void handle(S2CArmPlaceGracePacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> ClientPacketHandler.handleArmPlaceGrace(msg)));
             ctx.setPacketHandled(true);
         }
     }
@@ -1194,12 +1284,15 @@ public final class ModNetwork {
                 ServerLevel level = player.serverLevel();
                 ItemStack controller = findHeldController(player);
                 boolean survivalMode = isSurvivalController(controller);
-                String tag = getControllerTag(survivalMode);
+                String tag = controller.isEmpty() ? "[近距沟通]" : getControllerTag(survivalMode);
 
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
                     GiantessRegistrySavedData.Entry entry = GiantessRegistrySavedData.get(level).getEntry(msg.targetUuid);
-                    if (entry != null && (!survivalMode || entry.isOwner(player.getUUID()))) {
+                    boolean canSeeEntry = entry != null && (controller.isEmpty()
+                            ? (entry.ownerUuid() == null || entry.isOwner(player.getUUID()))
+                            : (!survivalMode || entry.isOwner(player.getUUID())));
+                    if (canSeeEntry) {
                         double dist = Math.sqrt(
                                 (entry.x() - player.getX()) * (entry.x() - player.getX())
                                         + (entry.y() - player.getY()) * (entry.y() - player.getY())
@@ -1220,6 +1313,14 @@ public final class ModNetwork {
                     player.displayClientMessage(Component.literal(
                             "§c" + tag + " 你尚未与该实体建立契约，无法控制"), true);
                     return;
+                }
+                if (controller.isEmpty()) {
+                    if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
+                        player.displayClientMessage(Component.literal(
+                                "§c[近距沟通] 该巨娘已绑定其他主人，无法发送指令"), true);
+                        return;
+                    }
+                    target.assignOwnerIfAbsent(player);
                 }
 
                 Vec3 dest = new Vec3(msg.x, msg.y, msg.z);
@@ -1263,6 +1364,359 @@ public final class ModNetwork {
                 return living;
             }
             return null;
+        }
+    }
+
+    /**
+     * 客户端通过「双击右键近距沟通轮盘」发往服务端的受限安全动作包：
+     * 仅放行近距陪伴类白名单动作，并校验 OBB 表面距离与实体归属权限。
+     */
+    public record C2SRadialCommandPacket(
+            UUID targetUuid,
+            int actionId,
+            float floatValue
+    ) {
+        private static final double MIN_ALLOWED_RANGE = 18.0D;
+        private static final double MAX_ALLOWED_RANGE = 260.0D;
+        private static final double RANGE_SCALE_FACTOR = 1.65D;
+
+        public static void encode(C2SRadialCommandPacket msg, FriendlyByteBuf buf) {
+            buf.writeUUID(msg.targetUuid);
+            buf.writeVarInt(msg.actionId);
+            buf.writeFloat(msg.floatValue);
+        }
+
+        public static C2SRadialCommandPacket decode(FriendlyByteBuf buf) {
+            return new C2SRadialCommandPacket(
+                    buf.readUUID(),
+                    buf.readVarInt(),
+                    buf.readFloat()
+            );
+        }
+
+        private static boolean isAllowedAction(int actionId) {
+            return switch (actionId) {
+                case ACTION_GRAB,
+                        ACTION_PLACE_SHOULDER,
+                        ACTION_RELEASE,
+                        ACTION_THROW,
+                        ACTION_PREPARE_THROW,
+                        ACTION_TOGGLE_FOLLOW,
+                        ACTION_STOP,
+                        ACTION_CLIMB,
+                        ACTION_SET_PACE,
+                        ACTION_SET_POSTURE,
+                        ACTION_SET_SOUND,
+                        ACTION_CLAIM_OWNER -> true;
+                default -> false;
+            };
+        }
+
+        public static void handle(C2SRadialCommandPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null || !Float.isFinite(msg.floatValue) || !isAllowedAction(msg.actionId)) {
+                    return;
+                }
+                ServerLevel level = player.serverLevel();
+                GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
+                if (target == null) {
+                    player.displayClientMessage(
+                            Component.literal("§c[近距沟通] 指定的巨人实体不存在或已被卸载"), true);
+                    return;
+                }
+
+                // 1. 按 3D OBB 表面距离校验玩家是否仍在容许近距沟通范围内
+                double maxDist = Math.min(
+                        MAX_ALLOWED_RANGE,
+                        Math.max(MIN_ALLOWED_RANGE, target.getGiantessScale() * RANGE_SCALE_FACTOR)
+                );
+                double distSq = GiantessObbCollisionManager.distanceToGiantessObbsSqr(
+                        target, player.getEyePosition());
+                if (distSq > maxDist * maxDist) {
+                    player.displayClientMessage(
+                            Component.literal("§e[近距沟通] 距离过远，请靠近后再试"), true);
+                    return;
+                }
+
+                // 2. 校验契约归属（无主自动建立，已绑定其他主人时仅 OP 可干预）
+                if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
+                    player.displayClientMessage(
+                            Component.literal("§c[近距沟通] 该巨娘已绑定其他主人，无法发送指令"), true);
+                    return;
+                }
+
+                String label = target.hasCustomName() && target.getCustomName() != null
+                        ? target.getCustomName().getString()
+                        : String.format("巨人(%.0fx)", target.getGiantessScale());
+
+                if (msg.actionId == ACTION_CLAIM_OWNER) {
+                    if (target.isOwner(player)) {
+                        player.displayClientMessage(
+                                Component.literal("§a[近距沟通] 你已与 " + label + " 建立契约"), true);
+                    } else {
+                        target.setOwnerUuid(player.getUUID());
+                        player.displayClientMessage(
+                                Component.literal("§a[近距沟通] 已与 " + label + " 建立契约"), true);
+                    }
+                    return;
+                }
+
+                target.assignOwnerIfAbsent(player);
+
+                // 3. 分发受限白名单动作并反馈简洁状态
+                switch (msg.actionId) {
+                    case ACTION_GRAB -> {
+                        target.startGrabbing(player);
+                        player.displayClientMessage(
+                                Component.literal("§f[近距沟通] " + label + " 正在伸手捧起你"), true);
+                    }
+                    case ACTION_PLACE_SHOULDER -> {
+                        target.startPlacingOnShoulder(player);
+                        player.displayClientMessage(
+                                Component.literal("§f[近距沟通] " + label + " 正在将你放到肩上"), true);
+                    }
+                    case ACTION_RELEASE -> {
+                        target.startPlacingDown();
+                        player.displayClientMessage(
+                                Component.literal("§f[近距沟通] " + label + " 正在温柔放下"), true);
+                    }
+                    case ACTION_THROW -> {
+                        target.releaseImmediately(true);
+                        player.displayClientMessage(
+                                Component.literal("§f[近距沟通] " + label + " 将你蓄力抛出"), true);
+                    }
+                    case ACTION_PREPARE_THROW -> {
+                        target.startPrepareThrow(player);
+                        player.displayClientMessage(
+                                Component.literal("§f[近距沟通] " + label + " 正用右手托起你准备抛掷"), true);
+                    }
+                    case ACTION_TOGGLE_FOLLOW -> {
+                        boolean following = target.toggleFollowPlayer(player);
+                        player.displayClientMessage(Component.literal(
+                                following
+                                        ? "§a[近距沟通] " + label + " 开始跟随你"
+                                        : "§7[近距沟通] " + label + " 已停止跟随"), true);
+                    }
+                    case ACTION_STOP -> {
+                        target.stopMovement();
+                        player.displayClientMessage(
+                                Component.literal("§7[近距沟通] " + label + " 已原地停下"), true);
+                    }
+                    case ACTION_CLIMB -> {
+                        boolean ok = target.tryStartMantleClimb(target.yBodyRot);
+                        player.displayClientMessage(Component.literal(
+                                ok
+                                        ? "§f[近距沟通] " + label + " 开始攀爬高台"
+                                        : "§7[近距沟通] 周围未找到手臂可达的实心高地台沿"), true);
+                    }
+                    case ACTION_SET_PACE -> {
+                        int pace = Math.round(msg.floatValue);
+                        if (pace != GiantessDummyEntity.PACE_WALK && pace != GiantessDummyEntity.PACE_JOG) {
+                            pace = GiantessDummyEntity.PACE_WALK;
+                        }
+                        target.setPaceMode(pace);
+                        player.displayClientMessage(Component.literal(
+                                "§f[近距沟通] 步态已切换为：" + GiantessDummyEntity.getPaceModeDisplayName(pace)), true);
+                    }
+                    case ACTION_SET_POSTURE -> {
+                        int posture = Mth.clamp(
+                                Math.round(msg.floatValue),
+                                GiantessDummyEntity.POSTURE_STANDING,
+                                GiantessDummyEntity.POSTURE_CURL_SLEEP);
+                        target.setPosture(posture);
+                        player.displayClientMessage(Component.literal(
+                                "§f[近距沟通] 姿态已切换为：" + GiantessDummyEntity.getPostureDisplayName(posture)), true);
+                    }
+                    case ACTION_SET_SOUND -> {
+                        float sound = Mth.clamp(
+                                msg.floatValue,
+                                GiantessDummyEntity.MIN_FOOTSTEP_SOUND_SCALE,
+                                GiantessDummyEntity.MAX_FOOTSTEP_SOUND_SCALE);
+                        target.setFootstepSoundScale(sound);
+                        player.displayClientMessage(Component.literal(
+                                String.format("§f[近距沟通] 脚步音量已设为 %.0f%%", sound * 100.0F)), true);
+                    }
+                    default -> {
+                    }
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 解耦交互「放到」包：支持直接选定世界坐标，或选中巨大娘自身身体 OBB 部位表面。
+     */
+    public record C2SPlaceCommandPacket(
+            UUID targetUuid,
+            double x,
+            double y,
+            double z,
+            boolean isBodyPart,
+            String partId,
+            double localX,
+            double localY,
+            double localZ
+    ) {
+        public static void encode(C2SPlaceCommandPacket msg, FriendlyByteBuf buf) {
+            buf.writeUUID(msg.targetUuid);
+            buf.writeDouble(msg.x);
+            buf.writeDouble(msg.y);
+            buf.writeDouble(msg.z);
+            buf.writeBoolean(msg.isBodyPart);
+            if (msg.isBodyPart) {
+                buf.writeUtf(msg.partId == null ? "" : msg.partId, 64);
+                buf.writeDouble(msg.localX);
+                buf.writeDouble(msg.localY);
+                buf.writeDouble(msg.localZ);
+            }
+        }
+
+        public static C2SPlaceCommandPacket decode(FriendlyByteBuf buf) {
+            UUID uuid = buf.readUUID();
+            double x = buf.readDouble();
+            double y = buf.readDouble();
+            double z = buf.readDouble();
+            boolean isBody = buf.readBoolean();
+            String partId = "";
+            double lx = 0.0D;
+            double ly = 0.0D;
+            double lz = 0.0D;
+            if (isBody) {
+                partId = buf.readUtf(64);
+                lx = buf.readDouble();
+                ly = buf.readDouble();
+                lz = buf.readDouble();
+            }
+            return new C2SPlaceCommandPacket(uuid, x, y, z, isBody, partId, lx, ly, lz);
+        }
+
+        public static void handle(C2SPlaceCommandPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null
+                        || !Double.isFinite(msg.x)
+                        || !Double.isFinite(msg.y)
+                        || !Double.isFinite(msg.z)
+                        || !Double.isFinite(msg.localX)
+                        || !Double.isFinite(msg.localY)
+                        || !Double.isFinite(msg.localZ)) {
+                    return;
+                }
+                ServerLevel level = player.serverLevel();
+                ItemStack controller = findHeldController(player);
+                boolean survivalMode = isSurvivalController(controller);
+
+                GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
+                if (target == null) {
+                    player.displayClientMessage(Component.literal("§c[放置] 指定的巨人实体不存在或已被卸载"), true);
+                    return;
+                }
+
+                if (survivalMode && !target.isOwner(player)) {
+                    player.displayClientMessage(Component.literal("§c[契约控制器] 你尚未与该实体建立契约，无法控制"), true);
+                    return;
+                }
+                if (controller.isEmpty()) {
+                    if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
+                        player.displayClientMessage(Component.literal("§c[近距沟通] 该巨娘已绑定其他主人，无法发送指令"), true);
+                        return;
+                    }
+                    target.assignOwnerIfAbsent(player);
+                }
+
+                boolean alreadyHolding = target.getGrabbedEntity() == player
+                        && target.getGrabState() != GiantessDummyEntity.GRAB_IDLE;
+                if (!alreadyHolding) {
+                    double maxRange = Math.min(260.0D, Math.max(18.0D, target.getGiantessScale() * 1.65D));
+                    double distSq = GiantessObbCollisionManager.distanceToGiantessObbsSqr(
+                            target, player.getEyePosition());
+                    if (distSq > maxRange * maxRange) {
+                        player.displayClientMessage(Component.literal("§e[放置] 距离过远，请靠近后再试"), true);
+                        return;
+                    }
+                }
+
+                if (msg.isBodyPart && !msg.partId.isBlank()) {
+                    target.startPlaceOnBodyPart(player, msg.partId, new Vec3(msg.localX, msg.localY, msg.localZ));
+                } else {
+                    Vec3 dest = new Vec3(msg.x, msg.y, msg.z);
+                    double maxDestDist = Math.max(220.0D, target.getGiantessScale() * 12.0D);
+                    if (dest.distanceToSqr(target.position()) > maxDestDist * maxDestDist
+                            && dest.distanceToSqr(player.position()) > maxDestDist * maxDestDist) {
+                        player.displayClientMessage(Component.literal("§e[放置] 目标地点距离过远"), true);
+                        return;
+                    }
+                    target.startPlaceAtWorld(player, dest);
+                }
+            });
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 解耦交互「丢到」方向式抛投确认/取消包（GRAB_THROW_AIM 状态下生效）。
+     */
+    public record C2SThrowDirectionPacket(
+            int giantessEntityId,
+            boolean cancel,
+            double dirX,
+            double dirY,
+            double dirZ,
+            float powerMultiplier
+    ) {
+        public static void encode(C2SThrowDirectionPacket msg, FriendlyByteBuf buf) {
+            buf.writeVarInt(msg.giantessEntityId);
+            buf.writeBoolean(msg.cancel);
+            buf.writeDouble(msg.dirX);
+            buf.writeDouble(msg.dirY);
+            buf.writeDouble(msg.dirZ);
+            buf.writeFloat(msg.powerMultiplier);
+        }
+
+        public static C2SThrowDirectionPacket decode(FriendlyByteBuf buf) {
+            return new C2SThrowDirectionPacket(
+                    buf.readVarInt(),
+                    buf.readBoolean(),
+                    buf.readDouble(),
+                    buf.readDouble(),
+                    buf.readDouble(),
+                    buf.readFloat()
+            );
+        }
+
+        public static void handle(C2SThrowDirectionPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
+            NetworkEvent.Context ctx = ctxSupplier.get();
+            ctx.enqueueWork(() -> {
+                ServerPlayer player = ctx.getSender();
+                if (player == null
+                        || !Double.isFinite(msg.dirX)
+                        || !Double.isFinite(msg.dirY)
+                        || !Double.isFinite(msg.dirZ)
+                        || !Float.isFinite(msg.powerMultiplier)) {
+                    return;
+                }
+                Entity ent = player.serverLevel().getEntity(msg.giantessEntityId);
+                if (!(ent instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
+                    return;
+                }
+                if (giantess.getGrabbedEntity() != player
+                        || giantess.getGrabState() != GiantessDummyEntity.GRAB_THROW_AIM) {
+                    return;
+                }
+                if (msg.cancel) {
+                    giantess.cancelThrowAim();
+                } else {
+                    giantess.confirmDirectionalThrow(
+                            new Vec3(msg.dirX, msg.dirY, msg.dirZ),
+                            Mth.clamp(msg.powerMultiplier, 0.50F, 2.00F)
+                    );
+                }
+            });
+            ctx.setPacketHandled(true);
         }
     }
 }

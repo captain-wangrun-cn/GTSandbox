@@ -90,6 +90,7 @@ public class GiantessClimbController {
             float leftLegUpX, float leftLegUpY, float leftLegUpZ, float leftLegLowX,
             float rightLegUpX, float rightLegUpY, float rightLegUpZ, float rightLegLowX,
             float headWatchWeight, float headWatchPitchDeg, float headWatchYawDeg,
+            float leftFootGroundWeight, float rightFootGroundWeight,
             @Nullable Vec3 gripImpactPos,
             boolean impactIsFoot,
             boolean finished
@@ -683,6 +684,8 @@ public class GiantessClimbController {
                 leftLegIk.upperRotXDeg(), leftLegIk.upperRotYDeg(), leftLegIk.upperRotZDeg(), leftLegIk.lowerRotXDeg(),
                 rightLegIk.upperRotXDeg(), rightLegIk.upperRotYDeg(), rightLegIk.upperRotZDeg(), rightLegIk.lowerRotXDeg(),
                 0.88F * this.climbBlend, this.smoothedHeadPitch, this.smoothedHeadYaw,
+                this.leftFoot.isMoving() ? 0.25F : 0.85F,
+                this.rightFoot.isMoving() ? 0.25F : 0.85F,
                 impactPos, impactIsFoot, finished
         );
     }
@@ -1034,6 +1037,7 @@ public class GiantessClimbController {
                 0.0F, 0.0F, 0.0F, 0.0F,
                 0.0F, 0.0F, 0.0F, 0.0F,
                 0.0F, 0.0F, 0.0F,
+                1.0F, 1.0F,
                 null, false, true
         );
     }

@@ -63,6 +63,10 @@ public final class GiantessDirectedAttackController {
             float headWatchWeight,
             float headWatchPitchDeg,
             float headWatchYawDeg,
+            float leftFootGroundWeight,
+            float rightFootGroundWeight,
+            float leftFootSwingPitchDeg,
+            float rightFootSwingPitchDeg,
             boolean fastSlamJoints,
             @Nullable Vec3 impactPos,
             boolean impactIsPalm,
@@ -529,6 +533,13 @@ public final class GiantessDirectedAttackController {
             this.cancel();
         }
 
+        float strikeGroundW = (this.phase == PHASE_WINDUP) ? 0.35F : 1.0F;
+        float strikeSwingPitch = (this.phase == PHASE_WINDUP) ? -10.0F : 0.0F;
+        float lFootGroundW = this.useLeftFoot ? strikeGroundW : 1.0F;
+        float rFootGroundW = this.useLeftFoot ? 1.0F : strikeGroundW;
+        float lFootSwingPitch = this.useLeftFoot ? strikeSwingPitch : 0.0F;
+        float rFootSwingPitch = this.useLeftFoot ? 0.0F : strikeSwingPitch;
+
         return new AttackPose(
                 pelvisOffsetPx, pelvisShiftXPx,
                 torsoPitchDeg, torsoRollDeg,
@@ -539,6 +550,7 @@ public final class GiantessDirectedAttackController {
                 rightArmX, rightArmZ, rightArmLowX,
                 false, 0.0F, 0.0F, 0.0F, 8.0F,
                 finished ? 0.0F : 0.95F, watchPitch, 0.0F,
+                lFootGroundW, rFootGroundW, lFootSwingPitch, rFootSwingPitch,
                 fastSlam,
                 impactPos, false, this.mode == MODE_STOMP_MULTI, tracked,
                 finished, finalLeft, finalRight
@@ -709,6 +721,7 @@ public final class GiantessDirectedAttackController {
                 0.0F, 3.0F, 8.0F,
                 true, armIkWeight, armIK.upperRotXDeg(), armIK.upperRotYDeg(), armIK.lowerRotXDeg(),
                 finished ? 0.0F : 0.95F, watchPitch, 0.0F,
+                1.0F, 1.0F, 0.0F, 0.0F,
                 fastSlam,
                 impactPos, true, true, tracked,
                 finished, finalLeft, finalRight

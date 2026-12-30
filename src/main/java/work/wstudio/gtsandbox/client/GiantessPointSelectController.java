@@ -13,6 +13,9 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -38,6 +41,9 @@ import work.wstudio.gtsandbox.entity.GiantessMacroLocomotion;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.physics.BodyClimbStateRegistry;
+import work.wstudio.gtsandbox.physics.GiantessObbCollisionManager;
+import work.wstudio.gtsandbox.physics.GiantessObbRig;
+import work.wstudio.gtsandbox.physics.OrientedBox;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -60,7 +66,8 @@ public final class GiantessPointSelectController {
         RUSH(ModNetwork.C2SPointCommandPacket.MODE_RUSH, GiantessDirectedAttackController.MODE_NONE),
         STOMP(ModNetwork.C2SPointCommandPacket.MODE_STOMP, GiantessDirectedAttackController.MODE_STOMP_SINGLE),
         CRUSH(ModNetwork.C2SPointCommandPacket.MODE_CRUSH, GiantessDirectedAttackController.MODE_STOMP_MULTI),
-        PALM_SLAM(ModNetwork.C2SPointCommandPacket.MODE_PALM_SLAM, GiantessDirectedAttackController.MODE_PALM_SLAM);
+        PALM_SLAM(ModNetwork.C2SPointCommandPacket.MODE_PALM_SLAM, GiantessDirectedAttackController.MODE_PALM_SLAM),
+        PLACE(-1, GiantessDirectedAttackController.MODE_NONE);
 
         private final int packetMode;
         private final int directedAttackMode;
@@ -86,7 +93,10 @@ public final class GiantessPointSelectController {
     private static final double GOTO_MAX_RANGE = 600.0D;
     private static final double RUSH_MAX_RANGE = 800.0D;
     private static final double ATTACK_MAX_RANGE = 320.0D;
+    private static final double PLACE_BASE_RANGE = 110.0D;
+    private static final double PLACE_MAX_RANGE = 260.0D;
     private static final double SKY_FALLBACK_DIST = 80.0D;
+    private static final Vec3 UP_AXIS = new Vec3(0.0D, 1.0D, 0.0D);
 
     private static boolean selecting = false;
     @Nullable
@@ -97,6 +107,12 @@ public final class GiantessPointSelectController {
     private static Vec3 previewTarget = null;
     @Nullable
     private static Entity previewTargetEntity = null;
+    private static boolean previewIsBodyPart = false;
+    @Nullable
+    private static String previewBodyPartId = null;
+    @Nullable
+    private static Vec3 previewBodyLocalOffset = null;
+    private static Vec3 previewSurfaceNormal = UP_AXIS;
 
     private GiantessPointSelectController() {
     }
@@ -124,9 +140,13 @@ public final class GiantessPointSelectController {
         requireLeftRelease = true;
         previewTarget = null;
         previewTargetEntity = null;
+        previewIsBodyPart = false;
+        previewBodyPartId = null;
+        previewBodyLocalOffset = null;
+        previewSurfaceNormal = UP_AXIS;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            float pitch = mode == SelectMode.GOTO ? 1.05F : 1.25F;
+            float pitch = (mode == SelectMode.GOTO || mode == SelectMode.PLACE) ? 1.05F : 1.25F;
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.7F, pitch);
         }
     }
@@ -138,6 +158,10 @@ public final class GiantessPointSelectController {
         requireLeftRelease = false;
         previewTarget = null;
         previewTargetEntity = null;
+        previewIsBodyPart = false;
+        previewBodyPartId = null;
+        previewBodyLocalOffset = null;
+        previewSurfaceNormal = UP_AXIS;
     }
 
     @SubscribeEvent
@@ -178,6 +202,25 @@ public final class GiantessPointSelectController {
                 sampleSelectionTarget(mc);
             }
             if (previewTarget != null && targetUuid != null) {
+                if (selectMode == SelectMode.PLACE) {
+                    String partId = previewIsBodyPart && previewBodyPartId != null ? previewBodyPartId : "";
+                    Vec3 localOff = previewIsBodyPart && previewBodyLocalOffset != null
+                            ? previewBodyLocalOffset : Vec3.ZERO;
+                    ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SPlaceCommandPacket(
+                            targetUuid,
+                            previewTarget.x,
+                            previewTarget.y,
+                            previewTarget.z,
+                            previewIsBodyPart,
+                            partId,
+                            localOff.x,
+                            localOff.y,
+                            localOff.z
+                    ));
+                    mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.65F, 1.08F);
+                    cancelSelection();
+                    return;
+                }
                 int entityId = (selectMode.isDirectedAttack() && previewTargetEntity != null && previewTargetEntity.isAlive())
                         ? previewTargetEntity.getId()
                         : -1;
@@ -224,8 +267,20 @@ public final class GiantessPointSelectController {
         if (mc.level == null || mc.player == null) {
             previewTarget = null;
             previewTargetEntity = null;
+            previewIsBodyPart = false;
+            previewBodyPartId = null;
+            previewBodyLocalOffset = null;
+            previewSurfaceNormal = UP_AXIS;
             return;
         }
+        if (selectMode == SelectMode.PLACE) {
+            samplePlaceTarget(mc);
+            return;
+        }
+        previewIsBodyPart = false;
+        previewBodyPartId = null;
+        previewBodyLocalOffset = null;
+        previewSurfaceNormal = UP_AXIS;
         if (selectMode.isDirectedAttack()) {
             GiantessDummyEntity bound = findClientGiantess(mc, targetUuid);
             GiantessControllerItem.DirectedAimResult aim =
@@ -249,6 +304,127 @@ public final class GiantessPointSelectController {
         previewTarget = new Vec3(airPt.x, groundY, airPt.z);
     }
 
+    /**
+     * 采样「放到」目标：同时检测世界方块与目标巨大娘自身 3D OBB 身体部位表面。
+     */
+    private static void samplePlaceTarget(Minecraft mc) {
+        previewTargetEntity = null;
+        previewIsBodyPart = false;
+        previewBodyPartId = null;
+        previewBodyLocalOffset = null;
+        previewSurfaceNormal = UP_AXIS;
+
+        GiantessDummyEntity bound = findClientGiantess(mc, targetUuid);
+        float scale = bound != null ? bound.getGiantessScale() : 10.0F;
+        double maxRange = Math.min(PLACE_MAX_RANGE, PLACE_BASE_RANGE + scale * 2.5D);
+        Vec3 eye = mc.player.getEyePosition(1.0F);
+        Vec3 look = mc.player.getLookAngle();
+        Vec3 end = eye.add(look.scale(maxRange));
+
+        // 1. 先求取世界实心方块最近命中
+        double bestDistSq = maxRange * maxRange;
+        Vec3 bestPos = null;
+        Vec3 bestNormal = UP_AXIS;
+        BlockHitResult blockHit = mc.level.clip(new ClipContext(
+                eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+        if (blockHit.getType() == HitResult.Type.BLOCK) {
+            bestDistSq = eye.distanceToSqr(blockHit.getLocation());
+            bestNormal = Vec3.atLowerCornerOf(blockHit.getDirection().getNormal());
+            bestPos = blockHit.getLocation().add(bestNormal.scale(0.04D));
+        }
+
+        // 2. 检测是否指向该巨大娘自身的身体 OBB（复用 GiantessObbCollisionManager 射线检测）
+        if (bound != null && bound.getObbRig().isInitialized()) {
+            boolean holdingPlayer = bound.getGrabState() != GiantessDummyEntity.GRAB_IDLE
+                    && bound.getGrabbedEntity() == mc.player;
+            AABB rayBox = new AABB(eye, end).inflate(2.0D);
+            boolean hitCandidate = GiantessObbCollisionManager.findClosestGiantessRayHit(
+                    mc.level, mc.player, eye, end, rayBox,
+                    entity -> entity == bound, 0.06D, false, bestDistSq) != null;
+
+            GiantessObbCollisionManager.ObbRayHit obbHit = null;
+            if (hitCandidate) {
+                obbHit = findPlaceableBodyObbHit(bound, eye, end, bestDistSq, holdingPlayer, scale);
+            }
+            if (obbHit != null) {
+                Vec3 normal = estimateObbHitNormal(obbHit.box(), obbHit.hitPos());
+                previewIsBodyPart = true;
+                previewBodyPartId = obbHit.box().partId;
+                previewBodyLocalOffset = obbHit.box().worldToLocal(obbHit.hitPos());
+                previewSurfaceNormal = normal;
+                previewTarget = obbHit.hitPos().add(normal.scale(0.05D));
+                return;
+            }
+        }
+
+        if (bestPos != null) {
+            previewTarget = bestPos;
+            previewSurfaceNormal = bestNormal;
+            return;
+        }
+
+        // 3. 未命中任何方块或身体时回退到前方地面
+        double fallbackDist = Mth.clamp(24.0D + scale * 1.1D, 24.0D, 85.0D);
+        Vec3 airPt = eye.add(look.scale(fallbackDist));
+        double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(
+                mc.level, airPt.x, airPt.z, mc.player.getY(), scale);
+        previewTarget = new Vec3(airPt.x, groundY + 0.04D, airPt.z);
+        previewSurfaceNormal = UP_AXIS;
+    }
+
+    @Nullable
+    private static GiantessObbCollisionManager.ObbRayHit findPlaceableBodyObbHit(
+            GiantessDummyEntity giantess,
+            Vec3 start,
+            Vec3 end,
+            double maxDistSq,
+            boolean skipCloseHoldingHands,
+            float scale
+    ) {
+        double closeHandSkipDistSq = Math.pow(Math.max(1.8D, scale * 0.22D), 2.0D);
+        Vec3 bestHit = null;
+        OrientedBox bestBox = null;
+        double bestDistSq = maxDistSq;
+
+        for (OrientedBox box : giantess.getObbRig().getCurrentBoxes()) {
+            Vec3 hit = box.clipRay(start, end, 0.06D);
+            if (hit == null) {
+                continue;
+            }
+            double distSq = start.distanceToSqr(hit);
+            if (skipCloseHoldingHands && distSq <= closeHandSkipDistSq && isHoldingHandBox(box)) {
+                continue;
+            }
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                bestHit = hit;
+                bestBox = box;
+            }
+        }
+        return bestHit != null ? new GiantessObbCollisionManager.ObbRayHit(bestHit, bestBox, bestDistSq) : null;
+    }
+
+    private static boolean isHoldingHandBox(OrientedBox box) {
+        return box.region == OrientedBox.BodyRegion.ARM
+                || box.partId.equals("arm_l_low")
+                || box.partId.equals("arm_r_low")
+                || box.partId.equals(GiantessObbRig.CUPPED_PALM_PLATFORM_ID);
+    }
+
+    private static Vec3 estimateObbHitNormal(OrientedBox box, Vec3 hitPos) {
+        Vec3 local = box.worldToLocal(hitPos);
+        double dx = Math.abs(Math.abs(local.x) - box.hx);
+        double dy = Math.abs(Math.abs(local.y) - box.hy);
+        double dz = Math.abs(Math.abs(local.z) - box.hz);
+        if (dx <= dy && dx <= dz) {
+            return box.axisX.scale(local.x >= 0.0D ? 1.0D : -1.0D).normalize();
+        }
+        if (dy <= dz) {
+            return box.axisY.scale(local.y >= 0.0D ? 1.0D : -1.0D).normalize();
+        }
+        return box.axisZ.scale(local.z >= 0.0D ? 1.0D : -1.0D).normalize();
+    }
+
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES
@@ -265,7 +441,23 @@ public final class GiantessPointSelectController {
         Vec3 cam = event.getCamera().getPosition();
         float time = mc.player.tickCount + event.getPartialTick();
         float pulse = 0.90F + 0.10F * Mth.sin(time * 0.24F);
-        Vec3 target = previewTarget;
+        Vec3 target = currentTargetOrPreview();
+
+        PoseStack poseStack = event.getPoseStack();
+        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
+
+        poseStack.pushPose();
+        poseStack.translate(-cam.x, -cam.y, -cam.z);
+        Matrix4f mat4 = poseStack.last().pose();
+
+        if (selectMode == SelectMode.PLACE) {
+            // 「放到」极简纯白标记：纯白圆环 + 圆环正中心细小垂直纯白光柱
+            drawMinimalWhiteMarker(consumer, mat4, cam, target, previewSurfaceNormal);
+            poseStack.popPose();
+            buffers.endBatch(RenderType.debugQuads());
+            return;
+        }
 
         boolean rushMode = selectMode == SelectMode.RUSH;
         float r = rushMode ? 1.00F : 0.22F;
@@ -282,14 +474,6 @@ public final class GiantessPointSelectController {
 
         double outerRadius = 1.65D * pulse * radiusScale;
         double outerThickness = 0.20D * thickScale;
-
-        PoseStack poseStack = event.getPoseStack();
-        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
-
-        poseStack.pushPose();
-        poseStack.translate(-cam.x, -cam.y, -cam.z);
-        Matrix4f mat4 = poseStack.last().pose();
 
         drawThickHorizontalRing(consumer, mat4, target.x, ringY, target.z,
                 outerRadius, outerThickness, 36, r, g, b, 0.88F);
@@ -308,6 +492,78 @@ public final class GiantessPointSelectController {
         buffers.endBatch(RenderType.debugQuads());
     }
 
+    private static Vec3 currentTargetOrPreview() {
+        return previewTarget != null ? previewTarget : Vec3.ZERO;
+    }
+
+    /**
+     * 统一极简纯白落点标记（供「放到」与「丢到」落点共同复用）：
+     * 纯白圆环 + 圆环正中心一根细小纯白垂直光柱（贴合身体侧壁时沿表面法线法向立起）。
+     */
+    public static void drawMinimalWhiteMarker(VertexConsumer consumer, Matrix4f mat4,
+                                              Vec3 cam, Vec3 pos, @Nullable Vec3 surfaceNormal) {
+        Vec3 normal = (surfaceNormal != null && surfaceNormal.lengthSqr() > 1.0E-5D)
+                ? surfaceNormal.normalize() : UP_AXIS;
+        double camDist = cam.distanceTo(pos);
+        double radiusScale = Mth.clamp(camDist / 28.0D, 0.90D, 2.50D);
+        double thickScale = Mth.clamp(camDist / 22.0D, 0.85D, 3.00D);
+        double lift = 0.04D + Math.min(0.22D, camDist * 0.0025D);
+        Vec3 center = pos.add(normal.scale(lift));
+
+        double ringRadius = 0.95D * radiusScale;
+        double ringThickness = 0.085D * thickScale;
+        double pillarHeight = 2.45D * Math.max(1.0D, radiusScale * 0.95D);
+        double pillarHalfWidth = 0.042D * thickScale;
+
+        // 构建圆环所在平面正交基 (tangent, bitangent)
+        Vec3 ref = Math.abs(normal.y) < 0.92D ? UP_AXIS : new Vec3(1.0D, 0.0D, 0.0D);
+        Vec3 tangent = normal.cross(ref).normalize();
+        Vec3 bitangent = normal.cross(tangent).normalize();
+
+        double innerR = Math.max(0.05D, ringRadius - ringThickness * 0.5D);
+        double outerR = ringRadius + ringThickness * 0.5D;
+        int segments = 48;
+        for (int i = 0; i < segments; i++) {
+            double ang0 = (Mth.TWO_PI * i) / segments;
+            double ang1 = (Mth.TWO_PI * (i + 1)) / segments;
+            double c0 = Math.cos(ang0);
+            double s0 = Math.sin(ang0);
+            double c1 = Math.cos(ang1);
+            double s1 = Math.sin(ang1);
+
+            Vec3 d0 = tangent.scale(c0).add(bitangent.scale(s0));
+            Vec3 d1 = tangent.scale(c1).add(bitangent.scale(s1));
+
+            Vec3 p0 = center.add(d0.scale(innerR));
+            Vec3 p1 = center.add(d0.scale(outerR));
+            Vec3 p2 = center.add(d1.scale(outerR));
+            Vec3 p3 = center.add(d1.scale(innerR));
+
+            consumer.vertex(mat4, (float) p0.x, (float) p0.y, (float) p0.z).color(1.0F, 1.0F, 1.0F, 0.92F).endVertex();
+            consumer.vertex(mat4, (float) p1.x, (float) p1.y, (float) p1.z).color(1.0F, 1.0F, 1.0F, 0.92F).endVertex();
+            consumer.vertex(mat4, (float) p2.x, (float) p2.y, (float) p2.z).color(1.0F, 1.0F, 1.0F, 0.92F).endVertex();
+            consumer.vertex(mat4, (float) p3.x, (float) p3.y, (float) p3.z).color(1.0F, 1.0F, 1.0F, 0.92F).endVertex();
+        }
+
+        // 中心细小纯白垂直光柱（十字双面，底部纯白高亮，顶部柔隐）
+        Vec3 top = center.add(normal.scale(pillarHeight));
+        emitPillarBlade(consumer, mat4, center, top, tangent.scale(pillarHalfWidth));
+        emitPillarBlade(consumer, mat4, center, top, bitangent.scale(pillarHalfWidth));
+    }
+
+    private static void emitPillarBlade(VertexConsumer consumer, Matrix4f mat4,
+                                        Vec3 base, Vec3 top, Vec3 sideOffset) {
+        Vec3 b0 = base.subtract(sideOffset);
+        Vec3 b1 = base.add(sideOffset);
+        Vec3 t1 = top.add(sideOffset);
+        Vec3 t0 = top.subtract(sideOffset);
+
+        consumer.vertex(mat4, (float) b0.x, (float) b0.y, (float) b0.z).color(1.0F, 1.0F, 1.0F, 0.92F).endVertex();
+        consumer.vertex(mat4, (float) b1.x, (float) b1.y, (float) b1.z).color(1.0F, 1.0F, 1.0F, 0.92F).endVertex();
+        consumer.vertex(mat4, (float) t1.x, (float) t1.y, (float) t1.z).color(1.0F, 1.0F, 1.0F, 0.0F).endVertex();
+        consumer.vertex(mat4, (float) t0.x, (float) t0.y, (float) t0.z).color(1.0F, 1.0F, 1.0F, 0.0F).endVertex();
+    }
+
     /**
      * 在右侧绘制选点提示或手持控制板快捷操作提示（与掌心/攀爬 HUD 互斥，不提示右键打开面板）。
      */
@@ -320,7 +576,11 @@ public final class GiantessPointSelectController {
         if (mc.player == null || mc.level == null || mc.screen != null || mc.options.hideGui) {
             return;
         }
-        if (GiantessHoldAimController.isInAimMode() || isPlayerBeingGrabbed(mc)) {
+        if (GiantessHoldAimController.isInAimMode()) {
+            return;
+        }
+        // 已被捧持期间仅放行「放到」选点卡片，避免遮盖双手捧持 HUD
+        if (isPlayerBeingGrabbed(mc) && !(selecting && selectMode == SelectMode.PLACE)) {
             return;
         }
 
@@ -331,12 +591,17 @@ public final class GiantessPointSelectController {
         int screenW = event.getWindow().getGuiScaledWidth();
         int screenH = event.getWindow().getGuiScaledHeight();
 
-        // 1. 正在为「走到 / 奔袭 / 重踏 / 连踩 / 掌拍」选择地点或目标
+        // 1. 正在为「放到 / 走到 / 奔袭 / 重踏 / 连踩 / 掌拍」选择地点或目标
         if (selecting) {
             String title;
             int accent;
             String confirmText;
             switch (selectMode) {
+                case PLACE -> {
+                    title = "§f● 放到这里";
+                    accent = 0xFFFFFFFF;
+                    confirmText = "确认放置位置";
+                }
                 case RUSH -> {
                     title = "§6● 选择地点 · 奔袭";
                     accent = 0xFFFFAA33;
@@ -365,7 +630,11 @@ public final class GiantessPointSelectController {
             }
 
             List<KeyHintRow> rows = new ArrayList<>();
-            if (selectMode.isDirectedAttack() && previewTargetEntity != null && previewTargetEntity.isAlive()) {
+            if (selectMode == SelectMode.PLACE && previewIsBodyPart) {
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.text("目标", ChatFormatting.WHITE),
+                        SilverKeyIcons.text("放到她的身体位置", ChatFormatting.WHITE)));
+            } else if (selectMode.isDirectedAttack() && previewTargetEntity != null && previewTargetEntity.isAlive()) {
                 rows.add(new KeyHintRow(
                         SilverKeyIcons.text("锁定", ChatFormatting.RED),
                         SilverKeyIcons.text(previewTargetEntity.getDisplayName().getString(), ChatFormatting.WHITE)));
