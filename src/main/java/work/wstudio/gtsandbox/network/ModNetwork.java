@@ -409,8 +409,8 @@ public final class ModNetwork {
         };
     }
 
-    private static String getControllerTag(boolean survivalMode) {
-        return survivalMode ? "[契约控制器]" : "[创造终端]";
+    private static Component getControllerTagComponent(boolean survivalMode) {
+        return Component.translatable(survivalMode ? "gtsandbox.tag.survival" : "gtsandbox.tag.creative");
     }
 
     @Nullable
@@ -553,12 +553,12 @@ public final class ModNetwork {
                 ServerLevel level = player.serverLevel();
                 ItemStack controller = findHeldController(player);
                 boolean survivalMode = isSurvivalController(controller);
-                String tag = getControllerTag(survivalMode);
+                Component tag = getControllerTagComponent(survivalMode);
 
                 // 服务端权威鉴权：生存契约控制器禁止一切调试、传送、缩放、改模、删除与全服规则修改
                 if (survivalMode && !isActionAllowedInSurvival(msg.actionId)) {
-                    player.displayClientMessage(Component.literal(
-                            "§c" + tag + " 当前为生存契约控制器，无法执行此操作（请使用创造终端）"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.action.survival_forbidden", tag), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -569,13 +569,14 @@ public final class ModNetwork {
                     int mode = Math.round(msg.floatValue);
                     if (!controller.isEmpty()) {
                         if (survivalMode && mode == GiantessControllerItem.MODE_TP_LOOK) {
-                            player.displayClientMessage(Component.literal(
-                                    "§c" + tag + " 生存契约模式不支持快捷传送"), true);
+                            player.displayClientMessage(
+                                    Component.translatable("gtsandbox.message.action.survival_no_tp", tag), true);
                         } else {
                             GiantessControllerItem.setQuickMode(controller, mode);
                         }
                     } else {
-                        player.displayClientMessage(Component.literal("§c" + tag + " 请先手持控制器后再切换快捷模式"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.action.hold_controller", tag), true);
                     }
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
@@ -605,7 +606,8 @@ public final class ModNetwork {
                     if (handleUnloadedGiantessAction(player, level, controller, survivalMode, tag, msg)) {
                         return;
                     }
-                    player.displayClientMessage(Component.literal("§c" + tag + " 指定的巨人实体不存在或已被移除"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.action.not_found", tag), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -620,8 +622,9 @@ public final class ModNetwork {
                 if (survivalMode) {
                     boolean canBindUnowned = msg.actionId == ACTION_SELECT_BIND && !target.hasOwner();
                     if (!target.isOwner(player) && !canBindUnowned) {
-                        player.displayClientMessage(Component.literal(
-                                "§c" + tag + " 你尚未与 " + label + " 建立契约，无法控制该实体"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.action.not_contracted_target", tag, label),
+                                true);
                         if (msg.refreshGui) {
                             sendGiantessListTo(player, false);
                         }
@@ -638,7 +641,8 @@ public final class ModNetwork {
                     }
                     case ACTION_CLAIM_OWNER -> {
                         if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
-                            player.displayClientMessage(Component.literal("§c[控制终端] 该实体已绑定其他主人（需 OP 权限转让）"), true);
+                            player.displayClientMessage(
+                                    Component.translatable("gtsandbox.message.action.owned_by_other"), true);
                         } else {
                             target.setOwnerUuid(player.getUUID());
                         }
@@ -681,7 +685,8 @@ public final class ModNetwork {
                     case ACTION_CLIMB -> {
                         boolean ok = target.tryStartMantleClimb(target.yBodyRot);
                         if (!ok) {
-                            player.displayClientMessage(Component.literal("§7[控制终端] 周围未找到手臂可达的实心高地台沿"), true);
+                            player.displayClientMessage(
+                                    Component.translatable("gtsandbox.message.action.climb_no_ledge"), true);
                         }
                     }
                     case ACTION_TP_TO_PLAYER -> {
@@ -759,7 +764,7 @@ public final class ModNetwork {
                 ServerLevel level,
                 ItemStack controller,
                 boolean survivalMode,
-                String tag,
+                Component tag,
                 C2SGiantessActionPacket msg
         ) {
             GiantessRegistrySavedData registry = GiantessRegistrySavedData.get(level);
@@ -796,8 +801,8 @@ public final class ModNetwork {
                     GiantessDummyEntity loaded = GiantessRegistrySavedData.forceLoadAndResolve(level, entry);
                     if (loaded == null) {
                         registry.remove(entry.uuid());
-                        player.displayClientMessage(Component.literal(
-                                "§c" + tag + " 源区块中已找不到 " + label + "，已自动清理失效记录"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.action.stale_removed", tag, label), true);
                     } else {
                         Vec3 look = Vec3.directionFromRotation(0.0F, player.getYRot());
                         double offset = Math.max(8.0D, loaded.getGiantessScale() * 0.75D);
@@ -820,10 +825,12 @@ public final class ModNetwork {
                     }
                 }
                 default -> {
-                    String hint = survivalMode
-                            ? String.format("§e%s 伙伴 %s 位于未加载区块（距 %.0fm），靠近后即可互动", tag, label, dist)
-                            : String.format("§e%s %s 位于未加载区块（距 %.0fm），请先传送到她身边或将其传送过来", tag, label, dist);
-                    player.displayClientMessage(Component.literal(hint), true);
+                    String distStr = String.format(java.util.Locale.ROOT, "%.0f", dist);
+                    player.displayClientMessage(Component.translatable(
+                            survivalMode
+                                    ? "gtsandbox.message.action.unloaded_survival"
+                                    : "gtsandbox.message.action.unloaded_creative",
+                            tag, label, distStr), true);
                 }
             }
             if (msg.refreshGui) {
@@ -1164,8 +1171,8 @@ public final class ModNetwork {
                     return;
                 }
                 if (isSurvivalController(findHeldController(player))) {
-                    player.displayClientMessage(Component.literal(
-                            "§c[契约控制器] 生存契约模式下无法切换模型外观（请使用创造终端）"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.model.survival_forbidden"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -1173,7 +1180,8 @@ public final class ModNetwork {
                 }
                 GiantessDummyEntity target = resolveTargetGiantess(player.serverLevel(), msg.targetUuid);
                 if (target == null) {
-                    player.displayClientMessage(Component.literal("§c[控制终端] 指定的巨人实体不存在或已被卸载"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.model.not_found"), true);
                     if (msg.refreshGui) {
                         sendGiantessListTo(player, false);
                     }
@@ -1284,7 +1292,9 @@ public final class ModNetwork {
                 ServerLevel level = player.serverLevel();
                 ItemStack controller = findHeldController(player);
                 boolean survivalMode = isSurvivalController(controller);
-                String tag = controller.isEmpty() ? "[近距沟通]" : getControllerTag(survivalMode);
+                Component tag = controller.isEmpty()
+                        ? Component.translatable("gtsandbox.tag.comm")
+                        : getControllerTagComponent(survivalMode);
 
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
@@ -1299,25 +1309,28 @@ public final class ModNetwork {
                                         + (entry.z() - player.getZ()) * (entry.z() - player.getZ())
                         );
                         String label = entry.resolveDisplayName(1);
-                        String hint = survivalMode
-                                ? String.format("§e%s 伙伴 %s 位于未加载区块（距 %.0fm），靠近后即可互动", tag, label, dist)
-                                : String.format("§e%s %s 位于未加载区块（距 %.0fm），请先传送到她身边或将其传送过来", tag, label, dist);
-                        player.displayClientMessage(Component.literal(hint), true);
+                        String distStr = String.format(java.util.Locale.ROOT, "%.0f", dist);
+                        player.displayClientMessage(Component.translatable(
+                                survivalMode
+                                        ? "gtsandbox.message.action.unloaded_survival"
+                                        : "gtsandbox.message.action.unloaded_creative",
+                                tag, label, distStr), true);
                     } else {
-                        player.displayClientMessage(Component.literal("§c" + tag + " 指定的巨人实体不存在或已被移除"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.action.not_found", tag), true);
                     }
                     return;
                 }
 
                 if (survivalMode && !target.isOwner(player)) {
-                    player.displayClientMessage(Component.literal(
-                            "§c" + tag + " 你尚未与该实体建立契约，无法控制"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.action.not_contracted", tag), true);
                     return;
                 }
                 if (controller.isEmpty()) {
                     if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
-                        player.displayClientMessage(Component.literal(
-                                "§c[近距沟通] 该巨娘已绑定其他主人，无法发送指令"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.comm.owned_by_other"), true);
                         return;
                     }
                     target.assignOwnerIfAbsent(player);
@@ -1423,7 +1436,7 @@ public final class ModNetwork {
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
                     player.displayClientMessage(
-                            Component.literal("§c[近距沟通] 指定的巨人实体不存在或已被卸载"), true);
+                            Component.translatable("gtsandbox.message.comm.not_found"), true);
                     return;
                 }
 
@@ -1436,14 +1449,14 @@ public final class ModNetwork {
                         target, player.getEyePosition());
                 if (distSq > maxDist * maxDist) {
                     player.displayClientMessage(
-                            Component.literal("§e[近距沟通] 距离过远，请靠近后再试"), true);
+                            Component.translatable("gtsandbox.message.comm.too_far"), true);
                     return;
                 }
 
                 // 2. 校验契约归属（无主自动建立，已绑定其他主人时仅 OP 可干预）
                 if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
                     player.displayClientMessage(
-                            Component.literal("§c[近距沟通] 该巨娘已绑定其他主人，无法发送指令"), true);
+                            Component.translatable("gtsandbox.message.comm.owned_by_other"), true);
                     return;
                 }
 
@@ -1454,11 +1467,11 @@ public final class ModNetwork {
                 if (msg.actionId == ACTION_CLAIM_OWNER) {
                     if (target.isOwner(player)) {
                         player.displayClientMessage(
-                                Component.literal("§a[近距沟通] 你已与 " + label + " 建立契约"), true);
+                                Component.translatable("gtsandbox.message.comm.already_claimed", label), true);
                     } else {
                         target.setOwnerUuid(player.getUUID());
                         player.displayClientMessage(
-                                Component.literal("§a[近距沟通] 已与 " + label + " 建立契约"), true);
+                                Component.translatable("gtsandbox.message.comm.claimed", label), true);
                     }
                     return;
                 }
@@ -1470,46 +1483,48 @@ public final class ModNetwork {
                     case ACTION_GRAB -> {
                         target.startGrabbing(player);
                         player.displayClientMessage(
-                                Component.literal("§f[近距沟通] " + label + " 正在伸手捧起你"), true);
+                                Component.translatable("gtsandbox.message.comm.grab", label), true);
                     }
                     case ACTION_PLACE_SHOULDER -> {
                         target.startPlacingOnShoulder(player);
                         player.displayClientMessage(
-                                Component.literal("§f[近距沟通] " + label + " 正在将你放到肩上"), true);
+                                Component.translatable("gtsandbox.message.comm.shoulder", label), true);
                     }
                     case ACTION_RELEASE -> {
                         target.startPlacingDown();
                         player.displayClientMessage(
-                                Component.literal("§f[近距沟通] " + label + " 正在温柔放下"), true);
+                                Component.translatable("gtsandbox.message.comm.release", label), true);
                     }
                     case ACTION_THROW -> {
                         target.releaseImmediately(true);
                         player.displayClientMessage(
-                                Component.literal("§f[近距沟通] " + label + " 将你蓄力抛出"), true);
+                                Component.translatable("gtsandbox.message.comm.throw", label), true);
                     }
                     case ACTION_PREPARE_THROW -> {
                         target.startPrepareThrow(player);
                         player.displayClientMessage(
-                                Component.literal("§f[近距沟通] " + label + " 正用右手托起你准备抛掷"), true);
+                                Component.translatable("gtsandbox.message.comm.prepare_throw", label), true);
                     }
                     case ACTION_TOGGLE_FOLLOW -> {
                         boolean following = target.toggleFollowPlayer(player);
-                        player.displayClientMessage(Component.literal(
+                        player.displayClientMessage(Component.translatable(
                                 following
-                                        ? "§a[近距沟通] " + label + " 开始跟随你"
-                                        : "§7[近距沟通] " + label + " 已停止跟随"), true);
+                                        ? "gtsandbox.message.comm.follow_on"
+                                        : "gtsandbox.message.comm.follow_off",
+                                label), true);
                     }
                     case ACTION_STOP -> {
                         target.stopMovement();
                         player.displayClientMessage(
-                                Component.literal("§7[近距沟通] " + label + " 已原地停下"), true);
+                                Component.translatable("gtsandbox.message.comm.stop", label), true);
                     }
                     case ACTION_CLIMB -> {
                         boolean ok = target.tryStartMantleClimb(target.yBodyRot);
-                        player.displayClientMessage(Component.literal(
+                        player.displayClientMessage(
                                 ok
-                                        ? "§f[近距沟通] " + label + " 开始攀爬高台"
-                                        : "§7[近距沟通] 周围未找到手臂可达的实心高地台沿"), true);
+                                        ? Component.translatable("gtsandbox.message.comm.climb_ok", label)
+                                        : Component.translatable("gtsandbox.message.comm.climb_no_ledge"),
+                                true);
                     }
                     case ACTION_SET_PACE -> {
                         int pace = Math.round(msg.floatValue);
@@ -1517,8 +1532,9 @@ public final class ModNetwork {
                             pace = GiantessDummyEntity.PACE_WALK;
                         }
                         target.setPaceMode(pace);
-                        player.displayClientMessage(Component.literal(
-                                "§f[近距沟通] 步态已切换为：" + GiantessDummyEntity.getPaceModeDisplayName(pace)), true);
+                        player.displayClientMessage(Component.translatable(
+                                "gtsandbox.message.comm.pace_set",
+                                Component.translatable(GiantessDummyEntity.getPaceModeTranslationKey(pace))), true);
                     }
                     case ACTION_SET_POSTURE -> {
                         int posture = Mth.clamp(
@@ -1526,8 +1542,11 @@ public final class ModNetwork {
                                 GiantessDummyEntity.POSTURE_STANDING,
                                 GiantessDummyEntity.POSTURE_CURL_SLEEP);
                         target.setPosture(posture);
-                        player.displayClientMessage(Component.literal(
-                                "§f[近距沟通] 姿态已切换为：" + GiantessDummyEntity.getPostureDisplayName(posture)), true);
+                        player.displayClientMessage(Component.translatable(
+                                "gtsandbox.message.comm.posture_set",
+                                Component.translatable(
+                                        work.wstudio.gtsandbox.entity.GiantessPostureController
+                                                .getTranslationKey(posture))), true);
                     }
                     case ACTION_SET_SOUND -> {
                         float sound = Mth.clamp(
@@ -1535,8 +1554,9 @@ public final class ModNetwork {
                                 GiantessDummyEntity.MIN_FOOTSTEP_SOUND_SCALE,
                                 GiantessDummyEntity.MAX_FOOTSTEP_SOUND_SCALE);
                         target.setFootstepSoundScale(sound);
-                        player.displayClientMessage(Component.literal(
-                                String.format("§f[近距沟通] 脚步音量已设为 %.0f%%", sound * 100.0F)), true);
+                        player.displayClientMessage(Component.translatable(
+                                "gtsandbox.message.comm.sound_set",
+                                String.format(java.util.Locale.ROOT, "%.0f", sound * 100.0F)), true);
                     }
                     default -> {
                     }
@@ -1612,17 +1632,20 @@ public final class ModNetwork {
 
                 GiantessDummyEntity target = resolveTargetGiantess(level, msg.targetUuid);
                 if (target == null) {
-                    player.displayClientMessage(Component.literal("§c[放置] 指定的巨人实体不存在或已被卸载"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.place.not_found"), true);
                     return;
                 }
 
                 if (survivalMode && !target.isOwner(player)) {
-                    player.displayClientMessage(Component.literal("§c[契约控制器] 你尚未与该实体建立契约，无法控制"), true);
+                    player.displayClientMessage(
+                            Component.translatable("gtsandbox.message.place.not_contracted"), true);
                     return;
                 }
                 if (controller.isEmpty()) {
                     if (target.hasOwner() && !target.isOwner(player) && !player.hasPermissions(2)) {
-                        player.displayClientMessage(Component.literal("§c[近距沟通] 该巨娘已绑定其他主人，无法发送指令"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.comm.owned_by_other"), true);
                         return;
                     }
                     target.assignOwnerIfAbsent(player);
@@ -1635,7 +1658,8 @@ public final class ModNetwork {
                     double distSq = GiantessObbCollisionManager.distanceToGiantessObbsSqr(
                             target, player.getEyePosition());
                     if (distSq > maxRange * maxRange) {
-                        player.displayClientMessage(Component.literal("§e[放置] 距离过远，请靠近后再试"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.place.too_far"), true);
                         return;
                     }
                 }
@@ -1647,7 +1671,8 @@ public final class ModNetwork {
                     double maxDestDist = Math.max(220.0D, target.getGiantessScale() * 12.0D);
                     if (dest.distanceToSqr(target.position()) > maxDestDist * maxDestDist
                             && dest.distanceToSqr(player.position()) > maxDestDist * maxDestDist) {
-                        player.displayClientMessage(Component.literal("§e[放置] 目标地点距离过远"), true);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.place.dest_too_far"), true);
                         return;
                     }
                     target.startPlaceAtWorld(player, dest);

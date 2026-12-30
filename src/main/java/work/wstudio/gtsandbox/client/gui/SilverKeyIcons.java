@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
@@ -99,6 +100,20 @@ public final class SilverKeyIcons {
     }
 
     /**
+     * 构造显式切回原版默认字体的本地化文本组件。
+     */
+    public static MutableComponent translatable(String key, Object... args) {
+        return Component.translatable(key, args).withStyle(DEFAULT_STYLE);
+    }
+
+    /**
+     * 构造指定颜色的原版默认字体本地化文本组件。
+     */
+    public static MutableComponent translatable(String key, ChatFormatting color, Object... args) {
+        return Component.translatable(key, args).withStyle(DEFAULT_STYLE.withColor(color));
+    }
+
+    /**
      * 获取大写英文字母或数字对应的自绘立体键帽字符（A-Z / 0-9）。
      */
     public static String letterKey(char ch) {
@@ -159,7 +174,7 @@ public final class SilverKeyIcons {
      */
     public static MutableComponent holdKey(Component keyIcon) {
         return Component.empty()
-                .append(text("长按", ChatFormatting.GRAY))
+                .append(translatable("gtsandbox.hud.key.hold", ChatFormatting.GRAY))
                 .append(text(" "))
                 .append(keyIcon);
     }
@@ -196,7 +211,7 @@ public final class SilverKeyIcons {
      */
     public static MutableComponent keyCapForInput(InputConstants.Key key) {
         if (key == InputConstants.UNKNOWN) {
-            return text("[未绑定]", ChatFormatting.GRAY);
+            return text(I18n.get("gtsandbox.hud.key.unbound"), ChatFormatting.GRAY);
         }
 
         int value = key.getValue();

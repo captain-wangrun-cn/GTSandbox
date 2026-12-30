@@ -2,6 +2,7 @@ package work.wstudio.gtsandbox.client;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
@@ -109,7 +110,7 @@ public final class GiantessCloseCommController {
 
         if (mc.player != null && target.hasOwner() && !target.isOwner(mc.player)) {
             mc.player.displayClientMessage(
-                    Component.literal("§e[近距沟通] 该巨娘已有其他主人，无法打开沟通轮盘"), true);
+                    Component.translatable("gtsandbox.message.comm.other_owner_menu"), true);
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.55F, 0.78F);
             return;
         }
@@ -151,14 +152,14 @@ public final class GiantessCloseCommController {
         List<KeyHintRow> rows = List.of(
                 new KeyHintRow(
                         SilverKeyIcons.doubleTap(useKey),
-                        SilverKeyIcons.text("近距沟通", ChatFormatting.WHITE)
+                        SilverKeyIcons.translatable("gtsandbox.hud.comm.open", ChatFormatting.WHITE)
                 )
         );
         KeyHintHudCard.render(
                 event.getGuiGraphics(),
                 event.getWindow().getGuiScaledWidth(),
                 event.getWindow().getGuiScaledHeight(),
-                "§f● 近距沟通",
+                I18n.get("gtsandbox.hud.comm.title"),
                 HUD_ACCENT_WHITE,
                 rows,
                 false,

@@ -1,5 +1,6 @@
 package work.wstudio.gtsandbox.client.model;
 
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
@@ -364,13 +365,17 @@ public final class SkeletonBoneMapper {
                 alignment, proportions
         );
 
-        String limbMode = (hasLeftArmLower && hasRightArmLower && hasLeftLegLower && hasRightLegLower)
-                ? "双段IK"
-                : "单段补偿IK";
-        String shortSummary = String.format(Locale.ROOT,
-                "核心骨 %d/14 (%s) · 高度 %.1fpx -> 缩放 %.2fx · 烘焙OBB %d块",
-                coreCount, limbMode, alignment.measuredHeightPx(), alignment.visualScale(),
-                proportions.bakedObbs().size());
+        String limbMode = I18n.get(
+                (hasLeftArmLower && hasRightArmLower && hasLeftLegLower && hasRightLegLower)
+                        ? "gtsandbox.diag.two_bone_ik"
+                        : "gtsandbox.diag.single_ik");
+        String shortSummary = I18n.get(
+                "gtsandbox.diag.short_summary",
+                String.valueOf(coreCount),
+                limbMode,
+                String.format(Locale.ROOT, "%.1f", alignment.measuredHeightPx()),
+                String.format(Locale.ROOT, "%.2f", alignment.visualScale()),
+                String.valueOf(proportions.bakedObbs().size()));
 
         return new SkeletonRigProfile(
                 slotToName,
@@ -1296,37 +1301,47 @@ public final class SkeletonBoneMapper {
             GiantessRigProportions p
     ) {
         List<String> lines = new ArrayList<>();
-        lines.add(String.format(Locale.ROOT,
-                "总骨骼数: %d | 核心槽位命中: %d/14 | 次级物理骨: %d/11",
-                totalBoneCount, coreCount, secondaryCount));
-        lines.add(String.format(Locale.ROOT,
-                "静态测量: 脚底 Y=%.2fpx, 有效身高 %.2fpx -> 视觉缩放 %.3fx, 脚底补偿 %+.2fpx",
-                alignment.measuredMinYPx(),
-                alignment.measuredHeightPx(),
-                alignment.visualScale(),
-                alignment.yOffsetBlocks() * 16.0F));
-        lines.add(String.format(Locale.ROOT,
-                "贴合 OBB: 烘焙 %d 块 | 髋(±%.1f, %.1f) 腿(%.1f+%.1f) 躯干(Y%.1f, %.1fx%.1f) 肩(±%.1f, %.1f) 臂(%.1f+%.1f)",
-                p.bakedObbs().size(),
-                p.hipX(), p.hipY(), p.legUpperLen(), p.legLowerLen(),
-                p.torsoCenterY(), p.torsoHalfW() * 2.0F, p.torsoHalfD() * 2.0F,
-                p.shoulderX(), p.shoulderY(), p.armUpperLen(), p.armLowerLen()));
-        lines.add(String.format(Locale.ROOT,
-                "结构模式: 骨盆=%s | 腿挂骨盆=%s | 左臂=%s 右臂=%s | 左腿=%s 右腿=%s | 脚踝贴地=%s/%s",
-                hasPelvis ? "独立" : "无(启用全身偏移补偿)",
-                legsParentedToPelvis ? "是" : "否(同步双腿补偿)",
-                hasLeftArmLower ? "双段IK" : "单段等效IK",
-                hasRightArmLower ? "双段IK" : "单段等效IK",
-                hasLeftLegLower ? "双段IK" : "单段等效IK",
-                hasRightLegLower ? "双段IK" : "单段等效IK",
-                slotToName.containsKey(GiantessBoneSlot.LEFT_FOOT) ? "启用" : "无脚骨",
-                slotToName.containsKey(GiantessBoneSlot.RIGHT_FOOT) ? "启用" : "无脚骨"));
+        lines.add(I18n.get("gtsandbox.diag.bone_counts",
+                String.valueOf(totalBoneCount),
+                String.valueOf(coreCount),
+                String.valueOf(secondaryCount)));
+        lines.add(I18n.get("gtsandbox.diag.static_measure",
+                String.format(Locale.ROOT, "%.2f", alignment.measuredMinYPx()),
+                String.format(Locale.ROOT, "%.2f", alignment.measuredHeightPx()),
+                String.format(Locale.ROOT, "%.3f", alignment.visualScale()),
+                String.format(Locale.ROOT, "%+.2f", alignment.yOffsetBlocks() * 16.0F)));
+        lines.add(I18n.get("gtsandbox.diag.baked_obb",
+                String.valueOf(p.bakedObbs().size()),
+                String.format(Locale.ROOT, "%.1f", p.hipX()),
+                String.format(Locale.ROOT, "%.1f", p.hipY()),
+                String.format(Locale.ROOT, "%.1f", p.legUpperLen()),
+                String.format(Locale.ROOT, "%.1f", p.legLowerLen()),
+                String.format(Locale.ROOT, "%.1f", p.torsoCenterY()),
+                String.format(Locale.ROOT, "%.1f", p.torsoHalfW() * 2.0F),
+                String.format(Locale.ROOT, "%.1f", p.torsoHalfD() * 2.0F),
+                String.format(Locale.ROOT, "%.1f", p.shoulderX()),
+                String.format(Locale.ROOT, "%.1f", p.shoulderY()),
+                String.format(Locale.ROOT, "%.1f", p.armUpperLen()),
+                String.format(Locale.ROOT, "%.1f", p.armLowerLen())));
+        String ikTwo = I18n.get("gtsandbox.diag.two_bone_ik");
+        String ikOne = I18n.get("gtsandbox.diag.single_ik_equiv");
+        String footOn = I18n.get("gtsandbox.diag.foot_enabled");
+        String footOff = I18n.get("gtsandbox.diag.foot_missing");
+        lines.add(I18n.get("gtsandbox.diag.structure",
+                I18n.get(hasPelvis ? "gtsandbox.diag.pelvis_independent" : "gtsandbox.diag.pelvis_missing"),
+                I18n.get(legsParentedToPelvis ? "gtsandbox.diag.legs_parented_yes" : "gtsandbox.diag.legs_parented_no"),
+                hasLeftArmLower ? ikTwo : ikOne,
+                hasRightArmLower ? ikTwo : ikOne,
+                hasLeftLegLower ? ikTwo : ikOne,
+                hasRightLegLower ? ikTwo : ikOne,
+                slotToName.containsKey(GiantessBoneSlot.LEFT_FOOT) ? footOn : footOff,
+                slotToName.containsKey(GiantessBoneSlot.RIGHT_FOOT) ? footOn : footOff));
 
         for (GiantessBoneSlot slot : GiantessBoneSlot.values()) {
             String mapped = slotToName.get(slot);
             if (slot.isCore() || mapped != null) {
-                lines.add("  " + slot.canonicalName() + " (" + slot.displayName() + ") -> "
-                        + (mapped != null ? mapped : "未匹配"));
+                lines.add("  " + slot.canonicalName() + " (" + I18n.get(slot.getTranslationKey()) + ") -> "
+                        + (mapped != null ? mapped : I18n.get("gtsandbox.diag.unmatched")));
             }
         }
         return lines;

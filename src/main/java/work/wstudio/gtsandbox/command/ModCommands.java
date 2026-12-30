@@ -29,6 +29,7 @@ import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
@@ -52,7 +53,7 @@ import java.util.function.BiFunction;
 public class ModCommands {
 
     private static final double SEARCH_RADIUS = 1500.0D;             // 查找最近巨大娘的半径（兼容 500x 远眺观景）
-    private static final String MSG_NO_GIANTESS = "附近 1500 格内没有巨大娘实体";
+    private static final String MSG_NO_GIANTESS_KEY = "gtsandbox.command.no_giantess";
 
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
@@ -67,19 +68,21 @@ public class ModCommands {
                                     return executeOnNearest(ctx.getSource(), (player, giantess) -> {
                                         giantess.setGiantessScale(scale);
                                         int blocksHigh = Math.round(scale * 2.0F);
-                                        ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                                "§d[GTSandbox] 体型已调整为 %.1fx（约 %d 格高，脚步声半径约 %.0f 格）",
-                                                scale, blocksHigh, giantess.getFootstepHearingRadiusBlocks())), false);
+                                        ctx.getSource().sendSuccess(() -> Component.translatable(
+                                                "gtsandbox.command.scale.set",
+                                                fmt(scale, "%.1f"),
+                                                String.valueOf(blocksHigh),
+                                                fmt(giantess.getFootstepHearingRadiusBlocks(), "%.0f")), false);
                                         return 1;
                                     });
                                 })))
                 .then(Commands.literal("sound")
                         .executes(ctx -> executeOnNearest(ctx.getSource(), (player, giantess) -> {
-                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                    "§e[GTSandbox] 当前脚步声倍率 %.2fx（当前 %.1fx 体型下有效可闻半径约 %.0f 格，默认 1.0）",
-                                    giantess.getFootstepSoundScale(),
-                                    giantess.getGiantessScale(),
-                                    giantess.getFootstepHearingRadiusBlocks())), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.sound.query",
+                                    fmt(giantess.getFootstepSoundScale(), "%.2f"),
+                                    fmt(giantess.getGiantessScale(), "%.1f"),
+                                    fmt(giantess.getFootstepHearingRadiusBlocks(), "%.0f")), false);
                             return 1;
                         }))
                         .then(Commands.argument("multiplier", FloatArgumentType.floatArg(
@@ -91,13 +94,14 @@ public class ModCommands {
                                         giantess.setFootstepSoundScale(multiplier);
                                         if (multiplier <= 0.001F) {
                                             ctx.getSource().sendSuccess(
-                                                    () -> Component.literal("§7[GTSandbox] 已将脚步声静音"), false);
+                                                    () -> Component.translatable("gtsandbox.command.sound.muted"),
+                                                    false);
                                         } else {
-                                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                                    "§a[GTSandbox] 脚步声倍率已调整为 %.2fx（当前 %.1fx 体型下可闻半径约 %.0f 格）",
-                                                    multiplier,
-                                                    giantess.getGiantessScale(),
-                                                    giantess.getFootstepHearingRadiusBlocks())), false);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                                    "gtsandbox.command.sound.set",
+                                                    fmt(multiplier, "%.2f"),
+                                                    fmt(giantess.getGiantessScale(), "%.1f"),
+                                                    fmt(giantess.getFootstepHearingRadiusBlocks(), "%.0f")), false);
                                         }
                                         return 1;
                                     });
@@ -105,9 +109,9 @@ public class ModCommands {
                 .then(Commands.literal("follow").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             boolean following = giantess.toggleFollowPlayer(player);
-                            ctx.getSource().sendSuccess(() -> Component.literal(following
-                                    ? "§a[GTSandbox] 已开启宏观跟随（涉水跨坡模式）"
-                                    : "§7[GTSandbox] 已关闭跟随模式"), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(following
+                                    ? "gtsandbox.command.follow.on"
+                                    : "gtsandbox.command.follow.off"), false);
                             return 1;
                         })))
                 .then(Commands.literal("goto").executes(ctx -> executeOnNearest(ctx.getSource(),
@@ -115,9 +119,11 @@ public class ModCommands {
                             HitResult hit = player.pick(600.0D, 0.0F, false);
                             Vec3 dest = hit.getLocation();
                             giantess.setCommandGotoTarget(dest);
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    String.format("§b[GTSandbox] 正在前往 (%.0f, %.0f, %.0f)",
-                                            dest.x, dest.y, dest.z)), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.goto",
+                                    fmt(dest.x, "%.0f"),
+                                    fmt(dest.y, "%.0f"),
+                                    fmt(dest.z, "%.0f")), false);
                             return 1;
                         })))
                 .then(Commands.literal("rush").executes(ctx -> executeOnNearest(ctx.getSource(),
@@ -125,9 +131,11 @@ public class ModCommands {
                             HitResult hit = player.pick(800.0D, 0.0F, false);
                             Vec3 dest = hit.getLocation();
                             giantess.setCommandRushTarget(dest);
-                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                    "§6[GTSandbox] 已下达压迫感大步奔袭指令 -> (%.0f, %.0f, %.0f)（抵达后自动恢复日常模式）",
-                                    dest.x, dest.y, dest.z)), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.rush",
+                                    fmt(dest.x, "%.0f"),
+                                    fmt(dest.y, "%.0f"),
+                                    fmt(dest.z, "%.0f")), false);
                             return 1;
                         })))
                 .then(Commands.literal("pace")
@@ -154,8 +162,8 @@ public class ModCommands {
                 .then(Commands.literal("shoulder").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             giantess.startPlacingOnShoulder(player);
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§d[GTSandbox] 正在将你温柔放到肩膀上（非骑乘，可自由活动）"), false);
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.translatable("gtsandbox.command.shoulder"), false);
                             return 1;
                         })))
                 .then(Commands.literal("fx")
@@ -186,32 +194,41 @@ public class ModCommands {
                 .then(Commands.literal("vision")
                         .executes(ctx -> executeOnNearest(ctx.getSource(), (player, giantess) -> {
                             GiantessVisionSystem vs = giantess.getVisionSystem();
-                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                    "§b[GTSandbox][视觉] 状态：%s | 当前可见实体：%d | 记忆实体：%d | 主人可见：%s",
-                                    GiantessVisionSystem.enabled ? "§a开启（真实头骨视锥）" : "§7关闭",
-                                    vs.getVisibleEntities().size(),
-                                    vs.getRememberedEntities().size(),
-                                    vs.isOwnerVisible() ? "§a是" : (vs.isOwnerRecentlyLost() ? "§e刚丢失在找你" : "§7否"))), false);
+                            Component stateComp = Component.translatable(GiantessVisionSystem.enabled
+                                    ? "gtsandbox.command.vision.state_on"
+                                    : "gtsandbox.command.vision.state_off");
+                            Component ownerVisComp = Component.translatable(vs.isOwnerVisible()
+                                    ? "gtsandbox.command.vision.owner_yes"
+                                    : (vs.isOwnerRecentlyLost()
+                                            ? "gtsandbox.command.vision.owner_lost"
+                                            : "gtsandbox.command.vision.owner_no"));
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.vision.query",
+                                    stateComp,
+                                    String.valueOf(vs.getVisibleEntities().size()),
+                                    String.valueOf(vs.getRememberedEntities().size()),
+                                    ownerVisComp), false);
                             return 1;
                         }))
                         .then(Commands.literal("on").executes(ctx -> {
                             Config.setVisionSystemEnabled(true);
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§a[GTSandbox][视觉] 真实头骨视锥视觉已开启（F3+B 可查看梯台视锥线框）"), false);
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.translatable("gtsandbox.command.vision.on"), false);
                             return 1;
                         }))
                         .then(Commands.literal("off").executes(ctx -> {
                             Config.setVisionSystemEnabled(false);
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§7[GTSandbox][视觉] 真实视觉已关闭（回退旧全图雷达注视）"), false);
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.translatable("gtsandbox.command.vision.off"), false);
                             return 1;
                         })))
                 .then(Commands.literal("avoid")
                         .executes(ctx -> {
                             FootstepSafetyAvoidance.AvoidanceMode cur = FootstepSafetyAvoidance.globalMode;
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§b[GTSandbox][避让] 当前模式：" + cur.getDisplayName()
-                                            + " §7（" + cur.getDescription() + "）"), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.avoid.query",
+                                    Component.translatable(cur.getTranslationKey()),
+                                    Component.translatable(cur.getDescriptionKey())), false);
                             return 1;
                         })
                         .then(Commands.literal("cautious").executes(ctx -> setAvoidCmd(
@@ -222,8 +239,9 @@ public class ModCommands {
                                 ctx.getSource(), FootstepSafetyAvoidance.AvoidanceMode.UNCONSCIOUS))))
                 .then(Commands.literal("destroy")
                         .executes(ctx -> {
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§6[GTSandbox][破坏] " + GiantessDestructionEngine.formatSummary()), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.destroy.prefix",
+                                    GiantessDestructionEngine.formatSummaryComponent()), false);
                             return 1;
                         })
                         .then(Commands.literal("off").executes(ctx -> setDestroyLevelCmd(
@@ -243,53 +261,61 @@ public class ModCommands {
                                         .executes(ctx -> {
                                             int budget = IntegerArgumentType.getInteger(ctx, "blocksPerTick");
                                             Config.setDestructionMaxBlocksPerTick(budget);
-                                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                                    "§6[GTSandbox][破坏] 每 tick 分帧破坏预算已设为 %d 格", budget)), false);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                                    "gtsandbox.command.destroy.budget",
+                                                    String.valueOf(budget)), false);
                                             return 1;
                                         })))
                         .then(Commands.literal("debris")
                                 .then(Commands.literal("on").executes(ctx -> {
                                     Config.setDebrisEntitiesEnabled(true);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§6[GTSandbox][破坏] 崩塌飞溅碎块已开启"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.destroy.debris_on"),
+                                            false);
                                     return 1;
                                 }))
                                 .then(Commands.literal("off").executes(ctx -> {
                                     Config.setDebrisEntitiesEnabled(false);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§7[GTSandbox][破坏] 崩塌飞溅碎块已关闭"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.destroy.debris_off"),
+                                            false);
                                     return 1;
                                 })))
                         .then(Commands.literal("body")
                                 .then(Commands.literal("on").executes(ctx -> {
                                     Config.setFullBodyDestructionEnabled(true);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§6[GTSandbox][破坏] 全身破坏扩展已开启（全身 OBB 扫掠 / 姿态压痕 / 攀爬抓岩 / 高空重坠）"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.destroy.body_on"),
+                                            false);
                                     return 1;
                                 }))
                                 .then(Commands.literal("off").executes(ctx -> {
                                     Config.setFullBodyDestructionEnabled(false);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§7[GTSandbox][破坏] 全身破坏扩展已关闭（仅保留脚印破坏）"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.destroy.body_off"),
+                                            false);
                                     return 1;
                                 })))
                         .then(Commands.literal("directed")
                                 .then(Commands.literal("global").executes(ctx -> {
                                     Config.setDirectedStompFollowGlobal(true);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§b[GTSandbox][破坏] 定点重踏/连踩/掌拍已设为：沿用全局破坏等级与建筑保护"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.destroy.directed_global"),
+                                            false);
                                     return 1;
                                 }))
                                 .then(Commands.literal("force").executes(ctx -> {
                                     Config.setDirectedStompFollowGlobal(false);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§c[GTSandbox][破坏] 定点重踏/连踩/掌拍已设为：强力拆迁（无视日常建筑保护与低档位）"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.destroy.directed_force"),
+                                            false);
                                     return 1;
                                 }))))
                 .then(Commands.literal("stomp")
                         .executes(ctx -> {
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§b[GTSandbox] 踩踏伤害 -> " + StompDamageRules.formatSummary()), false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.stomp.prefix",
+                                    StompDamageRules.formatSummaryComponent()), false);
                             return 1;
                         })
                         .then(Commands.literal("target").executes(ctx -> executeOnNearest(ctx.getSource(),
@@ -343,9 +369,9 @@ public class ModCommands {
                                         ctx.getSource(), StompDamageRules.Category.OTHER_PLAYER, false))))
                         .then(Commands.literal("multiplier")
                                 .executes(ctx -> {
-                                    ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                            "§b[GTSandbox] 当前踩踏伤害倍率：%.2fx（默认 1.0，范围 0.0 ~ 5.0）",
-                                            StompDamageRules.damageMultiplier)), false);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.stomp.multiplier_query",
+                                            fmt(StompDamageRules.damageMultiplier, "%.2f")), false);
                                     return 1;
                                 })
                                 .then(Commands.argument("value", FloatArgumentType.floatArg(
@@ -354,27 +380,27 @@ public class ModCommands {
                                         .executes(ctx -> {
                                             float value = FloatArgumentType.getFloat(ctx, "value");
                                             Config.setStompDamageMultiplier(value);
-                                            ctx.getSource().sendSuccess(() -> Component.literal(String.format(
-                                                    "§b[GTSandbox] 踩踏伤害倍率已设为 %.2fx",
-                                                    StompDamageRules.damageMultiplier)), false);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                                    "gtsandbox.command.stomp.multiplier_set",
+                                                    fmt(StompDamageRules.damageMultiplier, "%.2f")), false);
                                             return 1;
                                         }))))
                 .then(Commands.literal("owner")
                         .executes(ctx -> executeOnNearest(ctx.getSource(), (player, giantess) -> {
                             UUID ownerId = giantess.getOwnerUuid();
                             if (ownerId == null) {
-                                ctx.getSource().sendSuccess(() -> Component.literal(
-                                        "§7[GTSandbox] 当前巨大娘尚未绑定主人（可用 /gtsandbox owner claim 认领）"), false);
+                                ctx.getSource().sendSuccess(
+                                        () -> Component.translatable("gtsandbox.command.owner.none"), false);
                             } else if (ownerId.equals(player.getUUID())) {
-                                ctx.getSource().sendSuccess(() -> Component.literal(
-                                        "§a[GTSandbox] 你是当前巨大娘的主人"), false);
+                                ctx.getSource().sendSuccess(
+                                        () -> Component.translatable("gtsandbox.command.owner.self"), false);
                             } else {
                                 ServerPlayer onlineOwner = ctx.getSource().getServer().getPlayerList().getPlayer(ownerId);
                                 String ownerText = onlineOwner != null
                                         ? onlineOwner.getGameProfile().getName()
                                         : ownerId.toString();
-                                ctx.getSource().sendSuccess(() -> Component.literal(
-                                        "§b[GTSandbox] 当前巨大娘的主人：" + ownerText), false);
+                                ctx.getSource().sendSuccess(() -> Component.translatable(
+                                        "gtsandbox.command.owner.other", ownerText), false);
                             }
                             return 1;
                         }))
@@ -382,89 +408,95 @@ public class ModCommands {
                                 (player, giantess) -> {
                                     if (giantess.hasOwner() && !giantess.isOwner(player)
                                             && !ctx.getSource().hasPermission(2)) {
-                                        ctx.getSource().sendFailure(Component.literal("该巨大娘已绑定其他主人（需 OP 权限转让）"));
+                                        ctx.getSource().sendFailure(
+                                                Component.translatable("gtsandbox.command.owner.claim_denied"));
                                         return 0;
                                     }
                                     giantess.setOwnerUuid(player.getUUID());
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§a[GTSandbox] 已将你设为当前巨大娘的主人"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.owner.claimed"), false);
                                     return 1;
                                 })))
                         .then(Commands.literal("clear").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     if (giantess.hasOwner() && !giantess.isOwner(player)
                                             && !ctx.getSource().hasPermission(2)) {
-                                        ctx.getSource().sendFailure(Component.literal("仅主人或 OP 可清除绑定"));
+                                        ctx.getSource().sendFailure(
+                                                Component.translatable("gtsandbox.command.owner.clear_denied"));
                                         return 0;
                                     }
                                     giantess.setOwnerUuid(null);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§e[GTSandbox] 已清除当前巨大娘的主人绑定"), false);
+                                    ctx.getSource().sendSuccess(
+                                            () -> Component.translatable("gtsandbox.command.owner.cleared"), false);
                                     return 1;
                                 }))))
                 .then(Commands.literal("climb").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             if (giantess.tryStartMantleClimb(giantess.yBodyRot)) {
-                                ctx.getSource().sendSuccess(() -> Component.literal(
-                                        "§6[GTSandbox] 已触发双手撑地爬出高台/深坑"), false);
+                                ctx.getSource().sendSuccess(
+                                        () -> Component.translatable("gtsandbox.command.climb.ok"), false);
                                 return 1;
                             }
-                            ctx.getSource().sendFailure(Component.literal(
-                                    "周围未找到手臂可达的高处实心台沿（需高于脚底且在肩臂可达高度内）"));
+                            ctx.getSource().sendFailure(
+                                    Component.translatable("gtsandbox.command.climb.fail"));
                             return 0;
                         })))
                 .then(Commands.literal("grab").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             giantess.startGrabbing(player);
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§e[GTSandbox] 已触发右臂 IK 抓取"), false);
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.translatable("gtsandbox.command.grab"), false);
                             return 1;
                         })))
                 .then(Commands.literal("release").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             giantess.startPlacingDown();
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§a[GTSandbox] 正在温柔放下"), false);
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.translatable("gtsandbox.command.release"), false);
                             return 1;
                         })))
                 .then(Commands.literal("throw").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             giantess.releaseImmediately(true);
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§b[GTSandbox] 已抛出！"), false);
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.translatable("gtsandbox.command.throw"), false);
                             return 1;
                         })))
                 .then(Commands.literal("model")
                         .then(Commands.literal("dummy").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_DUMMY);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§d[GTSandbox] 已切换为："
-                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_DUMMY)), false);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.model.switched",
+                                            GiantessModelCatalog.getDisplayNameComponent(
+                                                    GiantessDummyEntity.MODEL_DUMMY)), false);
                                     return 1;
                                 })))
                         .then(Commands.literal("anime").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_ANIME);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§d[GTSandbox] 已切换为："
-                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_ANIME)), false);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.model.switched",
+                                            GiantessModelCatalog.getDisplayNameComponent(
+                                                    GiantessDummyEntity.MODEL_ANIME)), false);
                                     return 1;
                                 })))
                         .then(Commands.literal("aileen_coat").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_COAT);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§d[GTSandbox] 已切换为："
-                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_AILEEN_COAT)), false);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.model.switched",
+                                            GiantessModelCatalog.getDisplayNameComponent(
+                                                    GiantessDummyEntity.MODEL_AILEEN_COAT)), false);
                                     return 1;
                                 })))
                         .then(Commands.literal("aileen_nocoat").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_NOCOAT);
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "§d[GTSandbox] 已切换为："
-                                                    + GiantessModelCatalog.getDisplayName(GiantessDummyEntity.MODEL_AILEEN_NOCOAT)), false);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.model.switched",
+                                            GiantessModelCatalog.getDisplayNameComponent(
+                                                    GiantessDummyEntity.MODEL_AILEEN_NOCOAT)), false);
                                     return 1;
                                 })))
                         .then(Commands.literal("set")
@@ -476,10 +508,10 @@ public class ModCommands {
                                             return executeOnNearest(ctx.getSource(), (player, giantess) -> {
                                                 String normalized = GiantessModelCatalog.normalizeModelId(rawId);
                                                 giantess.setModelPreset(normalized);
-                                                ctx.getSource().sendSuccess(() -> Component.literal(
-                                                        "§d[GTSandbox] 已将模型切换为："
-                                                                + GiantessModelCatalog.getDisplayName(normalized)
-                                                                + " §7(" + normalized + ")"), false);
+                                                ctx.getSource().sendSuccess(() -> Component.translatable(
+                                                        "gtsandbox.command.model.set",
+                                                        GiantessModelCatalog.getDisplayNameComponent(normalized),
+                                                        normalized), false);
                                                 return 1;
                                             });
                                         }))))
@@ -495,53 +527,56 @@ public class ModCommands {
         ServerPlayer player = source.getPlayerOrException();
         Optional<GiantessDummyEntity> nearest = findNearest(player);
         if (nearest.isEmpty()) {
-            source.sendFailure(Component.literal(MSG_NO_GIANTESS));
+            source.sendFailure(Component.translatable(MSG_NO_GIANTESS_KEY));
             return 0;
         }
         return action.apply(player, nearest.get());
     }
 
     private static int toggleFx(CommandSourceStack source, String key, boolean on) {
-        String label = switch (key) {
+        String labelKey = switch (key) {
             case "shake" -> {
                 Config.setCameraShakeEnabled(on);
-                yield "脚步镜头微震";
+                yield "gtsandbox.command.fx.shake";
             }
             case "particles" -> {
                 Config.setStompParticlesEnabled(on);
-                yield "踩踏尘土/水花粒子";
+                yield "gtsandbox.command.fx.particles";
             }
             case "trample" -> {
                 Config.setFoliageTrampleEnabled(on);
-                yield "草花/雪层自然压痕";
+                yield "gtsandbox.command.fx.trample";
             }
             case "destroy" -> {
                 Config.setHeavyDestructionEnabled(on);
-                yield "重踏地形压陷破坏";
+                yield "gtsandbox.command.fx.destroy";
             }
             case "protect" -> {
                 Config.setProtectBuildings(on);
-                yield "人工建筑严格保护";
+                yield "gtsandbox.command.fx.protect";
             }
             default -> key;
         };
-        source.sendSuccess(() -> Component.literal(
-                "§b[GTSandbox] " + label + "已" + (on ? "§a开启" : "§7关闭")), false);
+        source.sendSuccess(() -> Component.translatable(
+                on ? "gtsandbox.command.fx.toggled_on" : "gtsandbox.command.fx.toggled_off",
+                Component.translatable(labelKey)), false);
         return 1;
     }
 
     private static int toggleStompAll(CommandSourceStack source, boolean on) {
         Config.setStompDamageEnabled(on);
-        source.sendSuccess(() -> Component.literal(
-                "§b[GTSandbox] 踩踏伤害总开关已" + (on ? "§c开启" : "§a关闭（全部免伤）")), false);
+        source.sendSuccess(() -> Component.translatable(on
+                ? "gtsandbox.command.stomp.all_on"
+                : "gtsandbox.command.stomp.all_off"), false);
         return 1;
     }
 
     private static int setAvoidCmd(CommandSourceStack source, FootstepSafetyAvoidance.AvoidanceMode mode) {
         Config.setFootstepAvoidanceMode(mode);
-        source.sendSuccess(() -> Component.literal(
-                "§b[GTSandbox][避让] 落脚点实体避让已设为：" + mode.getDisplayName()
-                        + " §7（" + mode.getDescription() + "）"), false);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.avoid.set",
+                Component.translatable(mode.getTranslationKey()),
+                Component.translatable(mode.getDescriptionKey())), false);
         return 1;
     }
 
@@ -550,9 +585,10 @@ public class ModCommands {
             GiantessDestructionEngine.DestructionLevel level
     ) {
         Config.setDestructionLevel(level);
-        source.sendSuccess(() -> Component.literal(
-                "§6[GTSandbox][破坏] 地形破坏等级已设为：" + level.getDisplayName()
-                        + " §7（" + level.getDescription() + "）"), false);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.destroy.set",
+                Component.translatable(level.getTranslationKey()),
+                Component.translatable(level.getDescriptionKey())), false);
         return 1;
     }
 
@@ -562,10 +598,12 @@ public class ModCommands {
             boolean on
     ) {
         Config.setStompDamageCategory(category, on);
-        source.sendSuccess(() -> Component.literal(String.format(
-                "§b[GTSandbox] 踩踏伤害 · %s：%s",
-                category.getDisplayName(),
-                on ? "§c开启（造成伤害）" : "§a关闭（免伤保护）")), false);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.stomp.category",
+                Component.translatable(category.getTranslationKey()),
+                Component.translatable(on
+                        ? "gtsandbox.command.stomp.state_on"
+                        : "gtsandbox.command.stomp.state_off")), false);
         return 1;
     }
 
@@ -573,12 +611,15 @@ public class ModCommands {
         try {
             return executeOnNearest(source, (player, giantess) -> {
                 giantess.setPosture(posture);
-                source.sendSuccess(() -> Component.literal(
-                        "§d[GTSandbox] 姿态已切换为：" + GiantessDummyEntity.getPostureDisplayName(posture)), false);
+                source.sendSuccess(() -> Component.translatable(
+                        "gtsandbox.command.posture.set",
+                        Component.translatable(
+                                work.wstudio.gtsandbox.entity.GiantessPostureController
+                                        .getTranslationKey(posture))), false);
                 return 1;
             });
         } catch (CommandSyntaxException ex) {
-            source.sendFailure(Component.literal("仅限玩家执行该指令"));
+            source.sendFailure(Component.translatable("gtsandbox.command.player_only"));
             return 0;
         }
     }
@@ -587,14 +628,19 @@ public class ModCommands {
         try {
             return executeOnNearest(source, (player, giantess) -> {
                 giantess.setPaceMode(paceMode);
-                source.sendSuccess(() -> Component.literal(
-                        "§b[GTSandbox] 步伐模式已切换为：" + GiantessDummyEntity.getPaceModeDisplayName(paceMode)), false);
+                source.sendSuccess(() -> Component.translatable(
+                        "gtsandbox.command.pace.set",
+                        Component.translatable(GiantessDummyEntity.getPaceModeTranslationKey(paceMode))), false);
                 return 1;
             });
         } catch (CommandSyntaxException ex) {
-            source.sendFailure(Component.literal("仅限玩家执行该指令"));
+            source.sendFailure(Component.translatable("gtsandbox.command.player_only"));
             return 0;
         }
+    }
+
+    private static String fmt(double value, String format) {
+        return String.format(Locale.ROOT, format, value);
     }
 
     private static Optional<GiantessDummyEntity> findNearest(ServerPlayer player) {

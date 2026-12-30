@@ -108,6 +108,16 @@ public final class GiantessDirectedAttackController {
         };
     }
 
+    /** 返回定向袭击模式显示名的本地化键。 */
+    public static String getModeTranslationKey(int mode) {
+        return switch (mode) {
+            case MODE_STOMP_SINGLE -> "gtsandbox.attack.stomp_single";
+            case MODE_STOMP_MULTI -> "gtsandbox.attack.stomp_multi";
+            case MODE_PALM_SLAM -> "gtsandbox.attack.palm_slam";
+            default -> "gtsandbox.attack.none";
+        };
+    }
+
     public boolean isActive() {
         return this.mode != MODE_NONE && this.phase != PHASE_IDLE;
     }

@@ -892,6 +892,16 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         };
     }
 
+    /** 返回步伐模式显示名的本地化键。 */
+    public static String getPaceModeTranslationKey(int mode) {
+        return switch (Mth.clamp(mode, PACE_AUTO, PACE_STRIDE_RUN)) {
+            case PACE_WALK -> "gtsandbox.pace.walk";
+            case PACE_JOG -> "gtsandbox.pace.jog";
+            case PACE_STRIDE_RUN -> "gtsandbox.pace.stride_run";
+            default -> "gtsandbox.pace.auto";
+        };
+    }
+
     public int getPosture() {
         return Mth.clamp(this.entityData.get(DATA_POSTURE), POSTURE_STANDING, POSTURE_CURL_SLEEP);
     }
@@ -3832,7 +3842,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             } else if (this.grabTimeoutTicks >= GRAB_REACH_STALL_TIMEOUT_TICKS
                     || this.grabStateTicks >= GRAB_REACH_HARD_TIMEOUT_TICKS) {
                 if (grabbed instanceof Player p) {
-                    p.displayClientMessage(Component.literal("§7[GTSandbox] 她没能碰到你，收回了手。"), true);
+                    p.displayClientMessage(Component.translatable("gtsandbox.message.grab_missed"), true);
                 }
                 this.releaseImmediately(false);
                 return;

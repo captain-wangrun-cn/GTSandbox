@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
@@ -598,45 +599,45 @@ public final class GiantessPointSelectController {
             String confirmText;
             switch (selectMode) {
                 case PLACE -> {
-                    title = "§f● 放到这里";
+                    title = I18n.get("gtsandbox.hud.select.place_title");
                     accent = 0xFFFFFFFF;
-                    confirmText = "确认放置位置";
+                    confirmText = I18n.get("gtsandbox.hud.select.place_confirm");
                 }
                 case RUSH -> {
-                    title = "§6● 选择地点 · 奔袭";
+                    title = I18n.get("gtsandbox.hud.select.rush_title");
                     accent = 0xFFFFAA33;
-                    confirmText = "确认奔袭地点";
+                    confirmText = I18n.get("gtsandbox.hud.select.rush_confirm");
                 }
                 case STOMP -> {
-                    title = "§c● 选择目标 · 重踏";
+                    title = I18n.get("gtsandbox.hud.select.stomp_title");
                     accent = 0xFFFF4252;
-                    confirmText = "确认重踏目标";
+                    confirmText = I18n.get("gtsandbox.hud.select.stomp_confirm");
                 }
                 case CRUSH -> {
-                    title = "§6● 选择目标 · 连踩";
+                    title = I18n.get("gtsandbox.hud.select.crush_title");
                     accent = 0xFFFF7B24;
-                    confirmText = "确认连踩目标";
+                    confirmText = I18n.get("gtsandbox.hud.select.crush_confirm");
                 }
                 case PALM_SLAM -> {
-                    title = "§d● 选择目标 · 掌拍";
+                    title = I18n.get("gtsandbox.hud.select.palm_title");
                     accent = 0xFFE84DFF;
-                    confirmText = "确认掌拍目标";
+                    confirmText = I18n.get("gtsandbox.hud.select.palm_confirm");
                 }
                 default -> {
-                    title = "§b● 选择地点 · 走到";
+                    title = I18n.get("gtsandbox.hud.select.goto_title");
                     accent = 0xFF38D4FF;
-                    confirmText = "确认前往地点";
+                    confirmText = I18n.get("gtsandbox.hud.select.goto_confirm");
                 }
             }
 
             List<KeyHintRow> rows = new ArrayList<>();
             if (selectMode == SelectMode.PLACE && previewIsBodyPart) {
                 rows.add(new KeyHintRow(
-                        SilverKeyIcons.text("目标", ChatFormatting.WHITE),
-                        SilverKeyIcons.text("放到她的身体位置", ChatFormatting.WHITE)));
+                        SilverKeyIcons.translatable("gtsandbox.hud.select.target", ChatFormatting.WHITE),
+                        SilverKeyIcons.translatable("gtsandbox.hud.select.body_part", ChatFormatting.WHITE)));
             } else if (selectMode.isDirectedAttack() && previewTargetEntity != null && previewTargetEntity.isAlive()) {
                 rows.add(new KeyHintRow(
-                        SilverKeyIcons.text("锁定", ChatFormatting.RED),
+                        SilverKeyIcons.translatable("gtsandbox.hud.select.locked", ChatFormatting.RED),
                         SilverKeyIcons.text(previewTargetEntity.getDisplayName().getString(), ChatFormatting.WHITE)));
             }
             rows.add(new KeyHintRow(
@@ -644,7 +645,7 @@ public final class GiantessPointSelectController {
                     SilverKeyIcons.text(confirmText, ChatFormatting.WHITE)));
             rows.add(new KeyHintRow(
                     SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),
-                    SilverKeyIcons.text("取消选择", ChatFormatting.GRAY)));
+                    SilverKeyIcons.translatable("gtsandbox.hud.select.cancel", ChatFormatting.GRAY)));
             KeyHintHudCard.render(event.getGuiGraphics(), screenW, screenH, title, accent, rows, false, 0.0F);
             return;
         }
@@ -673,23 +674,11 @@ public final class GiantessPointSelectController {
                         SilverKeyIcons.text(actionName, ChatFormatting.WHITE))
         );
         KeyHintHudCard.render(event.getGuiGraphics(), screenW, screenH,
-                "§b● 快捷操作", accent, rows, false, 0.0F);
+                I18n.get("gtsandbox.hud.quick.title"), accent, rows, false, 0.0F);
     }
 
     private static String getCompactQuickActionName(int mode) {
-        return switch (Math.floorMod(mode, GiantessControllerItem.MODE_COUNT)) {
-            case GiantessControllerItem.MODE_GOTO -> "指哪走哪 (Goto)";
-            case GiantessControllerItem.MODE_RUSH -> "大步奔袭 (Rush)";
-            case GiantessControllerItem.MODE_FOLLOW -> "开关跟随";
-            case GiantessControllerItem.MODE_GRAB -> "抓取 / 放下";
-            case GiantessControllerItem.MODE_SHOULDER -> "放到肩上";
-            case GiantessControllerItem.MODE_CLIMB -> "双手攀爬";
-            case GiantessControllerItem.MODE_TP_LOOK -> "传送到准星";
-            case GiantessControllerItem.MODE_STOMP -> "定点重踏";
-            case GiantessControllerItem.MODE_CRUSH -> "连续踩扁";
-            case GiantessControllerItem.MODE_PALM_SLAM -> "俯身掌拍";
-            default -> "指哪走哪 (Goto)";
-        };
+        return I18n.get(GiantessControllerItem.getCompactQuickModeTranslationKey(mode));
     }
 
     private static int getQuickModeAccentColor(int mode) {

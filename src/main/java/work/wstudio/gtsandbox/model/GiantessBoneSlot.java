@@ -62,6 +62,11 @@ public enum GiantessBoneSlot {
         return this.displayName;
     }
 
+    /** 返回该骨骼槽位显示名的本地化键。 */
+    public String getTranslationKey() {
+        return "gtsandbox.bone." + this.canonicalName;
+    }
+
     public boolean isCore() {
         return this.core;
     }

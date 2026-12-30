@@ -62,18 +62,18 @@ public final class ClientModelCommands {
 
     private static int executeReload(CommandSourceStack source) {
         ExternalModelPackLoader.LoadReport report = ExternalModelRegistry.getInstance().reloadNow();
-        source.sendSuccess(() -> Component.literal(String.format(
-                "§a[GTSandbox][模型包] 热重载完成：扫描 %d 个包，成功加载 %d 个外置模型（可用总计 %d 个）",
-                report.scannedPackCount(),
-                report.entries().size(),
-                GiantessModelCatalog.getAllModels().size()
-        )), false);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.model.reloaded",
+                String.valueOf(report.scannedPackCount()),
+                String.valueOf(report.entries().size()),
+                String.valueOf(GiantessModelCatalog.getAllModels().size())
+        ), false);
 
         if (report.skippedEncryptedCount() > 0) {
-            source.sendSuccess(() -> Component.literal(String.format(
-                    "§e[GTSandbox][模型包] 已合规跳过 %d 个加密 .ysm 文件（请使用未加密 Bedrock/车万女仆/开源模型包）",
-                    report.skippedEncryptedCount()
-            )), false);
+            source.sendSuccess(() -> Component.translatable(
+                    "gtsandbox.command.model.skipped_encrypted",
+                    String.valueOf(report.skippedEncryptedCount())
+            ), false);
         }
 
         int shownWarnings = Math.min(report.warnings().size(), 5);
@@ -83,24 +83,39 @@ public final class ClientModelCommands {
         }
         if (report.warnings().size() > shownWarnings) {
             int more = report.warnings().size() - shownWarnings;
-            source.sendSuccess(() -> Component.literal("§7  ...其余 " + more + " 条告警详见游戏日志"), false);
+            source.sendSuccess(() -> Component.translatable(
+                    "gtsandbox.command.model.more_warnings", String.valueOf(more)), false);
         }
         return 1;
     }
 
     private static int executeList(CommandSourceStack source) {
         List<GiantessModelDescriptor> all = GiantessModelCatalog.getAllModels();
-        source.sendSuccess(() -> Component.literal(String.format(
-                "§b[GTSandbox][模型列表] 当前共 %d 个可用模型（内置 2 + 外置 %d）：",
-                all.size(), GiantessModelCatalog.getExternalModelCount()
-        )), false);
+        int extCount = GiantessModelCatalog.getExternalModelCount();
+        int builtinCount = Math.max(0, all.size() - extCount);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.model.list_header",
+                String.valueOf(all.size()),
+                String.valueOf(builtinCount),
+                String.valueOf(extCount)
+        ), false);
 
         for (GiantessModelDescriptor desc : all) {
-            String tag = desc.external() ? "§b[外置] " : "§a[内置] ";
-            MutableComponent line = Component.literal("  " + tag + "§f" + desc.displayName()
-                    + " §7(" + desc.modelId() + ") ");
+            Component tag = Component.translatable(desc.external()
+                    ? "gtsandbox.command.model.tag_external"
+                    : "gtsandbox.command.model.tag_builtin");
+            Component displayName = GiantessModelCatalog.getDisplayNameComponent(desc.modelId());
+            String rigKey = GiantessModelCatalog.getRigSummaryTranslationKey(desc.modelId());
+            Component rigSummary = rigKey != null
+                    ? Component.translatable(rigKey)
+                    : Component.literal(desc.rigSummary());
+            MutableComponent line = Component.literal("  ")
+                    .append(tag)
+                    .append(Component.literal(" §f"))
+                    .append(displayName)
+                    .append(Component.literal(" §7(" + desc.modelId() + ") "));
 
-            MutableComponent applyBtn = Component.literal("[套用]")
+            MutableComponent applyBtn = Component.translatable("gtsandbox.command.model.apply_btn")
                     .withStyle(style -> style
                             .withColor(ChatFormatting.GREEN)
                             .withClickEvent(new ClickEvent(
@@ -108,10 +123,12 @@ public final class ClientModelCommands {
                                     "/gtsandbox model set " + desc.modelId()))
                             .withHoverEvent(new HoverEvent(
                                     HoverEvent.Action.SHOW_TEXT,
-                                    Component.literal("点击将附近最近的巨大娘切换为：" + desc.displayName()
-                                            + "\n" + desc.rigSummary()))));
+                                    Component.translatable(
+                                            "gtsandbox.command.model.apply_hover",
+                                            displayName, rigSummary))));
 
-            MutableComponent inspectBtn = Component.literal(" [诊断]")
+            MutableComponent inspectBtn = Component.literal(" ")
+                    .append(Component.translatable("gtsandbox.command.model.inspect_btn"))
                     .withStyle(style -> style
                             .withColor(ChatFormatting.YELLOW)
                             .withClickEvent(new ClickEvent(
@@ -119,7 +136,7 @@ public final class ClientModelCommands {
                                     "/gtmodels inspect " + desc.modelId()))
                             .withHoverEvent(new HoverEvent(
                                     HoverEvent.Action.SHOW_TEXT,
-                                    Component.literal("查看骨骼映射与 32px OBB 对齐详情"))));
+                                    Component.translatable("gtsandbox.command.model.inspect_hover"))));
 
             source.sendSuccess(() -> line.append(applyBtn).append(inspectBtn), false);
         }
@@ -130,17 +147,21 @@ public final class ClientModelCommands {
         String id = GiantessModelCatalog.normalizeModelId(rawId);
         GiantessModelDescriptor desc = GiantessModelCatalog.findDescriptor(id);
         if (desc == null) {
-            source.sendFailure(Component.literal("未找到模型 ID：" + id + "（请先用 /gtmodels list 查看可用列表）"));
+            source.sendFailure(Component.translatable("gtsandbox.command.model.not_found", id));
             return 0;
         }
 
         ExternalModelEntry extEntry = ExternalModelRegistry.getInstance().getEntry(id);
         SkeletonRigProfile profile = extEntry != null ? extEntry.rigProfile() : SkeletonRigProfile.NATIVE_PROFILE;
+        Component displayName = GiantessModelCatalog.getDisplayNameComponent(desc.modelId());
+        Component sourceComp = extEntry != null
+                ? Component.literal(extEntry.sourceSummary())
+                : Component.translatable("gtsandbox.model.source_builtin");
 
-        source.sendSuccess(() -> Component.literal("§d====== 模型对齐诊断：" + desc.displayName()
-                + " §7(" + desc.modelId() + ") §d======"), false);
-        source.sendSuccess(() -> Component.literal("§f来源：" + (extEntry != null ? extEntry.sourceSummary() : "内置资源")
-                + " §7| 作者：" + desc.author()), false);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.model.inspect_header", displayName, desc.modelId()), false);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.model.inspect_source", sourceComp, desc.author()), false);
         for (String diag : profile.getDiagnosticLines()) {
             source.sendSuccess(() -> Component.literal("§7" + diag), false);
         }
@@ -149,12 +170,12 @@ public final class ClientModelCommands {
 
     private static int executeFolder(CommandSourceStack source) {
         Path dir = ExternalModelPackLoader.ensureModelsDirectoryInitialized().toAbsolutePath();
-        MutableComponent msg = Component.literal("§b[GTSandbox][模型包] 目录位置：§f" + dir)
+        MutableComponent msg = Component.translatable("gtsandbox.command.model.folder", dir.toString())
                 .withStyle(style -> style
                         .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, dir.toString()))
                         .withHoverEvent(new HoverEvent(
                                 HoverEvent.Action.SHOW_TEXT,
-                                Component.literal("点击复制外置模型目录路径，放入模型包后运行 /gtmodels reload 即可生效"))));
+                                Component.translatable("gtsandbox.command.model.folder_hover"))));
         source.sendSuccess(() -> msg, false);
         return 1;
     }

@@ -1,5 +1,6 @@
 package work.wstudio.gtsandbox.model;
 
+import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -277,6 +278,56 @@ public final class GiantessModelCatalog {
             return normalized.substring(EXTERNAL_PREFIX.length()) + " (未安装)";
         }
         return normalized;
+    }
+
+    /** 返回内置模型的名称翻译键；外置或未知模型返回 {@code null}。 */
+    @Nullable
+    public static String getNameTranslationKey(@Nullable String modelId) {
+        String normalized = normalizeModelId(modelId);
+        if (BUILTIN_DEFAULTS.containsKey(normalized)) {
+            return "gtsandbox.model." + normalized + ".name";
+        }
+        return null;
+    }
+
+    /** 返回内置模型的描述翻译键；外置或未知模型返回 {@code null}。 */
+    @Nullable
+    public static String getDescriptionTranslationKey(@Nullable String modelId) {
+        String normalized = normalizeModelId(modelId);
+        if (BUILTIN_DEFAULTS.containsKey(normalized)) {
+            return "gtsandbox.model." + normalized + ".desc";
+        }
+        return null;
+    }
+
+    /** 返回内置模型的骨架摘要翻译键；外置或未知模型返回 {@code null}。 */
+    @Nullable
+    public static String getRigSummaryTranslationKey(@Nullable String modelId) {
+        String normalized = normalizeModelId(modelId);
+        if (BUILTIN_DEFAULTS.containsKey(normalized)) {
+            return "gtsandbox.model." + normalized + ".rig_summary";
+        }
+        return null;
+    }
+
+    /** 返回双端安全的模型显示名组件（内置自动随语言切换，未安装外置包显示本地化提示）。 */
+    public static Component getDisplayNameComponent(@Nullable String modelId) {
+        String normalized = normalizeModelId(modelId);
+        String nameKey = getNameTranslationKey(normalized);
+        if (nameKey != null) {
+            return Component.translatable(nameKey);
+        }
+        GiantessModelDescriptor descriptor = catalogById.get(normalized);
+        if (descriptor != null) {
+            return Component.literal(descriptor.displayName());
+        }
+        if (normalized.startsWith(EXTERNAL_PREFIX)) {
+            return Component.translatable(
+                    "gtsandbox.model.uninstalled",
+                    normalized.substring(EXTERNAL_PREFIX.length())
+            );
+        }
+        return Component.literal(normalized);
     }
 
     /**

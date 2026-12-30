@@ -1,5 +1,6 @@
 package work.wstudio.gtsandbox.client.model;
 
+import net.minecraft.client.resources.language.I18n;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.model.GiantessBoneSlot;
@@ -176,10 +177,16 @@ public final class SkeletonRigProfile {
     }
 
     public List<String> getDiagnosticLines() {
+        if (this == NATIVE_PROFILE) {
+            return List.of(I18n.get("gtsandbox.diag.native_line"));
+        }
         return this.diagnosticLines;
     }
 
     public String getShortSummary() {
+        if (this == NATIVE_PROFILE) {
+            return I18n.get("gtsandbox.diag.native_summary");
+        }
         return this.shortSummary;
     }
 }

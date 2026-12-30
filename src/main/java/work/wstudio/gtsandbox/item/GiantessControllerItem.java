@@ -82,6 +82,11 @@ public class GiantessControllerItem extends Item {
         return "[创造终端]";
     }
 
+    /** 返回控制器前缀标签的本地化键。 */
+    public String getDisplayTagKey() {
+        return "gtsandbox.tag.creative";
+    }
+
     /**
      * 静态辅助：在允许的快捷模式集合内循环切换。
      */
@@ -114,13 +119,13 @@ public class GiantessControllerItem extends Item {
 
     private void executeQuickAction(ServerPlayer player, ItemStack stack) {
         ServerLevel level = player.serverLevel();
-        String tag = this.getDisplayTag();
+        Component tag = Component.translatable(this.getDisplayTagKey());
         GiantessDummyEntity target = this.resolveOrAutoBind(level, player, stack);
         if (target == null) {
-            String emptyMsg = this.isSurvivalMode()
-                    ? "§c" + tag + " 当前没有已认领的巨大娘伙伴（请先右键无主巨大娘建立契约）"
-                    : "§c" + tag + " 当前世界没有已加载的巨大娘实体（可按右键打开管理面板）";
-            player.displayClientMessage(Component.literal(emptyMsg), true);
+            String emptyKey = this.isSurvivalMode()
+                    ? "gtsandbox.message.controller.no_partner"
+                    : "gtsandbox.message.controller.no_loaded";
+            player.displayClientMessage(Component.translatable(emptyKey, tag), true);
             return;
         }
 
@@ -131,8 +136,8 @@ public class GiantessControllerItem extends Item {
 
         int mode = getQuickMode(stack);
         if (!this.isQuickModeAllowed(mode)) {
-            player.displayClientMessage(Component.literal(
-                    "§c" + tag + " 生存契约模式下不允许使用该快捷动作"), true);
+            player.displayClientMessage(
+                    Component.translatable("gtsandbox.message.controller.quick_disallowed", tag), true);
             return;
         }
         switch (mode) {
@@ -163,7 +168,7 @@ public class GiantessControllerItem extends Item {
             case MODE_CLIMB -> {
                 boolean ok = target.tryStartMantleClimb(target.yBodyRot);
                 if (!ok) {
-                    player.displayClientMessage(Component.literal("§7[快捷·攀爬] 周围未找到手臂可达的实心高地台沿"), true);
+                    player.displayClientMessage(Component.translatable("gtsandbox.message.quick_climb_no_ledge"), true);
                 }
             }
             case MODE_TP_LOOK -> {
@@ -256,12 +261,12 @@ public class GiantessControllerItem extends Item {
     public static void handleInteractWithGiantess(ServerPlayer player, ItemStack stack, GiantessDummyEntity target) {
         GiantessControllerItem item = stack.getItem() instanceof GiantessControllerItem c ? c : null;
         boolean survival = item != null && item.isSurvivalMode();
-        String tag = item != null ? item.getDisplayTag() : "[创造终端]";
+        Component tag = Component.translatable(item != null ? item.getDisplayTagKey() : "gtsandbox.tag.creative");
         String label = formatLabel(target);
 
         if (survival && target.hasOwner() && !target.isOwner(player)) {
-            player.displayClientMessage(Component.literal(
-                    "§c" + tag + " " + label + " 已与其他主人建立契约，无法绑定"), true);
+            player.displayClientMessage(
+                    Component.translatable("gtsandbox.message.controller.owned_by_other", tag, label), true);
             return;
         }
 
@@ -275,7 +280,8 @@ public class GiantessControllerItem extends Item {
         } else {
             ModNetwork.sendGiantessListTo(player, true);
             if (newlyClaimed && survival) {
-                player.displayClientMessage(Component.literal("§d" + tag + " 已与 " + label + " 建立契约！"), true);
+                player.displayClientMessage(
+                        Component.translatable("gtsandbox.message.controller.claimed", tag, label), true);
             }
         }
     }
@@ -377,13 +383,52 @@ public class GiantessControllerItem extends Item {
         };
     }
 
+    /** 返回快捷动作名称的本地化键。 */
+    public static String getQuickModeTranslationKey(int mode) {
+        return switch (Math.floorMod(mode, MODE_COUNT)) {
+            case MODE_GOTO -> "gtsandbox.item.mode.goto";
+            case MODE_RUSH -> "gtsandbox.item.mode.rush";
+            case MODE_FOLLOW -> "gtsandbox.item.mode.follow";
+            case MODE_GRAB -> "gtsandbox.item.mode.grab";
+            case MODE_SHOULDER -> "gtsandbox.item.mode.shoulder";
+            case MODE_CLIMB -> "gtsandbox.item.mode.climb";
+            case MODE_TP_LOOK -> "gtsandbox.item.mode.tp_look";
+            case MODE_STOMP -> "gtsandbox.item.mode.stomp";
+            case MODE_CRUSH -> "gtsandbox.item.mode.crush";
+            case MODE_PALM_SLAM -> "gtsandbox.item.mode.palm_slam";
+            default -> "gtsandbox.item.mode.goto";
+        };
+    }
+
+    /** 返回精简快捷动作名称的本地化键（用于 HUD 提示卡）。 */
+    public static String getCompactQuickModeTranslationKey(int mode) {
+        return switch (Math.floorMod(mode, MODE_COUNT)) {
+            case MODE_GOTO -> "gtsandbox.hud.mode.goto";
+            case MODE_RUSH -> "gtsandbox.hud.mode.rush";
+            case MODE_FOLLOW -> "gtsandbox.hud.mode.follow";
+            case MODE_GRAB -> "gtsandbox.hud.mode.grab";
+            case MODE_SHOULDER -> "gtsandbox.hud.mode.shoulder";
+            case MODE_CLIMB -> "gtsandbox.hud.mode.climb";
+            case MODE_TP_LOOK -> "gtsandbox.hud.mode.tp_look";
+            case MODE_STOMP -> "gtsandbox.hud.mode.stomp";
+            case MODE_CRUSH -> "gtsandbox.hud.mode.crush";
+            case MODE_PALM_SLAM -> "gtsandbox.hud.mode.palm_slam";
+            default -> "gtsandbox.hud.mode.goto";
+        };
+    }
+
     @Override
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip, TooltipFlag flag) {
         String label = getSelectedLabel(stack);
-        tooltip.add(Component.literal("§7当前绑定目标：§b" + (label.isEmpty() ? "未指定（自动选最近）" : label)));
-        tooltip.add(Component.literal("§7Shift + 右键快捷：§e" + getQuickModeName(getQuickMode(stack))));
-        tooltip.add(Component.literal("§8• 右键空处/方块：打开实体管理与控制面板"));
-        tooltip.add(Component.literal("§8• 右键巨人身体：锁定该目标并打开面板"));
-        tooltip.add(Component.literal("§8• Shift + 右键：一键执行快捷动作（默认指哪走哪）"));
+        Component targetText = label.isEmpty()
+                ? Component.translatable("gtsandbox.item.controller.target_auto")
+                : Component.literal(label);
+        tooltip.add(Component.translatable("gtsandbox.item.controller.target", targetText));
+        tooltip.add(Component.translatable(
+                "gtsandbox.item.controller.quick_mode",
+                Component.translatable(getQuickModeTranslationKey(getQuickMode(stack)))));
+        tooltip.add(Component.translatable("gtsandbox.item.controller.tip_open"));
+        tooltip.add(Component.translatable("gtsandbox.item.controller.tip_bind"));
+        tooltip.add(Component.translatable("gtsandbox.item.controller.tip_quick"));
     }
 }

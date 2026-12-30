@@ -1,6 +1,7 @@
 package work.wstudio.gtsandbox.world;
 
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -67,6 +68,16 @@ public final class StompDamageRules {
 
         public String getDescription() {
             return this.description;
+        }
+
+        /** 返回踩踏目标分类显示名的本地化键。 */
+        public String getTranslationKey() {
+            return "gtsandbox.stomp_target." + this.commandKey + ".name";
+        }
+
+        /** 返回踩踏目标分类说明文本的本地化键。 */
+        public String getDescriptionKey() {
+            return "gtsandbox.stomp_target." + this.commandKey + ".desc";
         }
 
         public static Category byCommandKey(String key) {
@@ -524,6 +535,26 @@ public final class StompDamageRules {
         if (target instanceof ServerPlayer serverPlayer) {
             serverPlayer.hurtMarked = true;
         }
+    }
+
+    /**
+     * 返回双端安全的踩踏规则汇总组件（供指令查询使用）。
+     */
+    public static Component formatSummaryComponent() {
+        return Component.translatable(
+                "gtsandbox.command.stomp.summary",
+                flagComponent(enableStompDamage),
+                String.format(java.util.Locale.ROOT, "%.2fx", damageMultiplier),
+                flagComponent(damageOwner),
+                flagComponent(damageFriendly),
+                flagComponent(damageNeutral),
+                flagComponent(damageHostile),
+                flagComponent(damageOtherPlayers)
+        );
+    }
+
+    private static Component flagComponent(boolean on) {
+        return Component.translatable(on ? "gtsandbox.common.on_red" : "gtsandbox.common.off_green");
     }
 
     /**

@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
@@ -310,50 +311,56 @@ public final class GiantessHoldAimController {
         Component shiftKey = SilverKeyIcons.keyCapForMapping(mc.options.keyShift);
 
         if (grabState == GiantessDummyEntity.GRAB_THROW_AIM && aimMode) {
-            title = "§f● 方向抛投";
+            title = I18n.get("gtsandbox.hud.hold.throw_title");
             rows.add(new KeyHintRow(
-                    SilverKeyIcons.text("力度", ChatFormatting.WHITE),
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.power", ChatFormatting.WHITE),
                     SilverKeyIcons.text(String.format("%.0f%%", throwPowerMultiplier * 100.0F), ChatFormatting.WHITE)));
             rows.add(new KeyHintRow(
-                    SilverKeyIcons.text("准星", ChatFormatting.GRAY),
-                    SilverKeyIcons.text("瞄准抛掷方向", ChatFormatting.WHITE)));
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.crosshair", ChatFormatting.GRAY),
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.aim_dir", ChatFormatting.WHITE)));
             rows.add(new KeyHintRow(
                     SilverKeyIcons.mouseScroll(),
-                    SilverKeyIcons.text("调节抛掷力度", ChatFormatting.WHITE)));
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.adjust_power", ChatFormatting.WHITE)));
             rows.add(new KeyHintRow(
                     attackKey,
-                    SilverKeyIcons.text(requireLeftRelease ? "先松开再左键抛出" : "确认抛出", ChatFormatting.WHITE)));
+                    SilverKeyIcons.translatable(
+                            requireLeftRelease
+                                    ? "gtsandbox.hud.hold.release_then_throw"
+                                    : "gtsandbox.hud.hold.confirm_throw",
+                            ChatFormatting.WHITE)));
             rows.add(new KeyHintRow(
                     SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),
-                    SilverKeyIcons.text("取消放下", ChatFormatting.GRAY)));
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.cancel_put_down", ChatFormatting.GRAY)));
         } else if (grabState == GiantessDummyEntity.GRAB_HOLDING) {
-            title = "§f● 双手捧持";
+            title = I18n.get("gtsandbox.hud.hold.holding_title");
             if (!isHoldingController(mc.player)) {
                 rows.add(new KeyHintRow(
                         SilverKeyIcons.doubleTap(useKey),
-                        SilverKeyIcons.text("打开互动轮盘", ChatFormatting.WHITE)));
+                        SilverKeyIcons.translatable("gtsandbox.hud.hold.open_radial", ChatFormatting.WHITE)));
             }
             rows.add(new KeyHintRow(
                     shiftKey,
-                    SilverKeyIcons.text("轻盈跳下", ChatFormatting.WHITE)));
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.jump_down", ChatFormatting.WHITE)));
             if (isHoldingController(mc.player)) {
                 rows.add(new KeyHintRow(
                         SilverKeyIcons.combo(shiftKey, useKey),
-                        SilverKeyIcons.text("执行快捷动作", ChatFormatting.WHITE)));
+                        SilverKeyIcons.translatable("gtsandbox.hud.hold.quick_action", ChatFormatting.WHITE)));
             }
         } else {
             title = switch (grabState) {
-                case GiantessDummyEntity.GRAB_REACHING -> "§f● 正在伸手捧起...";
-                case GiantessDummyEntity.GRAB_WALK_AND_PLACE -> "§f● 正在捧你前往目标...";
-                case GiantessDummyEntity.GRAB_PLACING -> "§f● 正在温柔放下...";
-                case GiantessDummyEntity.GRAB_PLACING_SHOULDER -> "§f● 正在放到指定部位...";
-                case GiantessDummyEntity.GRAB_WINDUP_THROW -> "§f● 正在蓄力抛出...";
-                default -> "§f● 互动中";
+                case GiantessDummyEntity.GRAB_REACHING -> I18n.get("gtsandbox.hud.hold.state_reaching");
+                case GiantessDummyEntity.GRAB_WALK_AND_PLACE -> I18n.get("gtsandbox.hud.hold.state_walk_place");
+                case GiantessDummyEntity.GRAB_PLACING -> I18n.get("gtsandbox.hud.hold.state_placing");
+                case GiantessDummyEntity.GRAB_PLACING_SHOULDER -> I18n.get("gtsandbox.hud.hold.state_placing_part");
+                case GiantessDummyEntity.GRAB_WINDUP_THROW -> I18n.get("gtsandbox.hud.hold.state_windup");
+                default -> I18n.get("gtsandbox.hud.hold.state_interacting");
             };
             rows.add(new KeyHintRow(
-                    SilverKeyIcons.text("提示", ChatFormatting.GRAY),
-                    SilverKeyIcons.text(
-                            grabState == GiantessDummyEntity.GRAB_WINDUP_THROW ? "即将起飞" : "请稍候动作完成",
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.tip_label", ChatFormatting.GRAY),
+                    SilverKeyIcons.translatable(
+                            grabState == GiantessDummyEntity.GRAB_WINDUP_THROW
+                                    ? "gtsandbox.hud.hold.tip_launch"
+                                    : "gtsandbox.hud.hold.tip_wait",
                             ChatFormatting.WHITE)));
         }
 

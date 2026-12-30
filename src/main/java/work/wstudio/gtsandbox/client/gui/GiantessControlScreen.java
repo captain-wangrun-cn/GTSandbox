@@ -10,6 +10,7 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -74,8 +75,18 @@ public class GiantessControlScreen extends Screen {
     private static final float[] SHAKE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 2.5F, 3.0F};
     private static final float[] DAMAGE_PRESETS = {0.0F, 0.5F, 1.0F, 1.5F, 2.0F, 3.0F, 5.0F};
     private static final float[] QUICK_DAMAGE_PRESETS = {0.5F, 1.0F, 2.0F, 5.0F};
-    private static final String[] SHORT_POSTURE_NAMES = {"站立", "坐下", "单膝", "趴下", "猫睡"};
-    private static final String[] SHORT_AVOID_NAMES = {"谨慎", "友方", "放开"};
+    private static final String[] SHORT_POSTURE_KEYS = {
+            "gtsandbox.gui.control.posture_short.standing",
+            "gtsandbox.gui.control.posture_short.sitting",
+            "gtsandbox.gui.control.posture_short.kneeling",
+            "gtsandbox.gui.control.posture_short.lying",
+            "gtsandbox.gui.control.posture_short.sleep"
+    };
+    private static final String[] SHORT_AVOID_KEYS = {
+            "gtsandbox.gui.control.avoid_short.cautious",
+            "gtsandbox.gui.control.avoid_short.ally",
+            "gtsandbox.gui.control.avoid_short.unconscious"
+    };
 
     private List<GiantessSummary> summaries = new ArrayList<>();
     @Nullable
@@ -185,7 +196,9 @@ public class GiantessControlScreen extends Screen {
                                  int destructionLevelId, boolean fullBodyDestruction,
                                  boolean directedStompFollowGlobal, boolean protectBuildings,
                                  boolean survivalMode) {
-        super(Component.literal(survivalMode ? "契约控制器" : "巨大娘创造终端"));
+        super(Component.translatable(survivalMode
+                ? "gtsandbox.gui.control.title.survival"
+                : "gtsandbox.gui.control.title.creative"));
         this.summaries = new ArrayList<>(summaries);
         this.selectedUuid = selectedUuid;
         this.quickMode = Math.floorMod(quickMode, GiantessControllerItem.MODE_COUNT);
@@ -431,13 +444,23 @@ public class GiantessControlScreen extends Screen {
                 btn -> this.onClose(),
                 TerminalButton.Variant.CLOSE,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("关闭面板 "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.close"))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)))
         ));
 
         int navH = 15;
         int navY = this.panelTop + (TITLE_BAR_H - navH) / 2;
-        int navW = this.panelW < 410 ? 39 : 42;
+        String tabMain = I18n.get("gtsandbox.gui.control.tab.main");
+        String tabValues = I18n.get("gtsandbox.gui.control.tab.values");
+        String tabStomp = I18n.get("gtsandbox.gui.control.tab.stomp");
+        String tabSettings = I18n.get("gtsandbox.gui.control.tab.settings");
+        int maxTabTextW = Math.max(
+                Math.max(this.font.width(tabMain), this.font.width(tabValues)),
+                Math.max(this.survivalMode ? 0 : this.font.width(tabStomp), this.font.width(tabSettings))
+        );
+        int baseNavW = this.panelW < 410 ? 39 : 42;
+        int navW = Mth.clamp(Math.max(baseNavW, maxTabTextW + 10), baseNavW, 64);
         int navGap = this.panelW < 410 ? 2 : 3;
 
         // 从右向左排布：设置 <- [踩踏] <- 数值 <- 主页（确保“踩踏”位于“设置”之前）
@@ -451,13 +474,14 @@ public class GiantessControlScreen extends Screen {
                 mainX, navY, navW, navH,
                 UiIcons.buttonLabel(this.font, navW, UiIcons.POSTURE,
                         onMain ? ChatFormatting.AQUA : ChatFormatting.GRAY,
-                        "主页", onMain ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                        tabMain, onMain ? ChatFormatting.WHITE : ChatFormatting.GRAY),
                 btn -> this.switchPage(PAGE_MAIN),
                 onMain ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text(this.survivalMode
-                                ? "主页 · 全身预览与常用指令 "
-                                : "主页 · 全身预览、模型外观与常用指令 "))
+                        .append(SilverKeyIcons.translatable(this.survivalMode
+                                ? "gtsandbox.gui.control.tab.main.tip_survival"
+                                : "gtsandbox.gui.control.tab.main.tip_creative"))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.letterKeyCap('1').withStyle(ChatFormatting.YELLOW)))
         ));
 
@@ -466,13 +490,14 @@ public class GiantessControlScreen extends Screen {
                 valuesX, navY, navW, navH,
                 UiIcons.buttonLabel(this.font, navW, UiIcons.SCALE,
                         onValues ? ChatFormatting.AQUA : ChatFormatting.GRAY,
-                        "数值", onValues ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                        tabValues, onValues ? ChatFormatting.WHITE : ChatFormatting.GRAY),
                 btn -> this.switchPage(PAGE_VALUES),
                 onValues ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text(this.survivalMode
-                                ? "数值 · 脚步声、镜头晃动与伙伴参数 "
-                                : "数值 · 体型缩放、声音、镜头震感与伤害倍率 "))
+                        .append(SilverKeyIcons.translatable(this.survivalMode
+                                ? "gtsandbox.gui.control.tab.values.tip_survival"
+                                : "gtsandbox.gui.control.tab.values.tip_creative"))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.letterKeyCap('2').withStyle(ChatFormatting.YELLOW)))
         ));
 
@@ -482,11 +507,12 @@ public class GiantessControlScreen extends Screen {
                     stompX, navY, navW, navH,
                     UiIcons.buttonLabel(this.font, navW, UiIcons.PACE,
                             onStomp ? ChatFormatting.AQUA : ChatFormatting.GRAY,
-                            "踩踏", onStomp ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                            tabStomp, onStomp ? ChatFormatting.WHITE : ChatFormatting.GRAY),
                     btn -> this.switchPage(PAGE_STOMP),
                     onStomp ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
                     Tooltip.create(Component.empty()
-                            .append(SilverKeyIcons.text("踩踏 · 区分目标分类的伤害开关 "))
+                            .append(SilverKeyIcons.translatable("gtsandbox.gui.control.tab.stomp.tip"))
+                            .append(SilverKeyIcons.text(" "))
                             .append(SilverKeyIcons.letterKeyCap('3').withStyle(ChatFormatting.YELLOW)))
             ));
         }
@@ -497,13 +523,14 @@ public class GiantessControlScreen extends Screen {
                 settingsX, navY, navW, navH,
                 UiIcons.buttonLabel(this.font, navW, UiIcons.MANAGE,
                         onSettings ? ChatFormatting.AQUA : ChatFormatting.GRAY,
-                        "设置", onSettings ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+                        tabSettings, onSettings ? ChatFormatting.WHITE : ChatFormatting.GRAY),
                 btn -> this.switchPage(PAGE_SETTINGS),
                 onSettings ? TerminalButton.Variant.TAB_ACTIVE : TerminalButton.Variant.TAB,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text(this.survivalMode
-                                ? "设置 · 快捷动作与步伐方式 "
-                                : "设置 · 快捷动作、步伐方式与沙盒规则 "))
+                        .append(SilverKeyIcons.translatable(this.survivalMode
+                                ? "gtsandbox.gui.control.tab.settings.tip_survival"
+                                : "gtsandbox.gui.control.tab.settings.tip_creative"))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.letterKeyCap(settingsShortcut).withStyle(ChatFormatting.YELLOW)))
         ));
     }
@@ -522,7 +549,8 @@ public class GiantessControlScreen extends Screen {
 
             Component stateBadge = Component.empty();
             if (!summary.loaded()) {
-                stateBadge = SilverKeyIcons.text(" 离", ChatFormatting.GOLD);
+                stateBadge = SilverKeyIcons.text(
+                        " " + I18n.get("gtsandbox.gui.control.badge_unloaded"), ChatFormatting.GOLD);
             } else if (summary.grabState() != GiantessDummyEntity.GRAB_IDLE) {
                 stateBadge = Component.empty()
                         .append(SilverKeyIcons.text(" "))
@@ -549,10 +577,13 @@ public class GiantessControlScreen extends Screen {
                     rowLabel,
                     btn -> this.selectGiantess(summary),
                     isSelected,
-                    Tooltip.create(Component.literal(String.format(
-                            "%s\n体型：%.1fx（约 %d 格）\n状态：%s\n距离：%.1f 格",
-                            summary.label(), summary.scale(), Math.round(summary.scale() * 2.0F),
-                            summary.getStatusText(), summary.distance())))
+                    Tooltip.create(Component.literal(I18n.get(
+                            "gtsandbox.gui.control.list.tooltip",
+                            summary.label(),
+                            String.format(java.util.Locale.ROOT, "%.1f", summary.scale()),
+                            String.valueOf(Math.round(summary.scale() * 2.0F)),
+                            I18n.get(summary.getStatusTranslationKey()),
+                            String.format(java.util.Locale.ROOT, "%.1f", summary.distance()))))
             ));
         }
 
@@ -564,7 +595,8 @@ public class GiantessControlScreen extends Screen {
                 btn -> this.changeListPage(-1),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("上一页 "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.prev_page"))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.pair(
                                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT, ChatFormatting.WHITE),
                                 SilverKeyIcons.mouseScroll())))
@@ -578,7 +610,9 @@ public class GiantessControlScreen extends Screen {
                         .append(SilverKeyIcons.text(String.format(" %d/%d", this.listPage + 1, totalPages), ChatFormatting.WHITE))
                 : Component.empty()
                         .append(UiIcons.icon(UiIcons.REFRESH, ChatFormatting.AQUA))
-                        .append(SilverKeyIcons.text(" 刷新 ", ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(" "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.refresh", ChatFormatting.WHITE))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.letterKeyCap('R').withStyle(ChatFormatting.YELLOW));
         this.addRenderableWidget(TerminalButton.of(
                 listX + 22, this.bottomBarY, listItemW - 44, this.bottomBarH,
@@ -587,7 +621,8 @@ public class GiantessControlScreen extends Screen {
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
                         .append(SilverKeyIcons.letterKeyCap('R').withStyle(ChatFormatting.YELLOW))
-                        .append(SilverKeyIcons.text(" 重新拉取当前维度巨人列表")))
+                        .append(SilverKeyIcons.text(" "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.refresh.tip")))
         ));
 
         TerminalButton nextBtn = TerminalButton.of(
@@ -596,7 +631,8 @@ public class GiantessControlScreen extends Screen {
                 btn -> this.changeListPage(1),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("下一页 "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.next_page"))
+                        .append(SilverKeyIcons.text(" "))
                         .append(SilverKeyIcons.pair(
                                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT, ChatFormatting.WHITE),
                                 SilverKeyIcons.mouseScroll())))
@@ -625,33 +661,41 @@ public class GiantessControlScreen extends Screen {
 
         TerminalButton gotoBtn = TerminalButton.of(
                 innerX, moveRowY, w4, moveRowH,
-                UiIcons.buttonLabel(this.font, w4, UiIcons.MOVE, ChatFormatting.AQUA, "走到", ChatFormatting.WHITE),
+                UiIcons.buttonLabel(this.font, w4, UiIcons.MOVE, ChatFormatting.AQUA,
+                        I18n.get("gtsandbox.gui.control.btn.goto"), ChatFormatting.WHITE),
                 btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.GOTO),
                 TerminalButton.Variant.ACCENT_AQUA,
-                Tooltip.create(Component.literal("点击后关闭面板，视角选择地点并左键确认前往"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.btn.goto.tip"))
         );
         gotoBtn.active = hasSelection;
         this.addRenderableWidget(gotoBtn);
 
         TerminalButton rushBtn = TerminalButton.of(
                 innerX + (w4 + gap), moveRowY, w4, moveRowH,
-                UiIcons.buttonLabel(this.font, w4, UiIcons.RUSH, ChatFormatting.GOLD, "奔袭", ChatFormatting.GOLD),
+                UiIcons.buttonLabel(this.font, w4, UiIcons.RUSH, ChatFormatting.GOLD,
+                        I18n.get("gtsandbox.gui.control.btn.rush"), ChatFormatting.GOLD),
                 btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.RUSH),
                 TerminalButton.Variant.ACCENT_GOLD,
-                Tooltip.create(Component.literal("点击后关闭面板，视角选择地点并左键确认全力奔袭"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.btn.rush.tip"))
         );
         rushBtn.active = hasSelection;
         this.addRenderableWidget(rushBtn);
 
         this.addActionButton(innerX + (w4 + gap) * 2, moveRowY, w4, moveRowH,
                 UiIcons.FOLLOW, isFollowing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
-                isFollowing ? "跟随中" : "跟随", isFollowing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
+                I18n.get(isFollowing
+                        ? "gtsandbox.gui.control.btn.following"
+                        : "gtsandbox.gui.control.btn.follow"),
+                isFollowing ? ChatFormatting.GREEN : ChatFormatting.WHITE,
                 isFollowing ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.NORMAL,
-                "切换宏观跟随模式", selected, ModNetwork.ACTION_TOGGLE_FOLLOW, false, true);
+                I18n.get("gtsandbox.gui.control.btn.follow.tip"),
+                selected, ModNetwork.ACTION_TOGGLE_FOLLOW, false, true);
         this.addActionButton(innerX + (w4 + gap) * 3, moveRowY, innerW - (w4 + gap) * 3, moveRowH,
-                UiIcons.STOP, ChatFormatting.RED, "停止", ChatFormatting.WHITE,
+                UiIcons.STOP, ChatFormatting.RED,
+                I18n.get("gtsandbox.gui.control.btn.stop"), ChatFormatting.WHITE,
                 TerminalButton.Variant.NORMAL,
-                "立即取消当前行走/跟随/奔袭/破坏指令", selected, ModNetwork.ACTION_STOP, false, true);
+                I18n.get("gtsandbox.gui.control.btn.stop.tip"),
+                selected, ModNetwork.ACTION_STOP, false, true);
 
         // 卡片 1：踩踏与袭击（三个踩踏/袭击动作独立区域，点击关闭面板后选点确认）
         int atkHeader = this.mainAttackH < 34 ? 12 : 14;
@@ -660,20 +704,22 @@ public class GiantessControlScreen extends Screen {
 
         TerminalButton stompBtn = TerminalButton.of(
                 innerX, atkRowY, w3, atkRowH,
-                UiIcons.buttonLabel(this.font, w3, UiIcons.PACE, ChatFormatting.RED, "重踏", ChatFormatting.RED),
+                UiIcons.buttonLabel(this.font, w3, UiIcons.PACE, ChatFormatting.RED,
+                        I18n.get("gtsandbox.gui.control.btn.stomp"), ChatFormatting.RED),
                 btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.STOMP),
                 TerminalButton.Variant.DANGER,
-                Tooltip.create(Component.literal("点击后关闭面板，选择地点或生物并左键确认重踏"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.btn.stomp.tip"))
         );
         stompBtn.active = hasSelection;
         this.addRenderableWidget(stompBtn);
 
         TerminalButton crushBtn = TerminalButton.of(
                 innerX + w3 + gap, atkRowY, w3, atkRowH,
-                UiIcons.buttonLabel(this.font, w3, UiIcons.RUSH, ChatFormatting.GOLD, "连踩", ChatFormatting.GOLD),
+                UiIcons.buttonLabel(this.font, w3, UiIcons.RUSH, ChatFormatting.GOLD,
+                        I18n.get("gtsandbox.gui.control.btn.crush"), ChatFormatting.GOLD),
                 btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.CRUSH),
                 TerminalButton.Variant.ACCENT_GOLD,
-                Tooltip.create(Component.literal("点击后关闭面板，选择地点或生物并左键确认连续踩扁"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.btn.crush.tip"))
         );
         crushBtn.active = hasSelection;
         this.addRenderableWidget(crushBtn);
@@ -681,10 +727,11 @@ public class GiantessControlScreen extends Screen {
         TerminalButton palmSlamBtn = TerminalButton.of(
                 innerX + (w3 + gap) * 2, atkRowY, innerW - (w3 + gap) * 2, atkRowH,
                 UiIcons.buttonLabel(this.font, innerW - (w3 + gap) * 2,
-                        UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "掌拍", ChatFormatting.LIGHT_PURPLE),
+                        UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE,
+                        I18n.get("gtsandbox.gui.control.btn.palm"), ChatFormatting.LIGHT_PURPLE),
                 btn -> this.startPointSelection(selected, GiantessPointSelectController.SelectMode.PALM_SLAM),
                 TerminalButton.Variant.ACCENT_PURPLE,
-                Tooltip.create(Component.literal("点击后关闭面板，选择地点或生物并左键确认俯身掌拍"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.btn.palm.tip"))
         );
         palmSlamBtn.active = hasSelection;
         this.addRenderableWidget(palmSlamBtn);
@@ -699,29 +746,41 @@ public class GiantessControlScreen extends Screen {
         int intRow2Y = intRow1Y + intRowH + intGap;
 
         this.addActionButton(innerX, intRow0Y, w3, intRowH,
-                UiIcons.INTERACT, ChatFormatting.WHITE, "抓取", ChatFormatting.WHITE,
+                UiIcons.INTERACT, ChatFormatting.WHITE,
+                I18n.get("gtsandbox.gui.control.btn.grab"), ChatFormatting.WHITE,
                 TerminalButton.Variant.NORMAL,
-                "触发右臂 IK 伸手抓取你", selected, ModNetwork.ACTION_GRAB, true, true);
+                I18n.get("gtsandbox.gui.control.btn.grab.tip"),
+                selected, ModNetwork.ACTION_GRAB, true, true);
         this.addActionButton(innerX + w3 + gap, intRow0Y, w3, intRowH,
-                UiIcons.SHOULDER, ChatFormatting.LIGHT_PURPLE, "放肩", ChatFormatting.LIGHT_PURPLE,
+                UiIcons.SHOULDER, ChatFormatting.LIGHT_PURPLE,
+                I18n.get("gtsandbox.gui.control.btn.shoulder"), ChatFormatting.LIGHT_PURPLE,
                 TerminalButton.Variant.ACCENT_PURPLE,
-                "温柔放到肩膀上（放上后仍可自由行走）", selected, ModNetwork.ACTION_PLACE_SHOULDER, true, true);
+                I18n.get("gtsandbox.gui.control.btn.shoulder.tip"),
+                selected, ModNetwork.ACTION_PLACE_SHOULDER, true, true);
         this.addActionButton(innerX + (w3 + gap) * 2, intRow0Y, innerW - (w3 + gap) * 2, intRowH,
-                UiIcons.CLIMB, ChatFormatting.AQUA, "攀爬", ChatFormatting.WHITE,
+                UiIcons.CLIMB, ChatFormatting.AQUA,
+                I18n.get("gtsandbox.gui.control.btn.climb"), ChatFormatting.WHITE,
                 TerminalButton.Variant.NORMAL,
-                "尝试向面前高处台沿执行双手撑地攀爬", selected, ModNetwork.ACTION_CLIMB, true, true);
+                I18n.get("gtsandbox.gui.control.btn.climb.tip"),
+                selected, ModNetwork.ACTION_CLIMB, true, true);
 
         this.addActionButton(innerX, intRow1Y, w2, intRowH,
                 UiIcons.RELEASE, isGrabbing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
-                "放下", isGrabbing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
+                I18n.get("gtsandbox.gui.control.btn.release"),
+                isGrabbing ? ChatFormatting.GREEN : ChatFormatting.GRAY,
                 isGrabbing ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION,
-                isGrabbing ? "温柔把当前抓握目标放回地面" : "当前未处于抓取/捧持状态",
+                I18n.get(isGrabbing
+                        ? "gtsandbox.gui.control.btn.release.tip_active"
+                        : "gtsandbox.gui.control.btn.not_grabbing"),
                 selected, ModNetwork.ACTION_RELEASE, true, isGrabbing);
         this.addActionButton(innerX + w2 + gap, intRow1Y, innerW - w2 - gap, intRowH,
                 UiIcons.THROW, isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.GRAY,
-                "抛出", isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.GRAY,
+                I18n.get("gtsandbox.gui.control.btn.throw"),
+                isGrabbing ? ChatFormatting.YELLOW : ChatFormatting.GRAY,
                 isGrabbing ? TerminalButton.Variant.ACCENT_GOLD : TerminalButton.Variant.OPTION,
-                isGrabbing ? "立即将当前抓握目标抛出去" : "当前未处于抓取/捧持状态",
+                I18n.get(isGrabbing
+                        ? "gtsandbox.gui.control.btn.throw.tip_active"
+                        : "gtsandbox.gui.control.btn.not_grabbing"),
                 selected, ModNetwork.ACTION_THROW, true, isGrabbing);
 
         int currentPosture = selected != null ? selected.posture() : GiantessDummyEntity.POSTURE_STANDING;
@@ -734,7 +793,7 @@ public class GiantessControlScreen extends Screen {
             int bw = (i == GiantessDummyEntity.POSTURE_COUNT - 1) ? (innerX + innerW - bx) : posW;
             TerminalButton posBtn = TerminalButton.of(
                     bx, intRow2Y, bw, intRowH,
-                    SilverKeyIcons.text(SHORT_POSTURE_NAMES[i],
+                    SilverKeyIcons.translatable(SHORT_POSTURE_KEYS[i],
                             active ? ChatFormatting.GREEN : ChatFormatting.WHITE),
                     b -> this.sendAction(selected, ModNetwork.ACTION_SET_POSTURE, postureIdx, true, false),
                     active ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION
@@ -753,24 +812,32 @@ public class GiantessControlScreen extends Screen {
                 int tpRow1Y = tpRow0Y + tpRowH + gap;
 
                 this.addActionButton(innerX, tpRow0Y, innerW, tpRowH,
-                        UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE, "传送到GTS", ChatFormatting.WHITE,
+                        UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE,
+                        I18n.get("gtsandbox.gui.control.btn.tp_to_her"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_PURPLE,
-                        "把你传送到选中巨娘身旁的观察位置", selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
+                        I18n.get("gtsandbox.gui.control.btn.tp_to_her.tip"),
+                        selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
                 this.addActionButton(innerX, tpRow1Y, innerW, tpRowH,
-                        UiIcons.TP_HERE, ChatFormatting.AQUA, "GTS传送到面前", ChatFormatting.WHITE,
+                        UiIcons.TP_HERE, ChatFormatting.AQUA,
+                        I18n.get("gtsandbox.gui.control.btn.tp_her_here"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_AQUA,
-                        "将选中巨娘安全传送到你视线前方", selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
+                        I18n.get("gtsandbox.gui.control.btn.tp_her_here.tip"),
+                        selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
             } else {
                 int tpRowH = Math.max(14, Math.min(19, this.mainTpH - tpHeader - 4));
                 int tpRowY = this.mainTpY + tpHeader + Math.max(0, (this.mainTpH - tpHeader - tpRowH - 3) / 2);
                 this.addActionButton(innerX, tpRowY, w2, tpRowH,
-                        UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE, "传送到GTS", ChatFormatting.WHITE,
+                        UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE,
+                        I18n.get("gtsandbox.gui.control.btn.tp_to_her"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_PURPLE,
-                        "把你传送到选中巨娘身旁的观察位置", selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
+                        I18n.get("gtsandbox.gui.control.btn.tp_to_her.tip"),
+                        selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
                 this.addActionButton(innerX + w2 + gap, tpRowY, innerW - w2 - gap, tpRowH,
-                        UiIcons.TP_HERE, ChatFormatting.AQUA, "传到面前", ChatFormatting.WHITE,
+                        UiIcons.TP_HERE, ChatFormatting.AQUA,
+                        I18n.get("gtsandbox.gui.control.btn.tp_her_here_short"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_AQUA,
-                        "将选中巨娘安全传送到你视线前方", selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
+                        I18n.get("gtsandbox.gui.control.btn.tp_her_here.tip"),
+                        selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
             }
 
             // 左侧 3D 全身预览正下方：模型外观切换与热重载（所见即所得）
@@ -812,11 +879,13 @@ public class GiantessControlScreen extends Screen {
 
         boolean isExternalModel = currentDesc != null && currentDesc.external();
         String displayName = selected != null
-                ? GiantessModelCatalog.getDisplayName(currentModelId)
-                : "打开模型菜单";
+                ? GiantessModelCatalog.getDisplayNameComponent(currentModelId).getString()
+                : I18n.get("gtsandbox.gui.control.model.open_menu");
         String buttonText = selected != null
-                ? (mInnerW >= 96 ? ("模型库 · " + displayName) : displayName)
-                : "打开模型菜单";
+                ? (mInnerW >= 96
+                        ? I18n.get("gtsandbox.gui.control.model.button", displayName)
+                        : displayName)
+                : I18n.get("gtsandbox.gui.control.model.open_menu");
         Component menuLabel = this.buildModelMenuButtonLabel(
                 mInnerW, isExternalModel, buttonText);
 
@@ -916,13 +985,13 @@ public class GiantessControlScreen extends Screen {
 
         TerminalButton minusBtn = TerminalButton.of(
                 lInnerX, sRow2Y, halfW, sRowH,
-                SilverKeyIcons.text("- 缩小"),
+                SilverKeyIcons.translatable("gtsandbox.gui.control.scale.shrink"),
                 btn -> this.adjustScale(selected, -1.0F),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("缩小体型：点击 -2 / "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.scale.shrink.tip1"))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.WHITE))
-                        .append(SilverKeyIcons.text(" -10（≥100x 时 -50） / "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.scale.shrink.tip2"))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_CTRL, ChatFormatting.WHITE))
                         .append(SilverKeyIcons.text(" -0.5")))
         );
@@ -931,13 +1000,13 @@ public class GiantessControlScreen extends Screen {
 
         TerminalButton plusBtn = TerminalButton.of(
                 lInnerX + halfW + gap, sRow2Y, lInnerW - halfW - gap, sRowH,
-                SilverKeyIcons.text("+ 放大"),
+                SilverKeyIcons.translatable("gtsandbox.gui.control.scale.grow"),
                 btn -> this.adjustScale(selected, 1.0F),
                 TerminalButton.Variant.NORMAL,
                 Tooltip.create(Component.empty()
-                        .append(SilverKeyIcons.text("放大体型（上限 500x）：点击 +2 / "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.scale.grow.tip1"))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_SHIFT, ChatFormatting.WHITE))
-                        .append(SilverKeyIcons.text(" +10（≥100x 时 +50） / "))
+                        .append(SilverKeyIcons.translatable("gtsandbox.gui.control.scale.grow.tip2"))
                         .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_CTRL, ChatFormatting.WHITE))
                         .append(SilverKeyIcons.text(" +0.5")))
         );
@@ -955,8 +1024,12 @@ public class GiantessControlScreen extends Screen {
         float dmgMult = this.stompRules.damageMultiplier();
         boolean dmgOff = dmgMult <= 0.001F || !this.stompRules.enabled();
         String dmgVal = formatMultiplier(dmgMult);
-        String dmgFull = dmgMult <= 0.001F ? "踩踏伤害：关" : "踩踏伤害 " + dmgVal;
-        String dmgShort = dmgMult <= 0.001F ? "伤害：关" : "伤害 " + dmgVal;
+        String dmgFull = dmgMult <= 0.001F
+                ? I18n.get("gtsandbox.gui.control.damage.off")
+                : I18n.get("gtsandbox.gui.control.damage.value", dmgVal);
+        String dmgShort = dmgMult <= 0.001F
+                ? I18n.get("gtsandbox.gui.control.damage.off_short")
+                : I18n.get("gtsandbox.gui.control.damage.value_short", dmgVal);
         ChatFormatting dmgColor = dmgOff ? ChatFormatting.GRAY
                 : (dmgMult >= 1.5F ? ChatFormatting.RED : ChatFormatting.GOLD);
         this.damageSelectorButton = this.addNumericStepperRow(
@@ -1052,12 +1125,14 @@ public class GiantessControlScreen extends Screen {
         ChatFormatting visColor = this.visionEnabled ? ChatFormatting.AQUA : ChatFormatting.GRAY;
         this.addRenderableWidget(TerminalButton.of(
                 rInnerX, r0Row0Y, rInnerW, r0RowH,
-                SilverKeyIcons.text(this.visionEnabled ? "真视觉：开" : "真视觉：关", visColor),
+                SilverKeyIcons.translatable(this.visionEnabled
+                        ? "gtsandbox.gui.control.rule.vision_on"
+                        : "gtsandbox.gui.control.rule.vision_off", visColor),
                 btn -> this.toggleVisionSystem(),
                 this.visionEnabled ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.OPTION,
-                Tooltip.create(Component.literal(this.visionEnabled
-                        ? "真实头骨视锥视觉：开启\n必须转头看见目标，支持地形遮挡与短期记忆（F3+B 可见视锥线框）"
-                        : "真实头骨视锥视觉：关闭\n回退原版全图雷达注视模式"))
+                Tooltip.create(Component.translatable(this.visionEnabled
+                        ? "gtsandbox.gui.control.rule.vision_on.tip"
+                        : "gtsandbox.gui.control.rule.vision_off.tip"))
         ));
 
         ChatFormatting fallColor = this.throwFallDamage ? ChatFormatting.RED : ChatFormatting.GREEN;
@@ -1065,12 +1140,15 @@ public class GiantessControlScreen extends Screen {
                 rInnerX, r0Row1Y, rInnerW, r0RowH,
                 UiIcons.buttonLabel(this.font, rInnerW,
                         UiIcons.FALL_DMG, fallColor,
-                        this.throwFallDamage ? "投掷摔伤：开" : "投掷摔伤：关", fallColor),
+                        I18n.get(this.throwFallDamage
+                                ? "gtsandbox.gui.control.rule.fall_dmg_on"
+                                : "gtsandbox.gui.control.rule.fall_dmg_off"),
+                        fallColor),
                 btn -> this.toggleThrowFallDamage(),
                 this.throwFallDamage ? TerminalButton.Variant.DANGER : TerminalButton.Variant.OPTION_ACTIVE,
-                Tooltip.create(Component.literal(this.throwFallDamage
-                        ? "投掷摔落伤害：开\n靠近预计落点平面范围时，按玩家当前高度结算原版摔落伤害"
-                        : "投掷摔落伤害：关\n被巨大娘抛飞落地不受摔落伤害"))
+                Tooltip.create(Component.translatable(this.throwFallDamage
+                        ? "gtsandbox.gui.control.rule.fall_dmg_on.tip"
+                        : "gtsandbox.gui.control.rule.fall_dmg_off.tip"))
         ));
 
         FootstepSafetyAvoidance.AvoidanceMode avoidMode =
@@ -1080,8 +1158,10 @@ public class GiantessControlScreen extends Screen {
             case ALLY_ONLY -> ChatFormatting.AQUA;
             case UNCONSCIOUS -> ChatFormatting.GOLD;
         };
-        String avoidFull = "落脚避让：" + avoidMode.getDisplayName();
-        String avoidShort = "落脚避让：" + SHORT_AVOID_NAMES[avoidMode.getId()];
+        String avoidName = I18n.get(avoidMode.getTranslationKey());
+        String avoidShortName = I18n.get(SHORT_AVOID_KEYS[avoidMode.getId()]);
+        String avoidFull = I18n.get("gtsandbox.gui.control.rule.avoid", avoidName);
+        String avoidShort = I18n.get("gtsandbox.gui.control.rule.avoid", avoidShortName);
         String avoidLabel = this.font.width(avoidFull) <= rInnerW - 8 ? avoidFull : avoidShort;
         this.addRenderableWidget(TerminalButton.of(
                 rInnerX, r0Row2Y, rInnerW, r0RowH,
@@ -1090,10 +1170,10 @@ public class GiantessControlScreen extends Screen {
                 avoidMode == FootstepSafetyAvoidance.AvoidanceMode.UNCONSCIOUS
                         ? TerminalButton.Variant.ACCENT_GOLD
                         : TerminalButton.Variant.OPTION_ACTIVE,
-                Tooltip.create(Component.literal(
-                        "落脚点实体避让：" + avoidMode.getDisplayName()
-                                + "\n" + avoidMode.getDescription()
-                                + "\n点击循环切换（谨慎 / 仅避友方 / 无意识放开）"))
+                Tooltip.create(Component.translatable(
+                        "gtsandbox.gui.control.rule.avoid.tip",
+                        avoidName,
+                        I18n.get(avoidMode.getDescriptionKey())))
         ));
 
         // --- 右列卡片 1：破坏规则（4 行全宽，确保每项文字完整无截断） ---
@@ -1120,55 +1200,60 @@ public class GiantessControlScreen extends Screen {
                 : (destrLevel == GiantessDestructionEngine.DestructionLevel.OFF
                         ? TerminalButton.Variant.OPTION
                         : TerminalButton.Variant.ACCENT_GOLD);
-        String destrFull = "破坏等级：" + destrLevel.getDisplayName() + " (" + destrLevel.getLevel() + "/4)";
-        String destrShort = "破坏：" + destrLevel.getDisplayName() + " " + destrLevel.getLevel() + "/4";
+        String destrName = I18n.get(destrLevel.getTranslationKey());
+        String destrFull = I18n.get("gtsandbox.gui.control.rule.destruction",
+                destrName, String.valueOf(destrLevel.getLevel()));
+        String destrShort = I18n.get("gtsandbox.gui.control.rule.destruction_short",
+                destrName, String.valueOf(destrLevel.getLevel()));
         String destrText = this.font.width(destrFull) <= rInnerW - 8 ? destrFull : destrShort;
         this.addRenderableWidget(TerminalButton.of(
                 rInnerX, r1Row0Y, rInnerW, r1RowH,
                 SilverKeyIcons.text(destrText, destrColor),
                 btn -> this.cycleDestructionLevel(),
                 destrVariant,
-                Tooltip.create(Component.literal(
-                        "分帧地形破坏：" + destrLevel.getDisplayName()
-                                + "\n" + destrLevel.getDescription()
-                                + "\n点击循环切换 5 档（关闭/植被/真实脚印/崩塌/天崩地裂）"))
+                Tooltip.create(Component.translatable(
+                        "gtsandbox.gui.control.rule.destruction.tip",
+                        destrName,
+                        I18n.get(destrLevel.getDescriptionKey())))
         ));
 
         ChatFormatting protColor = this.protectBuildings ? ChatFormatting.GREEN : ChatFormatting.RED;
         this.addRenderableWidget(TerminalButton.of(
                 rInnerX, r1Row1Y, rInnerW, r1RowH,
-                SilverKeyIcons.text(this.protectBuildings ? "建筑保护：开" : "建筑保护：关", protColor),
+                SilverKeyIcons.translatable(this.protectBuildings
+                        ? "gtsandbox.gui.control.rule.protect_on"
+                        : "gtsandbox.gui.control.rule.protect_off", protColor),
                 btn -> this.toggleProtectBuildings(),
                 this.protectBuildings ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.DANGER,
-                Tooltip.create(Component.literal(this.protectBuildings
-                        ? "人工建筑保护：开启\n即使开启崩塌或天崩地裂，也绝不误拆村庄与玩家建筑"
-                        : "人工建筑保护：关闭\n崩塌/天崩地裂模式下将允许拆毁沿途建筑！"))
+                Tooltip.create(Component.translatable(this.protectBuildings
+                        ? "gtsandbox.gui.control.rule.protect_on.tip"
+                        : "gtsandbox.gui.control.rule.protect_off.tip"))
         ));
 
         boolean bodyActive = this.fullBodyDestruction && destrLevel != GiantessDestructionEngine.DestructionLevel.OFF;
         ChatFormatting bodyColor = bodyActive ? ChatFormatting.GOLD : ChatFormatting.GRAY;
         this.addRenderableWidget(TerminalButton.of(
                 rInnerX, r1Row2Y, rInnerW, r1RowH,
-                SilverKeyIcons.text(this.fullBodyDestruction ? "全身破坏：开" : "全身破坏：关", bodyColor),
+                SilverKeyIcons.translatable(this.fullBodyDestruction
+                        ? "gtsandbox.gui.control.rule.body_on"
+                        : "gtsandbox.gui.control.rule.body_off", bodyColor),
                 btn -> this.toggleFullBodyDestruction(),
                 bodyActive ? TerminalButton.Variant.ACCENT_GOLD : TerminalButton.Variant.OPTION,
-                Tooltip.create(Component.literal(this.fullBodyDestruction
-                        ? "全身破坏扩展：开启\n启用全身 3D OBB 扫掠（穿林拨叶/挥臂折树/撞坡撞墙）、\n姿态落座压痕、攀爬抓岩碎石与高空重坠砸坑"
-                        : "全身破坏扩展：关闭\n仅保留行走/奔跑脚印破坏，身体其他部位不触发破坏"))
+                Tooltip.create(Component.translatable(this.fullBodyDestruction
+                        ? "gtsandbox.gui.control.rule.body_on.tip"
+                        : "gtsandbox.gui.control.rule.body_off.tip"))
         ));
 
         ChatFormatting dirColor = this.directedStompFollowGlobal ? ChatFormatting.AQUA : ChatFormatting.RED;
-        String dirLabel = this.directedStompFollowGlobal
-                ? "定点破坏：沿用全局"
-                : "定点破坏：强力拆迁";
+        String dirKey = this.directedStompFollowGlobal
+                ? "gtsandbox.gui.control.rule.directed_global"
+                : "gtsandbox.gui.control.rule.directed_force";
         this.addRenderableWidget(TerminalButton.of(
                 rInnerX, r1Row3Y, rInnerW, r1RowH,
-                SilverKeyIcons.text(dirLabel, dirColor),
+                SilverKeyIcons.translatable(dirKey, dirColor),
                 btn -> this.toggleDirectedStompFollowGlobal(),
                 this.directedStompFollowGlobal ? TerminalButton.Variant.ACCENT_AQUA : TerminalButton.Variant.DANGER,
-                Tooltip.create(Component.literal(this.directedStompFollowGlobal
-                        ? "定点破坏（重踏/连踩/掌拍）：沿用全局设置\n严格遵循上方的「破坏等级」与「建筑保护」开关"
-                        : "定点破坏（重踏/连踩/掌拍）：强力拆迁（默认）\n明确下令指哪踩哪/连踩/掌拍时无视日常建筑保护与低档位，\n直接砸碎目标建筑与地形（基岩等系统方块仍绝对受保护）"))
+                Tooltip.create(Component.translatable(dirKey + ".tip"))
         ));
     }
 
@@ -1182,17 +1267,17 @@ public class GiantessControlScreen extends Screen {
                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT),
                 btn -> this.cycleQuickMode(-1),
                 TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("上一个快捷动作"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.quick.prev"))
         ));
 
-        String modeName = GiantessControllerItem.getQuickModeName(this.quickMode);
+        String modeName = I18n.get(GiantessControllerItem.getQuickModeTranslationKey(this.quickMode));
         String clippedQuick = this.font.plainSubstrByWidth(modeName, Math.max(24, centerW - 8));
         TerminalButton modeBtn = TerminalButton.of(
                 x + navW + navGap, y, centerW, h,
                 SilverKeyIcons.text(clippedQuick, ChatFormatting.WHITE),
                 btn -> this.cycleQuickMode(1),
                 TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("当前快捷动作：" + modeName))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.quick.current", modeName))
         );
         this.quickModeButton = modeBtn;
         this.addRenderableWidget(modeBtn);
@@ -1203,7 +1288,7 @@ public class GiantessControlScreen extends Screen {
                 SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT),
                 btn -> this.cycleQuickMode(1),
                 TerminalButton.Variant.NORMAL,
-                Tooltip.create(Component.literal("下一个快捷动作"))
+                Tooltip.create(Component.translatable("gtsandbox.gui.control.quick.next"))
         ));
     }
 
@@ -1222,11 +1307,11 @@ public class GiantessControlScreen extends Screen {
             int by = startY + i * (rowH + rowGap);
             TerminalButton btn = TerminalButton.of(
                     x, by, w, rowH,
-                    SilverKeyIcons.text(GiantessDummyEntity.getPaceModeDisplayName(paceIdx),
+                    SilverKeyIcons.translatable(GiantessDummyEntity.getPaceModeTranslationKey(paceIdx),
                             active ? ChatFormatting.GREEN : ChatFormatting.WHITE),
                     b -> this.sendAction(selected, ModNetwork.ACTION_SET_PACE, paceIdx, true, false),
                     active ? TerminalButton.Variant.OPTION_ACTIVE : TerminalButton.Variant.OPTION,
-                    Tooltip.create(Component.literal("日常自动 B 类直立跑；压迫感 A 类大步奔袭需指令触发"))
+                    Tooltip.create(Component.translatable("gtsandbox.gui.control.pace.tip"))
             );
             btn.active = hasSelection;
             this.addRenderableWidget(btn);
@@ -1238,8 +1323,12 @@ public class GiantessControlScreen extends Screen {
         float soundMult = hasSelection ? selected.soundScale() : 0.0F;
         boolean soundOff = soundMult <= 0.001F;
         String soundVal = formatMultiplier(soundMult);
-        String soundFull = soundOff ? "脚步声：静音" : "脚步声 " + soundVal;
-        String soundShort = soundOff ? "声音：关" : "声音 " + soundVal;
+        String soundFull = soundOff
+                ? I18n.get("gtsandbox.gui.control.sound.off")
+                : I18n.get("gtsandbox.gui.control.sound.value", soundVal);
+        String soundShort = soundOff
+                ? I18n.get("gtsandbox.gui.control.sound.off_short")
+                : I18n.get("gtsandbox.gui.control.sound.value_short", soundVal);
         this.soundSelectorButton = this.addNumericStepperRow(
                 x, soundY, w, rowH,
                 soundFull, soundShort,
@@ -1260,8 +1349,12 @@ public class GiantessControlScreen extends Screen {
         float shakeMult = Config.getCameraShakeIntensity();
         boolean shakeOff = shakeMult <= 0.001F;
         String shakeVal = formatMultiplier(shakeMult);
-        String shakeFull = shakeOff ? "镜头晃动：关" : "镜头晃动 " + shakeVal;
-        String shakeShort = shakeOff ? "晃动：关" : "晃动 " + shakeVal;
+        String shakeFull = shakeOff
+                ? I18n.get("gtsandbox.gui.control.shake.off")
+                : I18n.get("gtsandbox.gui.control.shake.value", shakeVal);
+        String shakeShort = shakeOff
+                ? I18n.get("gtsandbox.gui.control.shake.off_short")
+                : I18n.get("gtsandbox.gui.control.shake.value_short", shakeVal);
         ChatFormatting shakeColor = shakeOff ? ChatFormatting.GRAY
                 : (shakeMult >= 2.25F ? ChatFormatting.GOLD : ChatFormatting.GREEN);
         this.shakeSelectorButton = this.addNumericStepperRow(
@@ -1346,7 +1439,7 @@ public class GiantessControlScreen extends Screen {
         this.addRenderableWidget(new TerminalSwitch(
                 switchX, masterSwitchY, this.stompSwitchW, this.stompSwitchH,
                 masterOn,
-                Component.literal("踩踏伤害总开关"),
+                Component.translatable("gtsandbox.gui.control.stomp.master"),
                 this::toggleStompMaster
         ));
 
@@ -1360,7 +1453,7 @@ public class GiantessControlScreen extends Screen {
             this.addRenderableWidget(new TerminalSwitch(
                     switchX, rowSwitchY, this.stompSwitchW, this.stompSwitchH,
                     on,
-                    Component.literal(category.getDisplayName()),
+                    Component.translatable(category.getTranslationKey()),
                     () -> this.toggleStompCategory(category)
             ));
         }
@@ -1371,10 +1464,14 @@ public class GiantessControlScreen extends Screen {
         int infoBtnH = Math.max(16, Math.min(20, this.stompInfoH - 16));
         int infoBtnY = this.stompInfoY + (this.stompInfoH - infoBtnH) / 2 + 4;
         boolean canClaim = selected != null && !selected.ownedByMe();
-        String claimLabel = selected == null ? "无目标" : (selected.ownedByMe() ? "已是主人" : "认领主人");
+        String claimKey = selected == null
+                ? "gtsandbox.gui.control.owner.no_target"
+                : (selected.ownedByMe()
+                        ? "gtsandbox.gui.control.owner.already"
+                        : "gtsandbox.gui.control.owner.claim");
         TerminalButton claimBtn = TerminalButton.of(
                 claimBtnX, infoBtnY, claimBtnW, infoBtnH,
-                SilverKeyIcons.text(claimLabel,
+                SilverKeyIcons.translatable(claimKey,
                         selected != null && selected.ownedByMe() ? ChatFormatting.GREEN : ChatFormatting.WHITE),
                 btn -> this.sendAction(selected, ModNetwork.ACTION_CLAIM_OWNER, 0.0F, true, false),
                 selected != null && selected.ownedByMe()
@@ -1606,22 +1703,32 @@ public class GiantessControlScreen extends Screen {
     ) {
         Component clickHint = Component.empty()
                 .append(SilverKeyIcons.mouseLeft())
-                .append(SilverKeyIcons.text(String.format(" 打开角色模型库（共 %d 个可用 · 支持 3D 预览与演示动画）", totalModels),
-                        ChatFormatting.AQUA));
+                .append(SilverKeyIcons.text(" "))
+                .append(SilverKeyIcons.translatable(
+                        "gtsandbox.gui.control.model.tooltip_open",
+                        ChatFormatting.AQUA,
+                        String.valueOf(totalModels)));
         if (desc == null) {
-            return Component.literal(String.format(
-                    "模型 ID：%s\n§c当前客户端未安装该外置模型包（渲染已自动回退内置精模）\n", modelId))
+            return Component.translatable("gtsandbox.gui.control.model.tooltip_missing", modelId)
                     .append(clickHint);
         }
-        return Component.literal(String.format(
-                "%s  [%s]\n作者：%s\nID：%s\n骨架对齐：%s\n%s\n",
-                desc.displayName(),
-                desc.external() ? "外置模型包" : "内置模型",
+        String name = GiantessModelCatalog.getDisplayNameComponent(desc.modelId()).getString();
+        String descKey = GiantessModelCatalog.getDescriptionTranslationKey(desc.modelId());
+        String descText = descKey != null ? I18n.get(descKey) : desc.description();
+        String rigKey = GiantessModelCatalog.getRigSummaryTranslationKey(desc.modelId());
+        String rigText = rigKey != null ? I18n.get(rigKey) : desc.rigSummary();
+        String sourceText = I18n.get(desc.external()
+                ? "gtsandbox.gui.gallery.source.external"
+                : "gtsandbox.gui.gallery.source.builtin");
+        return Component.translatable(
+                "gtsandbox.gui.control.model.tooltip_detail",
+                name,
+                sourceText,
                 desc.author(),
                 desc.modelId(),
-                desc.rigSummary(),
-                desc.description()
-        )).append(clickHint);
+                rigText,
+                descText
+        ).append(clickHint);
     }
 
     private void openModelGallery(@Nullable GiantessSummary selected) {
@@ -1629,7 +1736,9 @@ public class GiantessControlScreen extends Screen {
             return;
         }
         UUID uuid = selected != null ? selected.uuid() : null;
-        String label = selected != null ? selected.label() : "仅预览";
+        String label = selected != null
+                ? selected.label()
+                : I18n.get("gtsandbox.gui.control.model.preview_only");
         String currentId = selected != null ? selected.modelPreset() : GiantessModelCatalog.DEFAULT_MODEL_ID;
         this.minecraft.setScreen(new GiantessModelGalleryScreen(this, uuid, label, currentId));
     }
@@ -1834,7 +1943,9 @@ public class GiantessControlScreen extends Screen {
         graphics.fill(left + LEFT_W, top + TITLE_BAR_H + 1, left + LEFT_W + 1, top + this.panelH - 1, 0x9034415E);
 
         // 2. 顶部标题与数量徽章
-        String titleText = this.survivalMode ? "契约控制器" : "巨大娘创造终端";
+        String titleText = I18n.get(this.survivalMode
+                ? "gtsandbox.gui.control.title.survival"
+                : "gtsandbox.gui.control.title.creative");
         graphics.fill(left + 8, top + 8, left + 10, top + 14,
                 this.survivalMode ? 0xFFC084FC : 0xFF55C2FF);
         graphics.drawString(this.font, "§f" + titleText, left + 15, top + 7, 0xFFFFFF);
@@ -1849,14 +1960,20 @@ public class GiantessControlScreen extends Screen {
 
         // 3. 左侧栏小标题与空态提示
         graphics.drawString(this.font,
-                this.survivalMode ? "§7已认领伙伴" : "§7目标列表",
+                I18n.get(this.survivalMode
+                        ? "gtsandbox.gui.control.list.partners"
+                        : "gtsandbox.gui.control.list.targets"),
                 left + 8, top + TITLE_BAR_H + 7, 0xAAAAAA);
         if (this.summaries.isEmpty()) {
             graphics.drawString(this.font,
-                    this.survivalMode ? "§7尚未认领任何伙伴" : "§7当前维度暂无巨人",
+                    I18n.get(this.survivalMode
+                            ? "gtsandbox.gui.control.list.empty_survival"
+                            : "gtsandbox.gui.control.list.empty_creative"),
                     left + 10, top + TITLE_BAR_H + 34, 0x999999);
             graphics.drawString(this.font,
-                    this.survivalMode ? "§8右键无主巨大娘建立契约" : "§8请先用刷怪蛋放置",
+                    I18n.get(this.survivalMode
+                            ? "gtsandbox.gui.control.list.empty_survival_hint"
+                            : "gtsandbox.gui.control.list.empty_creative_hint"),
                     left + 10, top + TITLE_BAR_H + 47, 0x777777);
         }
 
@@ -1882,7 +1999,8 @@ public class GiantessControlScreen extends Screen {
             int extCount = GiantessModelCatalog.getExternalModelCount();
             String modelRight = String.format("§7%d+%d", Math.max(0, allModels.size() - extCount), extCount);
             this.renderCard(graphics, this.previewX, this.mainModelY, this.previewW, this.mainModelH,
-                    UiIcons.MODEL, ChatFormatting.GREEN, "模型外观", modelRight, false);
+                    UiIcons.MODEL, ChatFormatting.GREEN,
+                    I18n.get("gtsandbox.gui.control.card.model"), modelRight, false);
         }
 
         // 右侧顶部：简洁目标摘要卡
@@ -1897,7 +2015,7 @@ public class GiantessControlScreen extends Screen {
             int line1Y = y + (h < 36 ? 5 : 7);
             int line2Y = y + (h < 36 ? 18 : 22);
 
-            String statusText = " " + selected.getStatusText() + " ";
+            String statusText = " " + I18n.get(selected.getStatusTranslationKey()) + " ";
             int badgeW = this.font.width(statusText);
             int badgeX = x + w - badgeW - 5;
             boolean grabbing = selected.grabState() != GiantessDummyEntity.GRAB_IDLE;
@@ -1919,37 +2037,47 @@ public class GiantessControlScreen extends Screen {
             String clippedName = this.font.plainSubstrByWidth(selected.label(), maxNameW);
             graphics.drawString(this.font, "§f" + clippedName, x + 7, line1Y, 0xFFFFFF);
 
-            String meta = String.format("§d%.1fx(%d格) §8· 距%.0fm",
-                    selected.scale(), Math.round(selected.scale() * 2.0F), selected.distance());
+            String meta = I18n.get(
+                    "gtsandbox.gui.control.summary.meta",
+                    String.format(java.util.Locale.ROOT, "%.1f", selected.scale()),
+                    String.valueOf(Math.round(selected.scale() * 2.0F)),
+                    String.format(java.util.Locale.ROOT, "%.0f", selected.distance()));
             graphics.drawString(this.font, this.font.plainSubstrByWidth(meta, w - 12), x + 7, line2Y, 0xAAB4CC);
         } else {
-            graphics.drawString(this.font, "§7未选中目标", x + 8, y + (h - 8) / 2, 0x999999);
+            graphics.drawString(this.font, "§7" + I18n.get("gtsandbox.common.no_target_selected"),
+                    x + 8, y + (h - 8) / 2, 0x999999);
         }
 
         // 右侧四张高频操作卡
         this.renderCard(graphics, this.actionX, this.mainMoveY, this.actionW, this.mainMoveH,
-                UiIcons.MOVE, ChatFormatting.AQUA, "移动指令", null, false);
+                UiIcons.MOVE, ChatFormatting.AQUA,
+                I18n.get("gtsandbox.gui.control.card.move"), null, false);
         this.renderCard(graphics, this.actionX, this.mainAttackY, this.actionW, this.mainAttackH,
-                UiIcons.PACE, ChatFormatting.RED, "踩踏与袭击", null, false);
+                UiIcons.PACE, ChatFormatting.RED,
+                I18n.get("gtsandbox.gui.control.card.attack"), null, false);
         this.renderCard(graphics, this.actionX, this.mainInteractY, this.actionW, this.mainInteractH,
-                UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE, "肢体互动", null, false);
+                UiIcons.INTERACT, ChatFormatting.LIGHT_PURPLE,
+                I18n.get("gtsandbox.gui.control.card.interact"), null, false);
         if (this.survivalMode) {
             this.renderCard(graphics, this.actionX, this.mainTpY, this.actionW, this.mainTpH,
-                    UiIcons.MANAGE, ChatFormatting.LIGHT_PURPLE, "契约模式", "§d生存限定", false);
+                    UiIcons.MANAGE, ChatFormatting.LIGHT_PURPLE,
+                    I18n.get("gtsandbox.gui.control.card.contract"),
+                    I18n.get("gtsandbox.gui.control.badge.survival_only"), false);
             int infoX = this.actionX + CARD_PAD_X;
             int infoW = this.actionW - CARD_PAD_X * 2;
             int lineY = this.mainTpY + (this.mainTpH < 48 ? 14 : 18);
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§7仅控制已认领伙伴（日常陪伴）", infoW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.contract.line1"), infoW),
                     infoX, lineY, 0xAAB4CC);
             if (this.mainTpH >= 44) {
                 graphics.drawString(this.font,
-                        this.font.plainSubstrByWidth("§8传送/缩放/规则请用创造终端", infoW),
+                        this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.contract.line2"), infoW),
                         infoX, lineY + 11, 0x7A8499);
             }
         } else {
             this.renderCard(graphics, this.actionX, this.mainTpY, this.actionW, this.mainTpH,
-                    UiIcons.TP_HERE, ChatFormatting.AQUA, "快捷传送", null, false);
+                    UiIcons.TP_HERE, ChatFormatting.AQUA,
+                    I18n.get("gtsandbox.gui.control.card.tp"), null, false);
         }
     }
 
@@ -1969,32 +2097,41 @@ public class GiantessControlScreen extends Screen {
         graphics.fill(px + 20, footAreaY, px + pw - 20, footAreaY + 2, 0x2055C2FF);
 
         // 顶部小标题
-        graphics.drawString(this.font, "§7全身预览", px + 6, py + 5, 0xA8B5D1);
+        graphics.drawString(this.font, I18n.get("gtsandbox.gui.control.preview.title"),
+                px + 6, py + 5, 0xA8B5D1);
 
         GiantessDummyEntity liveEntity = selected != null ? this.findClientGiantess(selected.uuid()) : null;
         if (liveEntity != null) {
             this.renderGiantessFullBody(graphics, liveEntity, px, py + 15, pw, ph - 36, partialTick);
         } else if (selected != null) {
-            String tip1 = selected.loaded() ? "§7超出渲染范围" : "§e区块未加载";
-            String tip2 = selected.loaded()
-                    ? "§8靠近或传送后预览"
-                    : (this.survivalMode ? "§8靠近后恢复实时互动" : "§8可直接传送或召唤过来");
+            String tip1 = I18n.get(selected.loaded()
+                    ? "gtsandbox.gui.control.preview.out_of_range"
+                    : "gtsandbox.gui.control.preview.unloaded");
+            String tip2 = I18n.get(selected.loaded()
+                    ? "gtsandbox.gui.control.preview.out_of_range_hint"
+                    : (this.survivalMode
+                            ? "gtsandbox.gui.control.preview.unloaded_survival_hint"
+                            : "gtsandbox.gui.control.preview.unloaded_creative_hint"));
             graphics.drawCenteredString(this.font, tip1, px + pw / 2, py + ph / 2 - 8,
                     selected.loaded() ? 0x99A4BC : 0xFFC14D);
             graphics.drawCenteredString(this.font,
                     this.font.plainSubstrByWidth(tip2, pw - 8),
                     px + pw / 2, py + ph / 2 + 5, 0x778096);
         } else {
-            graphics.drawCenteredString(this.font, "§8暂无目标", px + pw / 2, py + ph / 2 - 4, 0x778096);
+            graphics.drawCenteredString(this.font,
+                    I18n.get("gtsandbox.gui.control.preview.no_target"),
+                    px + pw / 2, py + ph / 2 - 4, 0x778096);
         }
 
         // 底部提示：创造模式正下方已有模型外观卡，预览底部仅保留简洁“拖拽旋转”；生存模式展示“模型名 · 拖拽旋转”
         if (selected != null) {
             if (!this.survivalMode && this.mainModelH > 0) {
-                graphics.drawCenteredString(this.font, "§8拖拽旋转视角", px + pw / 2, py + ph - 12, 0x8F9BB5);
+                graphics.drawCenteredString(this.font,
+                        I18n.get("gtsandbox.gui.control.preview.drag_rotate"),
+                        px + pw / 2, py + ph - 12, 0x8F9BB5);
             } else {
-                String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
-                String suffix = " · 拖拽旋转";
+                String modelName = GiantessModelCatalog.getDisplayNameComponent(selected.modelPreset()).getString();
+                String suffix = " · " + I18n.get("gtsandbox.gui.control.preview.drag_short");
                 int maxNameW = Math.max(16, pw - 8 - this.font.width(suffix));
                 String displayName = this.font.width(modelName) <= maxNameW
                         ? modelName
@@ -2092,36 +2229,49 @@ public class GiantessControlScreen extends Screen {
 
         // 左卡：声音与镜头（移除声音下方冗余文字提示）
         this.renderCard(graphics, this.setLeftX, this.valL0Y, this.setColW, this.valL0H,
-                UiIcons.SOUND, ChatFormatting.AQUA, "声音与镜头", "§7实体/本地", false);
+                UiIcons.SOUND, ChatFormatting.AQUA,
+                I18n.get("gtsandbox.gui.control.card.sound_camera"),
+                I18n.get("gtsandbox.gui.control.badge.entity_local"), false);
 
         // 右卡：伙伴数值（只读总览，左右对齐避免文字截断）
         this.renderCard(graphics, this.setRightX, this.valR0Y, this.setColW, this.valR0H,
-                UiIcons.SCALE, ChatFormatting.LIGHT_PURPLE, "伙伴数值", "§d只读", false);
+                UiIcons.SCALE, ChatFormatting.LIGHT_PURPLE,
+                I18n.get("gtsandbox.gui.control.card.partner_stats"),
+                I18n.get("gtsandbox.gui.control.badge.readonly"), false);
         int infoY = this.valR0Y + 22;
         int step = this.valR0H >= 190 ? 18 : 15;
         if (selected != null) {
             float audibleRange = selected.soundScale() <= 0.001F
                     ? 0.0F
                     : ColossalTerrainSampler.getFootstepAudibleRange(selected.scale()) * selected.soundScale();
-            String hearingText = audibleRange <= 0.5F ? "静音" : String.format("约 %.0f 格", audibleRange);
-            String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
+            String hearingText = audibleRange <= 0.5F
+                    ? I18n.get("gtsandbox.gui.control.stat.muted")
+                    : I18n.get("gtsandbox.gui.control.stat.blocks_approx",
+                            String.format(java.util.Locale.ROOT, "%.0f", audibleRange));
+            String modelName = GiantessModelCatalog.getDisplayNameComponent(selected.modelPreset()).getString();
 
-            this.renderStatRow(graphics, rTextX, infoY, rTextW, "当前体型",
-                    String.format("§d%.1fx §8(%d格)", selected.scale(), Math.round(selected.scale() * 2.0F)));
-            this.renderStatRow(graphics, rTextX, infoY + step, rTextW, "脚步听距", "§a" + hearingText);
-            this.renderStatRow(graphics, rTextX, infoY + step * 2, rTextW, "镜头晃动",
+            this.renderStatRow(graphics, rTextX, infoY, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.scale"),
+                    I18n.get("gtsandbox.gui.control.stat.scale_value",
+                            String.format(java.util.Locale.ROOT, "%.1f", selected.scale()),
+                            String.valueOf(Math.round(selected.scale() * 2.0F))));
+            this.renderStatRow(graphics, rTextX, infoY + step, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.hearing"), "§a" + hearingText);
+            this.renderStatRow(graphics, rTextX, infoY + step * 2, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.camera_shake"),
                     "§b" + formatMultiplier(Config.getCameraShakeIntensity()));
-            this.renderStatRow(graphics, rTextX, infoY + step * 3, rTextW, "当前外观", "§f" + modelName);
+            this.renderStatRow(graphics, rTextX, infoY + step * 3, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.model"), "§f" + modelName);
         } else {
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§7尚未选中已认领伙伴", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.partner.none_selected"), rTextW),
                     rTextX, infoY, 0x99A4BC);
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§8右键无主巨大娘建立契约", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.list.empty_survival_hint"), rTextW),
                     rTextX, infoY + step, 0x7A8499);
         }
         graphics.drawString(this.font,
-                this.font.plainSubstrByWidth("§8体型缩放与伤害倍率仅限创造终端", rTextW),
+                this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.partner.creative_only_note"), rTextW),
                 rTextX, this.valR0Y + this.valR0H - 14, 0x7A8499);
     }
 
@@ -2133,65 +2283,87 @@ public class GiantessControlScreen extends Screen {
 
         // 左列上卡：体型缩放
         String scaleRight = selected != null
-                ? String.format("§d%.1fx·%d格", selected.scale(), Math.round(selected.scale() * 2.0F))
-                : "§8未选中";
+                ? I18n.get("gtsandbox.gui.control.stat.scale_compact",
+                        String.format(java.util.Locale.ROOT, "%.1f", selected.scale()),
+                        String.valueOf(Math.round(selected.scale() * 2.0F)))
+                : I18n.get("gtsandbox.gui.control.badge.unselected");
         this.renderCard(graphics, this.setLeftX, this.valL0Y, this.setColW, this.valL0H,
-                UiIcons.SCALE, ChatFormatting.AQUA, "体型缩放", scaleRight, false);
+                UiIcons.SCALE, ChatFormatting.AQUA,
+                I18n.get("gtsandbox.gui.control.card.scale"), scaleRight, false);
         if (this.valL0H >= 112) {
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§8Shift ±10/50 · Ctrl ±0.5 · 上限 500x", lTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.scale.hint"), lTextW),
                     lTextX, this.valL0Y + this.valL0H - 12, 0x8490A8);
         }
 
         // 左列下卡：踩踏伤害倍率
-        String dmgHint = this.stompRules.enabled() ? "§6生效中" : "§7总开关关";
+        String dmgHint = I18n.get(this.stompRules.enabled()
+                ? "gtsandbox.gui.control.badge.active"
+                : "gtsandbox.gui.control.badge.master_off");
         this.renderCard(graphics, this.setLeftX, this.valL1Y, this.setColW, this.valL1H,
-                UiIcons.PACE, ChatFormatting.GOLD, "踩踏伤害倍率", dmgHint, false);
+                UiIcons.PACE, ChatFormatting.GOLD,
+                I18n.get("gtsandbox.gui.control.card.stomp_damage"), dmgHint, false);
         if (this.valL1H >= 88) {
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§8分类开关请在顶部「踩踏」页配置", lTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.stomp_damage.hint"), lTextW),
                     lTextX, this.valL1Y + this.valL1H - 12, 0x8490A8);
         }
 
         // 右列上卡：声音与震感（移除下方文字提示）
         this.renderCard(graphics, this.setRightX, this.valR0Y, this.setColW, this.valR0H,
-                UiIcons.SOUND, ChatFormatting.AQUA, "声音与震感", "§7实体/本地", false);
+                UiIcons.SOUND, ChatFormatting.AQUA,
+                I18n.get("gtsandbox.gui.control.card.sound_shake"),
+                I18n.get("gtsandbox.gui.control.badge.entity_local"), false);
 
         // 右列下卡：数值总览（去除“实时”二字，逐项分行展示，彻底避免文字截断）
         this.renderCard(graphics, this.setRightX, this.valR1Y, this.setColW, this.valR1H,
-                UiIcons.MANAGE, ChatFormatting.YELLOW, "数值总览", null, false);
+                UiIcons.MANAGE, ChatFormatting.YELLOW,
+                I18n.get("gtsandbox.gui.control.card.stats_overview"), null, false);
         int headerH = this.valR1H < 120 ? 16 : 20;
         if (selected != null) {
             float audibleRange = selected.soundScale() <= 0.001F
                     ? 0.0F
                     : ColossalTerrainSampler.getFootstepAudibleRange(selected.scale()) * selected.soundScale();
-            String hearingText = audibleRange <= 0.5F ? "静音" : String.format("%.0f 格", audibleRange);
+            String hearingText = audibleRange <= 0.5F
+                    ? I18n.get("gtsandbox.gui.control.stat.muted")
+                    : I18n.get("gtsandbox.gui.control.stat.blocks",
+                            String.format(java.util.Locale.ROOT, "%.0f", audibleRange));
             String stompState = this.stompRules.enabled()
                     ? ("§c" + formatMultiplier(this.stompRules.damageMultiplier()))
-                    : "§7已关闭";
+                    : I18n.get("gtsandbox.gui.control.stat.disabled");
 
             int rowCount = 6;
             int availBodyH = Math.max(60, this.valR1H - headerH - 6);
             int step = Math.max(11, Math.min(22, availBodyH / rowCount));
             int infoY = this.valR1Y + headerH + Math.max(0, (availBodyH - step * rowCount) / 2);
 
-            this.renderStatRow(graphics, rTextX, infoY, rTextW, "身高体量",
-                    String.format("§d%.1fx §8(%d格)", selected.scale(), Math.round(selected.scale() * 2.0F)));
-            this.renderStatRow(graphics, rTextX, infoY + step, rTextW, "脚步听距", "§a" + hearingText);
-            this.renderStatRow(graphics, rTextX, infoY + step * 2, rTextW, "镜头震感",
+            this.renderStatRow(graphics, rTextX, infoY, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.height"),
+                    I18n.get("gtsandbox.gui.control.stat.scale_value",
+                            String.format(java.util.Locale.ROOT, "%.1f", selected.scale()),
+                            String.valueOf(Math.round(selected.scale() * 2.0F))));
+            this.renderStatRow(graphics, rTextX, infoY + step, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.hearing"), "§a" + hearingText);
+            this.renderStatRow(graphics, rTextX, infoY + step * 2, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.shake"),
                     "§b" + formatMultiplier(Config.getCameraShakeIntensity()));
-            this.renderStatRow(graphics, rTextX, infoY + step * 3, rTextW, "踩踏伤害", stompState);
-            this.renderStatRow(graphics, rTextX, infoY + step * 4, rTextW, "破坏预算",
-                    "§f" + GiantessDestructionEngine.maxBlocksPerTick + " 格/t");
-            this.renderStatRow(graphics, rTextX, infoY + step * 5, rTextW, "当前距离",
-                    String.format("§f%.1f 格", selected.distance()));
+            this.renderStatRow(graphics, rTextX, infoY + step * 3, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.stomp_dmg"), stompState);
+            this.renderStatRow(graphics, rTextX, infoY + step * 4, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.budget"),
+                    I18n.get("gtsandbox.gui.control.stat.blocks_per_tick",
+                            String.valueOf(GiantessDestructionEngine.maxBlocksPerTick)));
+            this.renderStatRow(graphics, rTextX, infoY + step * 5, rTextW,
+                    I18n.get("gtsandbox.gui.control.stat.distance"),
+                    "§f" + I18n.get("gtsandbox.gui.control.stat.blocks",
+                            String.format(java.util.Locale.ROOT, "%.1f", selected.distance())));
         } else {
             int infoY = this.valR1Y + headerH + 4;
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§7左侧未选中任何目标", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.stats.none_selected"), rTextW),
                     rTextX, infoY, 0x99A4BC);
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§8选中目标后可查看与调整数值", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.stats.none_hint"), rTextW),
                     rTextX, infoY + 14, 0x7A8499);
         }
     }
@@ -2219,55 +2391,65 @@ public class GiantessControlScreen extends Screen {
 
         // 左列卡片（无 Shift/左右键提示，步伐方式仅含 4 种走路方式）
         this.renderCard(graphics, this.setLeftX, this.setL0Y, this.setColW, this.setL0H,
-                UiIcons.MANAGE, ChatFormatting.YELLOW, "快捷动作", null, false);
+                UiIcons.MANAGE, ChatFormatting.YELLOW,
+                I18n.get("gtsandbox.gui.control.card.quick_action"), null, false);
         this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
-                UiIcons.PACE, ChatFormatting.GREEN, "步伐方式", null, false);
+                UiIcons.PACE, ChatFormatting.GREEN,
+                I18n.get("gtsandbox.gui.control.card.pace"), null, false);
 
         // 右列整高卡片：契约信息与快捷键说明
         this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
-                UiIcons.MODEL, ChatFormatting.LIGHT_PURPLE, "契约说明", "§d生存限定", false);
+                UiIcons.MODEL, ChatFormatting.LIGHT_PURPLE,
+                I18n.get("gtsandbox.gui.control.card.contract_info"),
+                I18n.get("gtsandbox.gui.control.badge.survival_only"), false);
         int infoY = this.setR0Y + 22;
         int lineStep = this.setR0H >= 190 ? 16 : 14;
         if (selected != null) {
-            String sizeText = String.format("§7当前体型：§d%.1fx §8(%d 格)",
-                    selected.scale(), Math.round(selected.scale() * 2.0F));
-            String modelName = GiantessDummyEntity.getModelPresetDisplayName(selected.modelPreset());
+            String sizeText = I18n.get("gtsandbox.gui.control.contract.size",
+                    String.format(java.util.Locale.ROOT, "%.1f", selected.scale()),
+                    String.valueOf(Math.round(selected.scale() * 2.0F)));
+            String modelName = GiantessModelCatalog.getDisplayNameComponent(selected.modelPreset()).getString();
             graphics.drawString(this.font, this.font.plainSubstrByWidth(sizeText, rTextW),
                     rTextX, infoY, 0xC8D4ED);
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§7当前外观：§f" + modelName, rTextW),
+                    this.font.plainSubstrByWidth(
+                            I18n.get("gtsandbox.gui.control.contract.model", modelName), rTextW),
                     rTextX, infoY + lineStep, 0xC8D4ED);
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§7契约状态：§a已认领伙伴", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.contract.status"), rTextW),
                     rTextX, infoY + lineStep * 2, 0xC8D4ED);
         } else {
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§7尚未选中已认领伙伴", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.partner.none_selected"), rTextW),
                     rTextX, infoY, 0x99A4BC);
             graphics.drawString(this.font,
-                    this.font.plainSubstrByWidth("§8右键无主巨大娘即可建立契约", rTextW),
+                    this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.list.empty_survival_hint"), rTextW),
                     rTextX, infoY + lineStep, 0x7A8499);
         }
         graphics.drawString(this.font,
-                this.font.plainSubstrByWidth("§8快捷键：1主页 2数值 3设置 Tab切换", rTextW),
+                this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.contract.hotkeys"), rTextW),
                 rTextX, this.setR0Y + this.setR0H - 26, 0x8490A8);
         graphics.drawString(this.font,
-                this.font.plainSubstrByWidth("§8缩放/改模/传送/规则仅限创造终端", rTextW),
+                this.font.plainSubstrByWidth(I18n.get("gtsandbox.gui.control.contract.creative_only"), rTextW),
                 rTextX, this.setR0Y + this.setR0H - 13, 0x7A8499);
     }
 
     private void renderCreativeSettingsPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
         // 左列：快捷动作（无文字 Shift/左右键提示） + 步伐方式（仅保留 4 种走路方式）
         this.renderCard(graphics, this.setLeftX, this.setL0Y, this.setColW, this.setL0H,
-                UiIcons.MANAGE, ChatFormatting.YELLOW, "快捷动作", null, false);
+                UiIcons.MANAGE, ChatFormatting.YELLOW,
+                I18n.get("gtsandbox.gui.control.card.quick_action"), null, false);
         this.renderCard(graphics, this.setLeftX, this.setL1Y, this.setColW, this.setL1H,
-                UiIcons.PACE, ChatFormatting.GREEN, "步伐方式", null, false);
+                UiIcons.PACE, ChatFormatting.GREEN,
+                I18n.get("gtsandbox.gui.control.card.pace"), null, false);
 
         // 右列：按类型拆分的沙盒规则（去除底部小字提示，已移除危险操作）
         this.renderCard(graphics, this.setRightX, this.setR0Y, this.setColW, this.setR0H,
-                UiIcons.POSTURE, ChatFormatting.AQUA, "行为规则", null, false);
+                UiIcons.POSTURE, ChatFormatting.AQUA,
+                I18n.get("gtsandbox.gui.control.card.behavior_rules"), null, false);
         this.renderCard(graphics, this.setRightX, this.setR1Y, this.setColW, this.setR1H,
-                UiIcons.MANAGE, ChatFormatting.GOLD, "破坏规则", null, false);
+                UiIcons.MANAGE, ChatFormatting.GOLD,
+                I18n.get("gtsandbox.gui.control.card.destruction_rules"), null, false);
     }
 
     private void renderStompPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
@@ -2279,10 +2461,10 @@ public class GiantessControlScreen extends Screen {
         boolean masterOn = this.stompRules.enabled();
         this.renderCard(graphics, this.rightX, this.stompMasterY, this.rightW, this.stompMasterH,
                 UiIcons.PACE, masterOn ? ChatFormatting.GREEN : ChatFormatting.GRAY,
-                "踩踏伤害总开关", null, false);
-        String masterHint = masterOn
-                ? "§7脚底落地伤害随体型与步态缩放（水中减伤）"
-                : "§7总开关已关，所有目标均免受踩踏伤害";
+                I18n.get("gtsandbox.gui.control.stomp.master"), null, false);
+        String masterHint = I18n.get(masterOn
+                ? "gtsandbox.gui.control.stomp.master_on_hint"
+                : "gtsandbox.gui.control.stomp.master_off_hint");
         int masterTextY = this.stompMasterY + this.stompMasterH - (this.stompMasterH < 42 ? 12 : 14);
         graphics.drawString(this.font, this.font.plainSubstrByWidth(masterHint, availSwitchTextW),
                 textX, masterTextY, 0xAAB4CC);
@@ -2290,7 +2472,8 @@ public class GiantessControlScreen extends Screen {
         // 2. 分类开关卡片
         this.renderCard(graphics, this.rightX, this.stompCatY, this.rightW, this.stompCatH,
                 UiIcons.MANAGE, ChatFormatting.YELLOW,
-                "目标分类开关", "§75 类独立控制", false);
+                I18n.get("gtsandbox.gui.control.stomp.categories"),
+                I18n.get("gtsandbox.gui.control.stomp.categories_hint"), false);
 
         StompDamageRules.Category[] categories = StompDamageRules.Category.VALUES;
         String[] rowIcons = {
@@ -2307,12 +2490,12 @@ public class GiantessControlScreen extends Screen {
                 ChatFormatting.RED,
                 ChatFormatting.LIGHT_PURPLE
         };
-        String[] rowHints = {
-                "放置/认领该实体者",
-                "村民/动物/宠物/悦灵",
-                "狼/铁傀儡/末影人等",
-                "僵尸/骷髅/苦力怕等",
-                "除主人外其他玩家"
+        String[] rowHintKeys = {
+                "gtsandbox.gui.control.stomp.hint.owner",
+                "gtsandbox.gui.control.stomp.hint.friendly",
+                "gtsandbox.gui.control.stomp.hint.neutral",
+                "gtsandbox.gui.control.stomp.hint.hostile",
+                "gtsandbox.gui.control.stomp.hint.players"
         };
 
         for (int i = 0; i < categories.length; i++) {
@@ -2326,23 +2509,28 @@ public class GiantessControlScreen extends Screen {
                     rowY + this.stompCatRowH + 1, stripBg);
 
             Component labelComp = UiIcons.label(rowIcons[i], rowColors[i],
-                    category.getDisplayName(), ChatFormatting.WHITE);
+                    I18n.get(category.getTranslationKey()), ChatFormatting.WHITE);
             graphics.drawString(this.font, labelComp, textX, rowMidY, 0xFFFFFF);
 
             int nameEndW = this.font.width(labelComp) + 6;
             if (availSwitchTextW - nameEndW >= 54) {
-                String clippedHint = this.font.plainSubstrByWidth(rowHints[i], availSwitchTextW - nameEndW);
+                String clippedHint = this.font.plainSubstrByWidth(
+                        I18n.get(rowHintKeys[i]), availSwitchTextW - nameEndW);
                 graphics.drawString(this.font, "§8" + clippedHint, textX + nameEndW, rowMidY, 0x8F9BB5);
             }
         }
 
         // 3. 主人与说明卡片
         String ownerBadge = selected == null
-                ? "§8未选中"
-                : (selected.ownedByMe() ? "§a主人：你" : (selected.hasOwner() ? "§e已绑定他人" : "§7暂无主人"));
+                ? I18n.get("gtsandbox.gui.control.badge.unselected")
+                : (selected.ownedByMe()
+                        ? I18n.get("gtsandbox.gui.control.owner.you")
+                        : (selected.hasOwner()
+                                ? I18n.get("gtsandbox.gui.control.owner.other")
+                                : I18n.get("gtsandbox.gui.control.owner.none")));
         this.renderCard(graphics, this.rightX, this.stompInfoY, this.rightW, this.stompInfoH,
                 UiIcons.POSTURE, ChatFormatting.AQUA,
-                "主人绑定与说明", null, false);
+                I18n.get("gtsandbox.gui.control.card.owner"), null, false);
         int infoTextY = this.stompInfoY + this.stompInfoH - (this.stompInfoH < 40 ? 12 : 14);
         graphics.drawString(this.font, this.font.plainSubstrByWidth(ownerBadge, availClaimTextW),
                 textX, infoTextY, 0x99A4BC);

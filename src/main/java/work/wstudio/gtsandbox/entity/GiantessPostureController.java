@@ -58,6 +58,17 @@ public final class GiantessPostureController {
         };
     }
 
+    /** 返回姿态显示名的本地化键。 */
+    public static String getTranslationKey(int posture) {
+        return switch (Mth.clamp(posture, POSTURE_STANDING, POSTURE_CURL_SLEEP)) {
+            case POSTURE_SITTING -> "gtsandbox.posture.sitting";
+            case POSTURE_KNEELING -> "gtsandbox.posture.kneeling";
+            case POSTURE_LYING -> "gtsandbox.posture.lying";
+            case POSTURE_CURL_SLEEP -> "gtsandbox.posture.curl_sleep";
+            default -> "gtsandbox.posture.standing";
+        };
+    }
+
     public void reset() {
         this.postureTicks = 0;
         this.lastPosture = POSTURE_STANDING;

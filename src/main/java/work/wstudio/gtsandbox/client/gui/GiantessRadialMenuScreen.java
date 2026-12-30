@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.sounds.SoundEvents;
@@ -58,7 +59,13 @@ public class GiantessRadialMenuScreen extends Screen {
     private static final float SOUND_MATCH_EPS = 0.05F;          // 音量预设近似匹配容差
 
     private static final float[] SOUND_VALUES = {0.0F, 0.5F, 1.0F, 1.5F, 2.5F};
-    private static final String[] SOUND_LABELS = {"静音 (0%)", "轻柔 (50%)", "标准 (100%)", "洪亮 (150%)", "震撼 (250%)"};
+    private static final String[] SOUND_LABEL_KEYS = {
+            "gtsandbox.gui.radial.sound.0",
+            "gtsandbox.gui.radial.sound.50",
+            "gtsandbox.gui.radial.sound.100",
+            "gtsandbox.gui.radial.sound.150",
+            "gtsandbox.gui.radial.sound.250"
+    };
 
     private record RadialItem(
             String title,
@@ -92,11 +99,11 @@ public class GiantessRadialMenuScreen extends Screen {
     private boolean mouseInitialized = false;
 
     public GiantessRadialMenuScreen(UUID targetUuid) {
-        super(Component.literal("近距沟通轮盘"));
+        super(Component.translatable("gtsandbox.gui.radial.title"));
         this.targetUuid = targetUuid;
         this.openedAtMs = System.currentTimeMillis();
         this.lastFrameNs = System.nanoTime();
-        this.currentLevel = new MenuLevel("主界面", this::buildRootItems);
+        this.currentLevel = new MenuLevel(I18n.get("gtsandbox.gui.radial.home"), this::buildRootItems);
     }
 
     @Override
@@ -267,44 +274,45 @@ public class GiantessRadialMenuScreen extends Screen {
         boolean soundMuted = target != null && target.getFootstepSoundScale() <= 0.001F;
         return List.of(
                 new RadialItem(
-                        "互动",
-                        "捧起、放到、丢到与放到肩上",
+                        I18n.get("gtsandbox.gui.radial.cat.interact"),
+                        I18n.get("gtsandbox.gui.radial.cat.interact.desc"),
                         UiIcons.INTERACT,
                         false,
                         true,
-                        () -> pushMenu("互动", this::buildInteractItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.cat.interact"), this::buildInteractItems)
                 ),
                 new RadialItem(
-                        "移动",
-                        "前往、奔袭、跟随、停下与步态攀爬",
+                        I18n.get("gtsandbox.gui.radial.cat.move"),
+                        I18n.get("gtsandbox.gui.radial.cat.move.desc"),
                         UiIcons.MOVE,
                         false,
                         true,
-                        () -> pushMenu("移动", this::buildMoveItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.cat.move"), this::buildMoveItems)
                 ),
                 new RadialItem(
-                        "姿态",
-                        "站立、坐下、俯身、趴下与蜷睡",
+                        I18n.get("gtsandbox.gui.radial.cat.posture"),
+                        I18n.get("gtsandbox.gui.radial.cat.posture.desc"),
                         UiIcons.POSTURE,
                         false,
                         true,
-                        () -> pushMenu("姿态", this::buildPostureItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.cat.posture"), this::buildPostureItems)
                 ),
                 new RadialItem(
-                        "踩拍",
-                        "进入目标选点执行重踏、连踩或掌拍",
+                        I18n.get("gtsandbox.gui.radial.cat.attack"),
+                        I18n.get("gtsandbox.gui.radial.cat.attack.desc"),
                         UiIcons.RUSH,
                         false,
                         true,
-                        () -> pushMenu("踩拍", this::buildAttackItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.cat.attack"), this::buildAttackItems)
                 ),
                 new RadialItem(
-                        "声音与契约",
-                        "调整脚步音量或建立伙伴契约",
+                        I18n.get("gtsandbox.gui.radial.cat.sound_contract"),
+                        I18n.get("gtsandbox.gui.radial.cat.sound_contract.desc"),
                         soundMuted ? UiIcons.SOUND_MUTE : UiIcons.SOUND,
                         false,
                         true,
-                        () -> pushMenu("声音与契约", this::buildSoundContractItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.cat.sound_contract"),
+                                this::buildSoundContractItems)
                 )
         );
     }
@@ -312,32 +320,32 @@ public class GiantessRadialMenuScreen extends Screen {
     private List<RadialItem> buildInteractItems() {
         return List.of(
                 new RadialItem(
-                        "捧起",
-                        "双手将你轻捧在胸前掌心",
+                        I18n.get("gtsandbox.gui.radial.interact.grab"),
+                        I18n.get("gtsandbox.gui.radial.interact.grab.desc"),
                         UiIcons.INTERACT,
                         false,
                         false,
                         () -> sendActionAndClose(ModNetwork.ACTION_GRAB, 0.0F)
                 ),
                 new RadialItem(
-                        "放到",
-                        "关闭轮盘并选定地面或她身上的放置位置",
+                        I18n.get("gtsandbox.gui.radial.interact.place"),
+                        I18n.get("gtsandbox.gui.radial.interact.place.desc"),
                         UiIcons.RELEASE,
                         false,
                         false,
                         () -> startPointSelect(GiantessPointSelectController.SelectMode.PLACE)
                 ),
                 new RadialItem(
-                        "丢到",
-                        "右手拿起你并用准星选择抛掷方向",
+                        I18n.get("gtsandbox.gui.radial.interact.throw"),
+                        I18n.get("gtsandbox.gui.radial.interact.throw.desc"),
                         UiIcons.THROW,
                         false,
                         false,
                         () -> sendActionAndClose(ModNetwork.ACTION_PREPARE_THROW, 0.0F)
                 ),
                 new RadialItem(
-                        "放到肩上",
-                        "将你稳稳托放到她的肩台",
+                        I18n.get("gtsandbox.gui.radial.interact.shoulder"),
+                        I18n.get("gtsandbox.gui.radial.interact.shoulder.desc"),
                         UiIcons.SHOULDER,
                         false,
                         false,
@@ -351,44 +359,48 @@ public class GiantessRadialMenuScreen extends Screen {
         boolean following = target != null && target.isFollowingPlayer();
         return List.of(
                 new RadialItem(
-                        "走到这里",
-                        "关闭轮盘并在世界中左键选定前往地点",
+                        I18n.get("gtsandbox.gui.radial.move.goto"),
+                        I18n.get("gtsandbox.gui.radial.move.goto.desc"),
                         UiIcons.MOVE,
                         false,
                         false,
                         () -> startPointSelect(GiantessPointSelectController.SelectMode.GOTO)
                 ),
                 new RadialItem(
-                        "压迫奔袭",
-                        "关闭轮盘并选定远程大步奔袭地点",
+                        I18n.get("gtsandbox.gui.radial.move.rush"),
+                        I18n.get("gtsandbox.gui.radial.move.rush.desc"),
                         UiIcons.RUSH,
                         false,
                         false,
                         () -> startPointSelect(GiantessPointSelectController.SelectMode.RUSH)
                 ),
                 new RadialItem(
-                        following ? "停止跟随" : "开始跟随",
-                        following ? "解除当前跟随状态" : "让她主动跟在你身后移动",
+                        I18n.get(following
+                                ? "gtsandbox.gui.radial.move.follow_stop"
+                                : "gtsandbox.gui.radial.move.follow_start"),
+                        I18n.get(following
+                                ? "gtsandbox.gui.radial.move.follow_stop.desc"
+                                : "gtsandbox.gui.radial.move.follow_start.desc"),
                         UiIcons.FOLLOW,
                         following,
                         false,
                         () -> sendActionAndClose(ModNetwork.ACTION_TOGGLE_FOLLOW, 0.0F)
                 ),
                 new RadialItem(
-                        "原地停下",
-                        "立刻中止行走、奔袭与跟随",
+                        I18n.get("gtsandbox.gui.radial.move.stop"),
+                        I18n.get("gtsandbox.gui.radial.move.stop.desc"),
                         UiIcons.STOP,
                         false,
                         false,
                         () -> sendActionAndClose(ModNetwork.ACTION_STOP, 0.0F)
                 ),
                 new RadialItem(
-                        "步态与攀爬",
-                        "切换行走/小跑步态或攀爬高台",
+                        I18n.get("gtsandbox.gui.radial.move.pace_climb"),
+                        I18n.get("gtsandbox.gui.radial.move.pace_climb.desc"),
                         UiIcons.PACE,
                         false,
                         true,
-                        () -> pushMenu("步态与攀爬", this::buildPaceClimbItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.move.pace_climb"), this::buildPaceClimbItems)
                 )
         );
     }
@@ -398,24 +410,24 @@ public class GiantessRadialMenuScreen extends Screen {
         int pace = target != null ? target.getPaceMode() : GiantessDummyEntity.PACE_AUTO;
         return List.of(
                 new RadialItem(
-                        "日常行走",
-                        "保持从容平稳的日常步态",
+                        I18n.get("gtsandbox.gui.radial.pace.walk"),
+                        I18n.get("gtsandbox.gui.radial.pace.walk.desc"),
                         UiIcons.PACE,
                         pace == GiantessDummyEntity.PACE_WALK,
                         false,
                         () -> sendActionAndClose(ModNetwork.ACTION_SET_PACE, GiantessDummyEntity.PACE_WALK)
                 ),
                 new RadialItem(
-                        "轻快小跑",
-                        "切换为轻快直立小跑步态",
+                        I18n.get("gtsandbox.gui.radial.pace.jog"),
+                        I18n.get("gtsandbox.gui.radial.pace.jog.desc"),
                         UiIcons.RUSH,
                         pace == GiantessDummyEntity.PACE_JOG,
                         false,
                         () -> sendActionAndClose(ModNetwork.ACTION_SET_PACE, GiantessDummyEntity.PACE_JOG)
                 ),
                 new RadialItem(
-                        "攀爬高台",
-                        "尝试双手攀爬前方可达的实心台沿",
+                        I18n.get("gtsandbox.gui.radial.pace.climb"),
+                        I18n.get("gtsandbox.gui.radial.pace.climb.desc"),
                         UiIcons.CLIMB,
                         false,
                         false,
@@ -428,11 +440,26 @@ public class GiantessRadialMenuScreen extends Screen {
         GiantessDummyEntity target = findTargetGiantess();
         int posture = target != null ? target.getPosture() : GiantessDummyEntity.POSTURE_STANDING;
         return List.of(
-                postureItem("站立", "恢复自然直立站姿", GiantessDummyEntity.POSTURE_STANDING, posture),
-                postureItem("坐下", "平地屈膝坐下或高台垂腿", GiantessDummyEntity.POSTURE_SITTING, posture),
-                postureItem("单膝俯身", "单膝贴地俯身温柔观察", GiantessDummyEntity.POSTURE_KNEELING, posture),
-                postureItem("趴下休息", "双肘撑地抬首轻晃小腿", GiantessDummyEntity.POSTURE_LYING, posture),
-                postureItem("蜷缩睡觉", "侧卧蜷缩并安详闭眼休息", GiantessDummyEntity.POSTURE_CURL_SLEEP, posture)
+                postureItem(
+                        I18n.get("gtsandbox.gui.radial.posture.standing"),
+                        I18n.get("gtsandbox.gui.radial.posture.standing.desc"),
+                        GiantessDummyEntity.POSTURE_STANDING, posture),
+                postureItem(
+                        I18n.get("gtsandbox.gui.radial.posture.sitting"),
+                        I18n.get("gtsandbox.gui.radial.posture.sitting.desc"),
+                        GiantessDummyEntity.POSTURE_SITTING, posture),
+                postureItem(
+                        I18n.get("gtsandbox.gui.radial.posture.kneeling"),
+                        I18n.get("gtsandbox.gui.radial.posture.kneeling.desc"),
+                        GiantessDummyEntity.POSTURE_KNEELING, posture),
+                postureItem(
+                        I18n.get("gtsandbox.gui.radial.posture.lying"),
+                        I18n.get("gtsandbox.gui.radial.posture.lying.desc"),
+                        GiantessDummyEntity.POSTURE_LYING, posture),
+                postureItem(
+                        I18n.get("gtsandbox.gui.radial.posture.sleep"),
+                        I18n.get("gtsandbox.gui.radial.posture.sleep.desc"),
+                        GiantessDummyEntity.POSTURE_CURL_SLEEP, posture)
         );
     }
 
@@ -450,24 +477,24 @@ public class GiantessRadialMenuScreen extends Screen {
     private List<RadialItem> buildAttackItems() {
         return List.of(
                 new RadialItem(
-                        "定点重踏",
-                        "关闭轮盘并选定单次重踏位置或生物",
+                        I18n.get("gtsandbox.gui.radial.attack.stomp"),
+                        I18n.get("gtsandbox.gui.radial.attack.stomp.desc"),
                         UiIcons.RUSH,
                         false,
                         false,
                         () -> startPointSelect(GiantessPointSelectController.SelectMode.STOMP)
                 ),
                 new RadialItem(
-                        "连续踩扁",
-                        "关闭轮盘并选定连续踩踏目标",
+                        I18n.get("gtsandbox.gui.radial.attack.crush"),
+                        I18n.get("gtsandbox.gui.radial.attack.crush.desc"),
                         UiIcons.RUSH,
                         false,
                         false,
                         () -> startPointSelect(GiantessPointSelectController.SelectMode.CRUSH)
                 ),
                 new RadialItem(
-                        "俯身掌拍",
-                        "关闭轮盘并选定俯身掌拍目标",
+                        I18n.get("gtsandbox.gui.radial.attack.palm"),
+                        I18n.get("gtsandbox.gui.radial.attack.palm.desc"),
                         UiIcons.INTERACT,
                         false,
                         false,
@@ -483,16 +510,20 @@ public class GiantessRadialMenuScreen extends Screen {
         boolean soundMuted = target != null && target.getFootstepSoundScale() <= 0.001F;
         return List.of(
                 new RadialItem(
-                        "脚步音量",
-                        "选择五档脚步与落地音量倍率",
+                        I18n.get("gtsandbox.gui.radial.sound.title"),
+                        I18n.get("gtsandbox.gui.radial.sound.desc"),
                         soundMuted ? UiIcons.SOUND_MUTE : UiIcons.SOUND,
                         false,
                         true,
-                        () -> pushMenu("脚步音量", this::buildSoundItems)
+                        () -> pushMenu(I18n.get("gtsandbox.gui.radial.sound.title"), this::buildSoundItems)
                 ),
                 new RadialItem(
-                        isOwner ? "已建立契约" : "建立契约",
-                        isOwner ? "你已成为她的契约主人" : "与眼前无主巨娘绑定伙伴契约",
+                        I18n.get(isOwner
+                                ? "gtsandbox.gui.radial.contract.owned"
+                                : "gtsandbox.gui.radial.contract.claim"),
+                        I18n.get(isOwner
+                                ? "gtsandbox.gui.radial.contract.owned.desc"
+                                : "gtsandbox.gui.radial.contract.claim.desc"),
                         UiIcons.CONFIRM,
                         isOwner,
                         false,
@@ -510,8 +541,9 @@ public class GiantessRadialMenuScreen extends Screen {
             boolean matched = Math.abs(currentSound - volume) < SOUND_MATCH_EPS;
             String glyph = volume <= 0.001F ? UiIcons.SOUND_MUTE : UiIcons.SOUND;
             items[i] = new RadialItem(
-                    SOUND_LABELS[i],
-                    String.format("将脚步声音量倍率设为 %.0f%%", volume * 100.0F),
+                    I18n.get(SOUND_LABEL_KEYS[i]),
+                    I18n.get("gtsandbox.gui.radial.sound.set_desc",
+                            String.format(java.util.Locale.ROOT, "%.0f", volume * 100.0F)),
                     glyph,
                     matched,
                     false,
@@ -917,11 +949,13 @@ public class GiantessRadialMenuScreen extends Screen {
         String entityLabel = formatTargetTitle(target);
         String middleTitle;
         if (this.hoveredHub && !this.menuStack.isEmpty()) {
-            middleTitle = "‹ 返回上级";
+            middleTitle = I18n.get("gtsandbox.gui.radial.hub.back");
         } else if (this.selectedIndex >= 0 && this.selectedIndex < items.size()) {
             middleTitle = items.get(this.selectedIndex).title();
         } else {
-            middleTitle = this.menuStack.isEmpty() ? "选择范围" : "选择操作";
+            middleTitle = I18n.get(this.menuStack.isEmpty()
+                    ? "gtsandbox.gui.radial.hub.choose_category"
+                    : "gtsandbox.gui.radial.hub.choose_action");
         }
         String breadcrumb = buildBreadcrumb();
 
@@ -939,7 +973,7 @@ public class GiantessRadialMenuScreen extends Screen {
                                        List<RadialItem> items, float menuAlpha) {
         String text = null;
         if (this.hoveredHub && !this.menuStack.isEmpty()) {
-            text = "点击圆心或按右键返回上一级";
+            text = I18n.get("gtsandbox.gui.radial.hub.back_hint");
         } else if (this.selectedIndex >= 0 && this.selectedIndex < items.size()) {
             text = items.get(this.selectedIndex).description();
         }
@@ -954,18 +988,18 @@ public class GiantessRadialMenuScreen extends Screen {
 
     private void drawBottomKeyHints(GuiGraphics graphics, float menuAlpha) {
         MutableComponent hints = Component.empty()
-                .append(SilverKeyIcons.text("划动/", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.hover", ChatFormatting.GRAY))
                 .append(SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT, ChatFormatting.WHITE))
                 .append(SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.text(" 选择  ·  ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.select", ChatFormatting.GRAY))
                 .append(SilverKeyIcons.mouseLeft())
                 .append(SilverKeyIcons.text("/", ChatFormatting.DARK_GRAY))
                 .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_ENTER, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.text(" 确认  ·  ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.confirm", ChatFormatting.GRAY))
                 .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.text("/退格 返回  ·  ", ChatFormatting.GRAY))
+                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.back", ChatFormatting.GRAY))
                 .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.text(" 关闭", ChatFormatting.GRAY));
+                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.close", ChatFormatting.GRAY));
 
         int totalW = this.font.width(hints);
         int textX = (this.width - totalW) / 2;
@@ -998,10 +1032,11 @@ public class GiantessRadialMenuScreen extends Screen {
     }
 
     private String formatTargetTitle(GiantessDummyEntity target) {
+        String scaleStr = String.format(java.util.Locale.ROOT, "%.0f", target.getGiantessScale());
         if (target.hasCustomName() && target.getCustomName() != null) {
-            return String.format("%s(%.0fx)", target.getCustomName().getString(), target.getGiantessScale());
+            return String.format("%s(%sx)", target.getCustomName().getString(), scaleStr);
         }
-        return String.format("巨人(%.0fx)", target.getGiantessScale());
+        return I18n.get("gtsandbox.common.giantess_scale", scaleStr);
     }
 
     private String buildBreadcrumb() {

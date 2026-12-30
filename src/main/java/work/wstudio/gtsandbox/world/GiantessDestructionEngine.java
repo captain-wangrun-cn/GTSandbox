@@ -7,6 +7,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -103,6 +104,16 @@ public final class GiantessDestructionEngine {
 
         public String getDescription() {
             return this.description;
+        }
+
+        /** 返回破坏等级显示名的本地化键。 */
+        public String getTranslationKey() {
+            return "gtsandbox.destruction." + this.commandKey + ".name";
+        }
+
+        /** 返回破坏等级说明文本的本地化键。 */
+        public String getDescriptionKey() {
+            return "gtsandbox.destruction." + this.commandKey + ".desc";
         }
 
         public boolean isAtLeast(DestructionLevel other) {
@@ -426,6 +437,30 @@ public final class GiantessDestructionEngine {
         synchronized (QUEUE_LOCK) {
             DIMENSION_QUEUES.clear();
         }
+    }
+
+    /** 返回双端安全的破坏引擎状态摘要组件（供指令展示）。 */
+    public static Component formatSummaryComponent() {
+        DestructionLevel level = destructionLevel;
+        return Component.translatable(
+                "gtsandbox.command.destroy.summary",
+                Component.translatable(level.getTranslationKey()),
+                String.valueOf(level.getLevel()),
+                Component.translatable(enableFullBodyDestruction
+                        ? "gtsandbox.common.on_green"
+                        : "gtsandbox.common.off_gray"),
+                Component.translatable(directedStompFollowGlobal
+                        ? "gtsandbox.command.destroy.directed_global_short"
+                        : "gtsandbox.command.destroy.directed_force_short"),
+                String.valueOf(maxBlocksPerTick),
+                Component.translatable(GiantessStompFeedback.protectBuildings
+                        ? "gtsandbox.common.on_green"
+                        : "gtsandbox.common.off_red"),
+                Component.translatable(enableDebrisEntities
+                        ? "gtsandbox.common.on_red"
+                        : "gtsandbox.common.off_green"),
+                String.valueOf(getTotalPendingOpCount())
+        );
     }
 
     /** 格式化当前破坏引擎状态摘要（供指令或调试面板展示）。 */

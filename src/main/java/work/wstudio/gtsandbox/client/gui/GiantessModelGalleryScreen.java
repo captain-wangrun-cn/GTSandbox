@@ -9,6 +9,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
@@ -61,7 +62,14 @@ public class GiantessModelGalleryScreen extends Screen {
     private static final int FILTER_BUILTIN = 1;
     private static final int FILTER_EXTERNAL = 2;
 
-    private static final String[] DEMO_NAMES = {"待机", "行走", "奔跑", "挥手", "坐姿", "闭眼"};
+    private static final String[] DEMO_NAME_KEYS = {
+            "gtsandbox.gui.gallery.demo.idle",
+            "gtsandbox.gui.gallery.demo.walk",
+            "gtsandbox.gui.gallery.demo.run",
+            "gtsandbox.gui.gallery.demo.wave",
+            "gtsandbox.gui.gallery.demo.sit",
+            "gtsandbox.gui.gallery.demo.sleep"
+    };
 
     private final Screen parentScreen;
     @Nullable
@@ -148,10 +156,12 @@ public class GiantessModelGalleryScreen extends Screen {
             String targetLabel,
             @Nullable String currentModelId
     ) {
-        super(Component.literal("角色模型库"));
+        super(Component.translatable("gtsandbox.gui.gallery.title"));
         this.parentScreen = parentScreen;
         this.targetUuid = targetUuid;
-        this.targetLabel = targetLabel != null && !targetLabel.isBlank() ? targetLabel : "未选中目标";
+        this.targetLabel = targetLabel != null && !targetLabel.isBlank()
+                ? targetLabel
+                : I18n.get("gtsandbox.common.no_target_selected");
         this.equippedModelId = GiantessModelCatalog.normalizeModelId(currentModelId);
         this.selectedModelId = this.equippedModelId;
     }
@@ -290,7 +300,10 @@ public class GiantessModelGalleryScreen extends Screen {
         this.addRenderableWidget(TerminalButton.of(
                 reloadX, btnY, reloadW, closeSize,
                 UiIcons.buttonLabel(this.font, reloadW, UiIcons.REFRESH, ChatFormatting.YELLOW,
-                        reloadW >= 74 ? "重载模型库" : "重载", ChatFormatting.YELLOW),
+                        I18n.get(reloadW >= 74
+                                ? "gtsandbox.gui.gallery.reload"
+                                : "gtsandbox.gui.gallery.reload_short"),
+                        ChatFormatting.YELLOW),
                 btn -> this.reloadModelPacks(),
                 TerminalButton.Variant.ACCENT_GOLD
         ));
@@ -298,7 +311,11 @@ public class GiantessModelGalleryScreen extends Screen {
         // 2. 左栏：分类筛选标签（全部 / 内置 / 外置）
         int tabGap = 2;
         int tabW = (this.leftW - tabGap * 2) / 3;
-        String[] filterLabels = {"全部", "内置", "外置"};
+        String[] filterLabels = {
+                I18n.get("gtsandbox.gui.gallery.filter.all"),
+                I18n.get("gtsandbox.gui.gallery.filter.builtin"),
+                I18n.get("gtsandbox.gui.gallery.filter.external")
+        };
         for (int i = 0; i < 3; i++) {
             int fMode = i;
             int tx = this.leftX + i * (tabW + tabGap);
@@ -322,11 +339,11 @@ public class GiantessModelGalleryScreen extends Screen {
         // 3. 中栏底部：6 态实时演示动画切换条
         int demoGap = 2;
         if (this.demoBarH <= 22) {
-            int btnW = (this.centerW - demoGap * (DEMO_NAMES.length - 1)) / DEMO_NAMES.length;
-            for (int i = 0; i < DEMO_NAMES.length; i++) {
+            int btnW = (this.centerW - demoGap * (DEMO_NAME_KEYS.length - 1)) / DEMO_NAME_KEYS.length;
+            for (int i = 0; i < DEMO_NAME_KEYS.length; i++) {
                 int bx = this.centerX + i * (btnW + demoGap);
-                int bw = (i == DEMO_NAMES.length - 1)
-                        ? (this.centerW - (btnW + demoGap) * (DEMO_NAMES.length - 1))
+                int bw = (i == DEMO_NAME_KEYS.length - 1)
+                        ? (this.centerW - (btnW + demoGap) * (DEMO_NAME_KEYS.length - 1))
                         : btnW;
                 this.addDemoButton(bx, this.demoBarY, bw, this.demoBarH, i);
             }
@@ -334,7 +351,7 @@ public class GiantessModelGalleryScreen extends Screen {
             int cols = 3;
             int btnW = (this.centerW - demoGap * (cols - 1)) / cols;
             int rowH = (this.demoBarH - demoGap) / 2;
-            for (int i = 0; i < DEMO_NAMES.length; i++) {
+            for (int i = 0; i < DEMO_NAME_KEYS.length; i++) {
                 int col = i % cols;
                 int row = i / cols;
                 int bx = this.centerX + col * (btnW + demoGap);
@@ -351,8 +368,10 @@ public class GiantessModelGalleryScreen extends Screen {
         int backH = 18;
         int btnGap = 3;
 
-        String applyText = !canApply ? "未选中目标实体"
-                : (alreadyEquipped ? "当前已装备此模型" : "应用此模型");
+        String applyText = !canApply ? I18n.get("gtsandbox.gui.gallery.no_target")
+                : (alreadyEquipped
+                        ? I18n.get("gtsandbox.gui.gallery.equipped")
+                        : I18n.get("gtsandbox.gui.gallery.apply"));
         TerminalButton applyBtn = TerminalButton.of(
                 this.rightX, this.actionBarY, this.rightW, applyH,
                 UiIcons.buttonLabel(this.font, this.rightW,
@@ -368,7 +387,7 @@ public class GiantessModelGalleryScreen extends Screen {
 
         this.addRenderableWidget(TerminalButton.of(
                 this.rightX, this.actionBarY + applyH + btnGap, this.rightW, backH,
-                Component.literal("返回控制终端"),
+                Component.translatable("gtsandbox.gui.gallery.back"),
                 btn -> this.returnToParent(),
                 TerminalButton.Variant.NORMAL
         ));
@@ -378,7 +397,7 @@ public class GiantessModelGalleryScreen extends Screen {
         boolean active = this.activeDemoMode == demoMode;
         this.addRenderableWidget(TerminalButton.of(
                 x, y, w, h,
-                Component.literal(DEMO_NAMES[demoMode]),
+                Component.translatable(DEMO_NAME_KEYS[demoMode]),
                 btn -> {
                     this.activeDemoMode = demoMode;
                     this.syncPreviewDummyState();
@@ -415,7 +434,8 @@ public class GiantessModelGalleryScreen extends Screen {
         if (this.parentScreen instanceof GiantessControlScreen controlScreen) {
             controlScreen.onExternalModelSelectionApplied(this.targetUuid, normalized);
         }
-        this.showStatusBanner("§a已应用模型：" + GiantessModelCatalog.getDisplayName(normalized));
+        this.showStatusBanner(I18n.get(
+                "gtsandbox.gui.gallery.status.applied", getLocalizedModelName(normalized)));
         this.rebuildWidgets();
     }
 
@@ -427,8 +447,10 @@ public class GiantessModelGalleryScreen extends Screen {
         this.syncPreviewDummyState();
         int builtinCount = Math.max(0, GiantessModelCatalog.getAllModels().size()
                 - GiantessModelCatalog.getExternalModelCount());
-        this.showStatusBanner(String.format("§e已重载模型库：内置 %d · 外置 %d",
-                builtinCount, report.entries().size()));
+        this.showStatusBanner(I18n.get(
+                "gtsandbox.gui.gallery.status.reloaded",
+                String.valueOf(builtinCount),
+                String.valueOf(report.entries().size())));
         this.rebuildWidgets();
     }
 
@@ -532,9 +554,13 @@ public class GiantessModelGalleryScreen extends Screen {
         int builtinCount = Math.max(0, totalModels - extCount);
         Component title = Component.empty()
                 .append(UiIcons.icon(UiIcons.MODEL, ChatFormatting.AQUA))
-                .append(SilverKeyIcons.text(" 角色模型库 ", ChatFormatting.WHITE))
-                .append(SilverKeyIcons.text("· " + this.targetLabel, ChatFormatting.GRAY))
-                .append(SilverKeyIcons.text(String.format("  [内置 %d · 外置 %d]", builtinCount, extCount), ChatFormatting.DARK_AQUA));
+                .append(SilverKeyIcons.text(" "))
+                .append(SilverKeyIcons.translatable("gtsandbox.gui.gallery.title", ChatFormatting.WHITE))
+                .append(SilverKeyIcons.text(" · " + this.targetLabel, ChatFormatting.GRAY))
+                .append(SilverKeyIcons.text("  " + I18n.get(
+                        "gtsandbox.gui.gallery.count_badge",
+                        String.valueOf(builtinCount),
+                        String.valueOf(extCount)), ChatFormatting.DARK_AQUA));
         graphics.drawString(this.font, title, this.panelX + 8, this.panelY + 7, 0xFFFFFF);
 
         // 左栏：带 3D 缩略预览的角色卡片列表与可拖动滚动条（无悬浮 Tooltip）
@@ -567,13 +593,14 @@ public class GiantessModelGalleryScreen extends Screen {
                 this.leftH - 20, 0xFF28344D);
 
         if (this.filteredModels.isEmpty()) {
-            String emptyTip = this.activeFilter == FILTER_EXTERNAL
-                    ? "§8暂无外置模型包"
-                    : "§8暂无可用模型";
+            String emptyTip = I18n.get(this.activeFilter == FILTER_EXTERNAL
+                    ? "gtsandbox.gui.gallery.empty_external"
+                    : "gtsandbox.gui.gallery.empty_all");
             graphics.drawCenteredString(this.font, emptyTip,
                     this.leftX + this.leftW / 2, this.listAreaY + 26, 0x7A8499);
             if (this.activeFilter == FILTER_EXTERNAL) {
-                graphics.drawCenteredString(this.font, "§8放入 data/gtsandbox/models/",
+                graphics.drawCenteredString(this.font,
+                        I18n.get("gtsandbox.gui.gallery.empty_external_hint"),
                         this.leftX + this.leftW / 2, this.listAreaY + 40, 0x5E687D);
             }
             return;
@@ -634,7 +661,7 @@ public class GiantessModelGalleryScreen extends Screen {
             String badge = equipped ? " ✓" : "";
             int badgeW = this.font.width(badge);
             int nameMaxW = Math.max(16, textW - badgeW);
-            String name = desc.displayName();
+            String name = getLocalizedModelName(desc.modelId());
             if (this.font.width(name) > nameMaxW) {
                 name = this.font.plainSubstrByWidth(name, Math.max(8, nameMaxW - this.font.width("…"))) + "…";
             }
@@ -643,7 +670,9 @@ public class GiantessModelGalleryScreen extends Screen {
                     .append(SilverKeyIcons.text(badge, ChatFormatting.GREEN));
             graphics.drawString(this.font, nameLine, textX, cardY + 5, 0xFFFFFF);
 
-            String tagLine = (desc.external() ? "§b外置" : "§a内置") + " §8· " + desc.author();
+            String tagLine = I18n.get(desc.external()
+                    ? "gtsandbox.gui.gallery.tag_external"
+                    : "gtsandbox.gui.gallery.tag_builtin") + " §8· " + desc.author();
             graphics.drawString(this.font, this.font.plainSubstrByWidth(tagLine, textW),
                     textX, cardY + 17, 0x99A6C0);
 
@@ -651,7 +680,7 @@ public class GiantessModelGalleryScreen extends Screen {
                 GiantessRigProportions props = desc.rigProportions();
                 String subLine = props != null && props.hasBakedObbs()
                         ? String.format("§8%.0fpx · %d OBB", desc.alignment().measuredHeightPx(), props.bakedObbs().size())
-                        : "§832px · 原生骨架";
+                        : I18n.get("gtsandbox.gui.gallery.native_rig_short");
                 graphics.drawString(this.font, this.font.plainSubstrByWidth(subLine, textW),
                         textX, cardY + 29, 0x7A869E);
             }
@@ -690,7 +719,9 @@ public class GiantessModelGalleryScreen extends Screen {
         graphics.fill(x + 36, floorY + 1, x + w - 36, floorY + 3, 0x2845E6A8);
 
         // 左上角仅展示干净的角色名称
-        String name = desc != null ? desc.displayName() : GiantessModelCatalog.getDisplayName(this.selectedModelId);
+        String name = desc != null
+                ? getLocalizedModelName(desc.modelId())
+                : getLocalizedModelName(this.selectedModelId);
         graphics.drawString(this.font, "§f" + this.font.plainSubstrByWidth(name, Math.max(40, w - 14)),
                 x + 7, y + 6, 0xFFFFFF);
 
@@ -781,32 +812,43 @@ public class GiantessModelGalleryScreen extends Screen {
 
         // 卡片 1：角色档案（支持长字段自动换行，完整展示协议与简介，严格裁剪防越界）
         this.renderCardShell(graphics, x, this.infoCardY, w, this.infoCardH,
-                UiIcons.MODEL, ChatFormatting.AQUA, "角色档案");
+                UiIcons.MODEL, ChatFormatting.AQUA, I18n.get("gtsandbox.gui.gallery.card.profile"));
         int infoBottom = this.infoCardY + this.infoCardH - 3;
         graphics.enableScissor(x + 1, this.infoCardY + 15, x + w - 1, infoBottom);
         try {
             int cy = this.infoCardY + 17;
             if (desc != null) {
-                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom, "名称", desc.displayName(), 0xFFFFFF);
-                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom, "作者", desc.author(), 0xB8C4DD);
-                String lic = (desc.license() != null && !desc.license().isBlank()) ? desc.license() : "未声明";
-                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom, "协议", lic, 0xFFE070);
-                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom, "来源",
-                        desc.external() ? "外置模型包" : "模组内置",
+                String localizedName = getLocalizedModelName(desc.modelId());
+                String localizedDesc = getLocalizedModelDescription(desc);
+                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom,
+                        I18n.get("gtsandbox.gui.gallery.field.name"), localizedName, 0xFFFFFF);
+                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom,
+                        I18n.get("gtsandbox.gui.gallery.field.author"), desc.author(), 0xB8C4DD);
+                String lic = (desc.license() != null && !desc.license().isBlank())
+                        ? desc.license()
+                        : I18n.get("gtsandbox.gui.gallery.license_unspecified");
+                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom,
+                        I18n.get("gtsandbox.gui.gallery.field.license"), lic, 0xFFE070);
+                cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom,
+                        I18n.get("gtsandbox.gui.gallery.field.source"),
+                        I18n.get(desc.external()
+                                ? "gtsandbox.gui.gallery.source.external"
+                                : "gtsandbox.gui.gallery.source.builtin"),
                         desc.external() ? 0x55D8FF : 0x55F0A8);
                 cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom, "ID", desc.modelId(), 0x8A96B0);
                 cy += 2;
 
                 int availDescH = infoBottom - cy;
                 int maxLines = availDescH / 10;
-                if (maxLines > 0 && desc.description() != null && !desc.description().isBlank()) {
-                    List<FormattedCharSequence> wrapped = this.font.split(Component.literal(desc.description()), tw);
+                if (maxLines > 0 && localizedDesc != null && !localizedDesc.isBlank()) {
+                    List<FormattedCharSequence> wrapped = this.font.split(Component.literal(localizedDesc), tw);
                     for (int i = 0; i < Math.min(maxLines, wrapped.size()); i++) {
                         graphics.drawString(this.font, wrapped.get(i), tx, cy + i * 10, 0xA8B5D1);
                     }
                 }
             } else {
-                graphics.drawString(this.font, "§7未找到模型描述符", tx, cy, 0x999999);
+                graphics.drawString(this.font, I18n.get("gtsandbox.gui.gallery.missing_descriptor"),
+                        tx, cy, 0x999999);
             }
         } finally {
             graphics.disableScissor();
@@ -814,7 +856,7 @@ public class GiantessModelGalleryScreen extends Screen {
 
         // 卡片 2：动画与骨架特性（同样严格裁剪防越界）
         this.renderCardShell(graphics, x, this.rigCardY, w, this.rigCardH,
-                UiIcons.POSTURE, ChatFormatting.LIGHT_PURPLE, "动画与骨架");
+                UiIcons.POSTURE, ChatFormatting.LIGHT_PURPLE, I18n.get("gtsandbox.gui.gallery.card.rig"));
         int rigBottom = this.rigCardY + this.rigCardH - 3;
         graphics.enableScissor(x + 1, this.rigCardY + 15, x + w - 1, rigBottom);
         try {
@@ -826,18 +868,22 @@ public class GiantessModelGalleryScreen extends Screen {
                 ModelAlignmentMetrics align = rig.getAlignment();
                 GiantessRigProportions props = rig.getProportions();
 
-                this.drawKeyValue(graphics, tx, ry, tw, "动画", this.resolveAnimationFeatureText(modelId));
+                this.drawKeyValue(graphics, tx, ry, tw,
+                        I18n.get("gtsandbox.gui.gallery.field.animation"),
+                        this.resolveAnimationFeatureText(modelId));
                 ry += 10;
 
                 String heightText = String.format(Locale.ROOT, "§f%.1fpx §7→ %.2fx",
                         align.measuredHeightPx(), align.visualScale());
-                this.drawKeyValue(graphics, tx, ry, tw, "比例", heightText);
+                this.drawKeyValue(graphics, tx, ry, tw,
+                        I18n.get("gtsandbox.gui.gallery.field.scale"), heightText);
                 ry += 10;
 
                 String obbText = props.hasBakedObbs()
-                        ? String.format("§a烘焙 %d 块 OBB", props.bakedObbs().size())
-                        : "§a原生 12 块 OBB";
-                this.drawKeyValue(graphics, tx, ry, tw, "碰撞", obbText);
+                        ? I18n.get("gtsandbox.gui.gallery.obb.baked", String.valueOf(props.bakedObbs().size()))
+                        : I18n.get("gtsandbox.gui.gallery.obb.native");
+                this.drawKeyValue(graphics, tx, ry, tw,
+                        I18n.get("gtsandbox.gui.gallery.field.collision"), obbText);
                 ry += 12;
 
                 List<String> tags = this.collectFeatureTags(desc, rig);
@@ -866,42 +912,54 @@ public class GiantessModelGalleryScreen extends Screen {
     private String resolveAnimationFeatureText(String modelId) {
         if (GiantessModelCatalog.MODEL_AILEEN_COAT.equals(modelId)
                 || GiantessModelCatalog.MODEL_AILEEN_NOCOAT.equals(modelId)) {
-            return "§a原创眨眼/飘带 + IK";
+            return I18n.get("gtsandbox.gui.gallery.anim.aileen");
         }
         if (GiantessModelCatalog.MODEL_ANIME.equals(modelId)) {
-            return "§a原生眨眼/发丝 + IK";
+            return I18n.get("gtsandbox.gui.gallery.anim.anime");
         }
         if (GiantessModelCatalog.MODEL_DUMMY.equals(modelId)) {
-            return "§b纯程序化 2-Bone IK";
+            return I18n.get("gtsandbox.gui.gallery.anim.dummy");
         }
         ExternalModelEntry ext = ExternalModelRegistry.getInstance().getEntry(modelId);
         if (ext != null && ext.bakedAnimations() != null) {
-            return "§b附带动画 + 2-Bone IK";
+            return I18n.get("gtsandbox.gui.gallery.anim.ext_with_anim");
         }
-        return "§b程序化 2-Bone IK";
+        return I18n.get("gtsandbox.gui.gallery.anim.ext_ik");
     }
 
     private List<String> collectFeatureTags(GiantessModelDescriptor desc, SkeletonRigProfile rig) {
         List<String> tags = new ArrayList<>();
         boolean fullIk = rig.hasLeftArmLower() && rig.hasRightArmLower()
                 && rig.hasLeftLegLower() && rig.hasRightLegLower();
-        tags.add(fullIk ? "双段IK" : "单段补偿");
+        tags.add(I18n.get(fullIk ? "gtsandbox.gui.gallery.tag.two_bone_ik" : "gtsandbox.gui.gallery.tag.single_ik"));
         if (rig.isLeftFootParentedToLegLower() || rig.isRightFootParentedToLegLower()) {
-            tags.add("脚踝贴地");
+            tags.add(I18n.get("gtsandbox.gui.gallery.tag.ankle_ground"));
         }
         if (rig.getBoneName(GiantessBoneSlot.SKIRT_BACK) != null
                 || rig.getBoneName(GiantessBoneSlot.SKIRT_FRONT) != null) {
-            tags.add("衣摆/裙摆物理");
+            tags.add(I18n.get("gtsandbox.gui.gallery.tag.skirt_physics"));
         }
         if (rig.getBoneName(GiantessBoneSlot.HAIR_BACK) != null
                 || rig.getBoneName(GiantessBoneSlot.HAIR_PONYTAIL) != null
                 || rig.getBoneName(GiantessBoneSlot.HAIR_BANGS) != null) {
-            tags.add("发丝物理");
+            tags.add(I18n.get("gtsandbox.gui.gallery.tag.hair_physics"));
         }
         if (desc.softClothStyle()) {
-            tags.add("布料音效");
+            tags.add(I18n.get("gtsandbox.gui.gallery.tag.cloth_sound"));
         }
         return tags;
+    }
+
+    private static String getLocalizedModelName(@Nullable String modelId) {
+        return GiantessModelCatalog.getDisplayNameComponent(modelId).getString();
+    }
+
+    private static String getLocalizedModelDescription(GiantessModelDescriptor desc) {
+        String key = GiantessModelCatalog.getDescriptionTranslationKey(desc.modelId());
+        if (key != null) {
+            return I18n.get(key);
+        }
+        return desc.description() != null ? desc.description() : "";
     }
 
     private void renderCardShell(

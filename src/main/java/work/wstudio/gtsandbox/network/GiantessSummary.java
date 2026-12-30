@@ -104,4 +104,34 @@ public record GiantessSummary(
         }
         return "待机";
     }
+
+    /** 返回当前实体状态摘要的本地化键（双端安全）。 */
+    public String getStatusTranslationKey() {
+        if (!this.loaded) {
+            return "gtsandbox.status.unloaded";
+        }
+        if (this.directedAttackMode != work.wstudio.gtsandbox.entity.GiantessDirectedAttackController.MODE_NONE) {
+            return work.wstudio.gtsandbox.entity.GiantessDirectedAttackController
+                    .getModeTranslationKey(this.directedAttackMode);
+        }
+        if (this.climbState != 0) {
+            return "gtsandbox.status.climbing";
+        }
+        if (this.grabState != 0) {
+            return "gtsandbox.status.grabbing";
+        }
+        if (this.posture != 0) {
+            return work.wstudio.gtsandbox.entity.GiantessPostureController.getTranslationKey(this.posture);
+        }
+        if (this.rushing && this.hasGoto) {
+            return "gtsandbox.status.rushing";
+        }
+        if (this.hasGoto) {
+            return "gtsandbox.status.going";
+        }
+        if (this.following) {
+            return "gtsandbox.status.following";
+        }
+        return "gtsandbox.status.idle";
+    }
 }

@@ -3,6 +3,7 @@ package work.wstudio.gtsandbox.client;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -115,11 +116,11 @@ public final class GiantessBodyClimbManager {
         if (!climbing) {
             List<KeyHintRow> rows = List.of(new KeyHintRow(
                     SilverKeyIcons.doubleTap(SilverKeyIcons.keyCapForMapping(mc.options.keyJump)),
-                    SilverKeyIcons.text("开始攀爬", ChatFormatting.WHITE)
+                    SilverKeyIcons.translatable("gtsandbox.hud.climb.start", ChatFormatting.WHITE)
             ));
             KeyHintHudCard.render(
                     event.getGuiGraphics(), screenW, screenH,
-                    "§e● 可攀爬表面", 0xFFFFD866, rows, false, 0.0F);
+                    I18n.get("gtsandbox.hud.climb.available_title"), 0xFFFFD866, rows, false, 0.0F);
             return;
         }
 
@@ -128,25 +129,25 @@ public final class GiantessBodyClimbManager {
                         SilverKeyIcons.pair(
                                 SilverKeyIcons.keyCapForMapping(mc.options.keyUp),
                                 SilverKeyIcons.keyCapForMapping(mc.options.keyDown)),
-                        SilverKeyIcons.text("上下攀爬", ChatFormatting.WHITE)),
+                        SilverKeyIcons.translatable("gtsandbox.hud.climb.vertical", ChatFormatting.WHITE)),
                 new KeyHintRow(
                         SilverKeyIcons.pair(
                                 SilverKeyIcons.keyCapForMapping(mc.options.keyLeft),
                                 SilverKeyIcons.keyCapForMapping(mc.options.keyRight)),
-                        SilverKeyIcons.text("绕身横移", ChatFormatting.WHITE)),
+                        SilverKeyIcons.translatable("gtsandbox.hud.climb.strafe", ChatFormatting.WHITE)),
                 new KeyHintRow(
                         SilverKeyIcons.keyCapForMapping(mc.options.keySprint),
-                        SilverKeyIcons.text("加速攀爬", ChatFormatting.WHITE)),
+                        SilverKeyIcons.translatable("gtsandbox.hud.climb.boost", ChatFormatting.WHITE)),
                 new KeyHintRow(
                         SilverKeyIcons.keyCapForMapping(mc.options.keyJump),
-                        SilverKeyIcons.text("蹬身跳离", ChatFormatting.WHITE)),
+                        SilverKeyIcons.translatable("gtsandbox.hud.climb.jump_off", ChatFormatting.WHITE)),
                 new KeyHintRow(
                         SilverKeyIcons.keyCapForMapping(mc.options.keyShift),
-                        SilverKeyIcons.text("松手脱离", ChatFormatting.WHITE))
+                        SilverKeyIcons.translatable("gtsandbox.hud.climb.release", ChatFormatting.WHITE))
         );
         KeyHintHudCard.render(
                 event.getGuiGraphics(), screenW, screenH,
-                "§b● 攀爬巨娘中", 0xFF38D9FF, rows, false, 0.0F);
+                I18n.get("gtsandbox.hud.climb.active_title"), 0xFF38D9FF, rows, false, 0.0F);
     }
 
     @SubscribeEvent

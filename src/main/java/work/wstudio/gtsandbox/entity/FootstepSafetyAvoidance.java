@@ -74,6 +74,16 @@ public final class FootstepSafetyAvoidance {
             return this.description;
         }
 
+        /** 返回避让模式显示名的本地化键。 */
+        public String getTranslationKey() {
+            return "gtsandbox.avoid." + this.commandKey + ".name";
+        }
+
+        /** 返回避让模式说明文本的本地化键。 */
+        public String getDescriptionKey() {
+            return "gtsandbox.avoid." + this.commandKey + ".desc";
+        }
+
         /**
          * 按数值 ID 查找避让模式，非法值默认回退至 {@link #CAUTIOUS}。
          */
