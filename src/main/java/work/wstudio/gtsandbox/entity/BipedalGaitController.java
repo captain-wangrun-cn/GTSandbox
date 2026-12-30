@@ -33,6 +33,16 @@ public class BipedalGaitController {
     };
 
     private static final int STEP_COOLDOWN_TICKS = 6;
+    private static final float IDLE_SETTLE_TICKS = 20.0F;
+    private static final float WALK_TOE_OFF = 0.31F;
+    private static final float WALK_HEEL_READY = 0.72F;
+    private static final float WALK_SUPPORT_PEAK = 0.34F;
+    private static final float WALK_LIGHT_DIP_PX = -0.16F;
+    private static final float WALK_HEAVY_DIP_PX = -0.36F;
+    private static final float WALK_LOAD_PITCH_DEG_PER_PX = 3.0F;
+    static final float WALK_ARM_SPREAD = 2.8F;
+    static final float WALK_ELBOW_BEND = 6.0F;
+    static final float WALK_ELBOW_EXTRA = 13.0F;
     private static final double STANCE_REACH_SAFETY_RATIO = 0.975D; // 留出 2.5% 自然微屈膝余量，杜绝撑直拉飘支撑脚
 
     // 双脚三道防穿模参数（按真实骨骼比例动态计算）
@@ -78,9 +88,7 @@ public class BipedalGaitController {
             if (!this.isStepping()) {
                 return this.currentWorldPos.y;
             }
-            float t = this.stepProgress;
-            float smooth = t * t * (3.0F - 2.0F * t);
-            return Mth.lerp(smooth, this.stepStartPos.y, this.stepTargetPos.y);
+            return Mth.lerp(smooth01(this.stepProgress), this.stepStartPos.y, this.stepTargetPos.y);
         }
     }
 
@@ -136,6 +144,8 @@ public class BipedalGaitController {
     private float lastScale = -1.0F;
     private float idleAnchorYaw = 0.0F;
     private int idleTicks = 0;
+    private double idleCycles = -1.0D;
+    private float idleBlend = 0.0F;
     private int airborneTicks = 0;
     private double smoothedHorizSpeed = 0.0D;
     private int pivotTurnCooldown = 0;
@@ -173,6 +183,27 @@ public class BipedalGaitController {
 
     public Vec3 getRightFootWorldPos() {
         return this.rightFoot.currentWorldPos;
+    }
+
+    static float massFactor(float scale) {
+        return Mth.clamp((scale - 6.0F) / 48.0F, 0.0F, 1.0F);
+    }
+
+    static float walkArmAmplitude(float flatness, float mass) {
+        return Mth.lerp(flatness, 16.0F, 20.0F) * Mth.lerp(mass, 1.0F, 0.78F);
+    }
+
+    private GiantessIdlePose updateIdleBalance(GiantessDummyEntity entity, float mass, float flatness,
+                                               boolean moving) {
+        if (this.idleCycles < 0.0D) {
+            this.idleCycles = (entity.getUUID().hashCode() & 1023) / 512.0D;
+        }
+        this.idleCycles = (this.idleCycles + 1.0D / GiantessIdlePose.cycleTicks(mass)) % 2.0D;
+        boolean resting = !moving && !this.pivotTurnActive && !this.leftFoot.isStepping() && !this.rightFoot.isStepping()
+                && entity.onGround() && entity.getGrabState() == GiantessDummyEntity.GRAB_IDLE && this.avoidWatchTicks == 0;
+        // 起步和抓取时立即交还目标角，实际骨骼由实体的关节惯性平滑过渡。
+        this.idleBlend = resting ? Math.min(1.0F, this.idleBlend + 1.0F / IDLE_SETTLE_TICKS) : 0.0F;
+        return GiantessIdlePose.sample(this.idleCycles, entity.getGiantessScale(), smooth01(this.idleBlend) * flatness);
     }
 
     public GaitPose tick(GiantessDummyEntity entity, float forwardSlopeRatio,
@@ -384,6 +415,7 @@ public class BipedalGaitController {
         float targetFlatness = 1.0F - Mth.clamp(Math.max(slopeRough, diffRough), 0.0F, 1.0F);
         this.smoothedFlatness = Mth.lerp(0.14F, this.smoothedFlatness, targetFlatness);
         float flatness = this.smoothedFlatness;
+        float mass = massFactor(scale);
 
         // 步幅阈值：纯平步行舒展轻快 (0.42*scale)，B 类日常直立跑明快有弹性 (0.52*scale)，A 类压迫大步跑超阔跨步 (0.78*scale)！
         double walkStrideRatio = Mth.lerp(flatness, 0.38D, 0.43D);
@@ -638,10 +670,14 @@ public class BipedalGaitController {
             }
 
             if (landedPos != null) {
-                this.landingDipPx = Mth.lerp(flatness, -0.24F, -0.12F);
+                // 原地调脚和转身不用完整步幅的承重下沉。
+                float load = isMoving && !this.pivotTurnActive ? 1.0F : 0.55F;
+                this.landingDipPx = load * (Mth.lerp(mass, WALK_LIGHT_DIP_PX, WALK_HEAVY_DIP_PX)
+                        - (1.0F - flatness) * 0.08F);
             }
         }
-        this.landingDipPx = Mth.lerp(Mth.lerp(runW, 0.20F, 0.28F), this.landingDipPx, 0.0F);
+        float recovery = Mth.lerp(runW, Mth.lerp(mass, 0.22F, 0.15F), 0.28F);
+        this.landingDipPx = Mth.lerp(recovery, this.landingDipPx, 0.0F);
 
         // 3. 稳态重心高度（奔跑态对称弹性波：支撑中段柔顺缓冲下沉、蹬离瞬间轻盈上弹，绝不浮空飘着！）
         Vec3 leftFootPx = GiantessKinematics.worldToModelPx(entity, this.leftFoot.currentWorldPos);
@@ -703,16 +739,15 @@ public class BipedalGaitController {
             this.smoothedPelvisOffsetPx = (float) hardStanceLimitPx;
         }
 
-        // 计算支撑多边形中心（单脚支撑时压向着地支撑脚，奔跑时横向晃动更收紧利落）
-        double supportCenterX;
-        if (this.leftFoot.isStepping() && !this.rightFoot.isStepping()) {
-            float phase = Mth.sin(this.leftFoot.stepProgress * Mth.PI);
-            supportCenterX = Mth.lerp(phase, (leftFootPx.x + rightFootPx.x) * 0.5D, rightFootPx.x * 0.45D);
-        } else if (this.rightFoot.isStepping() && !this.leftFoot.isStepping()) {
-            float phase = Mth.sin(this.rightFoot.stepProgress * Mth.PI);
-            supportCenterX = Mth.lerp(phase, (leftFootPx.x + rightFootPx.x) * 0.5D, leftFootPx.x * 0.45D);
-        } else {
-            supportCenterX = (leftFootPx.x + rightFootPx.x) * 0.5D;
+        // 步行提前把重心交给支撑脚，抵消骨盆平滑的滞后；跑步仍跟随原有腾空相位。
+        double supportCenterX = (leftFootPx.x + rightFootPx.x) * 0.5D;
+        if (this.leftFoot.isStepping() != this.rightFoot.isStepping()) {
+            boolean swingLeft = this.leftFoot.isStepping();
+            float progress = (swingLeft ? this.leftFoot : this.rightFoot).stepProgress;
+            double stanceX = swingLeft ? rightFootPx.x : leftFootPx.x;
+            float transfer = this.runPhaseSynced ? Mth.sin(progress * Mth.PI) : walkSupportWeight(progress);
+            float stanceShare = this.runPhaseSynced ? 0.45F : Mth.lerp(mass, 0.54F, 0.65F);
+            supportCenterX = Mth.lerp(transfer, supportCenterX, stanceX * stanceShare);
         }
         double shiftScale = Mth.lerp(runW, 0.45D, Mth.lerp(strideW, 0.34D, 0.48D));
         float targetShiftX = (float) Mth.clamp(supportCenterX * shiftScale, -0.85D, 0.85D);
@@ -835,16 +870,15 @@ public class BipedalGaitController {
         float leftBalRatio = this.smoothedLeftBalAbduct / 48.0F;
         float rightBalRatio = this.smoothedRightBalAbduct / 48.0F;
 
-        // 摆臂参数随步伐形态连续变形（严格异侧：smoothedArmSwing > 0 表示左脚在前 -> 右臂前摆 +、左臂后摆 -）：
-        // - 纯平步行：自然放松优雅摆臂（±24°，肘弯 6°~18°）
-        // - B 类日常直立跑：手肘自然屈起贴近腰肋（后摆微展 46° ~ 前摆微收 72°），清爽轻盈前后摆（±28°）
-        // - A 类压迫大步跑：强力爆发泵臂配重（±48°，后摆 58° ~ 前摆高抬 90°）
-        float walkArmAmp = Mth.lerp(flatness, 19.0F, 24.0F);
+        // 纯步行收敛摆幅，体型越大手臂越沉；两种奔跑仍由各自的步频驱动。
+        GiantessIdlePose idle = this.updateIdleBalance(entity, mass, flatness, isMoving);
+        float walkArmAmp = walkArmAmplitude(flatness, mass);
         float armSwingAmp = Mth.lerp(runW, walkArmAmp, Mth.lerp(strideW, 28.0F, 48.0F));
-        float armForwardBias = Mth.lerp(runW, 0.0F, Mth.lerp(strideW, -3.0F, 1.0F));
-        float baseElbowBend = Mth.lerp(runW, Mth.lerp(flatness, 10.0F, 6.0F), Mth.lerp(strideW, 46.0F, 58.0F));
-        float swingElbowExtra = Mth.lerp(runW, 13.0F, Mth.lerp(strideW, 26.0F, 32.0F));
-        float baseArmOutZ = Mth.lerp(runW, 2.8F, Mth.lerp(strideW, 4.0F, 7.5F));
+        float armForwardBias = Mth.lerp(runW, idle.armPitch(), Mth.lerp(strideW, -3.0F, 1.0F));
+        float walkElbow = Mth.lerp(flatness, 10.0F, WALK_ELBOW_BEND) + idle.elbowBend();
+        float baseElbowBend = Mth.lerp(runW, walkElbow, Mth.lerp(strideW, 46.0F, 58.0F));
+        float swingElbowExtra = Mth.lerp(runW, WALK_ELBOW_EXTRA, Mth.lerp(strideW, 26.0F, 32.0F));
+        float baseArmOutZ = Mth.lerp(runW, WALK_ARM_SPREAD + idle.armSpread(), Mth.lerp(strideW, 4.0F, 7.5F));
 
         float leftSwingFwd = -this.smoothedArmSwing; // 左臂前摆量（右腿在前时 > 0）
         float rightSwingFwd = this.smoothedArmSwing; // 右臂前摆量（左腿在前时 > 0）
@@ -870,11 +904,13 @@ public class BipedalGaitController {
         float[] leftAnkleState = computeFootAnkleState(this.leftFoot, leftFootGrounded, this.runPhaseSynced && runW > 0.22F, this.runPhase, Mth.PI * Mth.lerp(strideW, 0.88F, 0.76F));
         float[] rightAnkleState = computeFootAnkleState(this.rightFoot, rightFootGrounded, this.runPhaseSynced && runW > 0.22F, (this.runPhase + Mth.PI) % Mth.TWO_PI, Mth.PI * Mth.lerp(strideW, 0.88F, 0.76F));
 
+        float loadPitch = this.runPhaseSynced || entity.getGrabState() != GiantessDummyEntity.GRAB_IDLE
+                ? 0.0F : Math.max(WALK_HEAVY_DIP_PX, this.landingDipPx) * WALK_LOAD_PITCH_DEG_PER_PX;
         return new GaitPose(
                 this.smoothedPelvisOffsetPx,
                 this.smoothedPelvisShiftXPx,
-                this.smoothedTorsoPitchDeg,
-                this.smoothedTorsoRollDeg,
+                Mth.clamp(this.smoothedTorsoPitchDeg + idle.torsoPitch() + loadPitch, -22.0F, 11.0F),
+                Mth.clamp(this.smoothedTorsoRollDeg + idle.torsoRoll(), -8.5F, 8.5F),
                 allowedBodyYaw,
                 leftIK.upperRotXDeg(), leftIK.upperRotYDeg(), leftIK.upperRotZDeg(), leftIK.lowerRotXDeg(),
                 rightIK.upperRotXDeg(), rightIK.upperRotYDeg(), rightIK.upperRotZDeg(), rightIK.lowerRotXDeg(),
@@ -891,6 +927,16 @@ public class BipedalGaitController {
                 rightAnkleState[1],
                 landedPos
         );
+    }
+
+    private static float smooth01(float t) {
+        return t * t * (3.0F - 2.0F * t);
+    }
+
+    static float walkSupportWeight(float progress) {
+        return progress < WALK_SUPPORT_PEAK
+                ? smooth01(progress / WALK_SUPPORT_PEAK)
+                : smooth01((1.0F - progress) / (1.0F - WALK_SUPPORT_PEAK));
     }
 
     /**
@@ -922,17 +968,20 @@ public class BipedalGaitController {
         if (grounded) {
             return new float[]{1.0F, 0.0F};
         }
-        float t = foot.stepProgress;
-        if (t >= 0.72F) {
-            float landT = (t - 0.72F) / 0.28F;
-            float smoothLand = landT * landT * (3.0F - 2.0F * landT);
-            return new float[]{Mth.lerp(smoothLand, 0.30F, 1.0F), Mth.lerp(smoothLand, 4.0F, 0.0F)};
+        return walkAnkle(foot.stepProgress);
+    }
+
+    static float[] walkAnkle(float progress) {
+        if (progress < WALK_TOE_OFF) {
+            float lift = smooth01(progress / WALK_TOE_OFF);
+            return new float[]{Mth.lerp(lift, 1.0F, 0.25F), -12.0F * lift};
         }
-        float swingU = t / 0.72F;
-        // 前半抬脚略垂脚尖（-12°），过半程柔和回勾准备脚跟先着地过渡平踩（+4°）
-        float swingPitch = Mth.lerp(swingU, -12.0F, 4.0F);
-        float groundW = swingU < 0.22F ? Mth.lerp(swingU / 0.22F, 0.85F, 0.20F) : 0.25F;
-        return new float[]{groundW, swingPitch};
+        if (progress < WALK_HEEL_READY) {
+            float swing = smooth01((progress - WALK_TOE_OFF) / (WALK_HEEL_READY - WALK_TOE_OFF));
+            return new float[]{0.25F, Mth.lerp(swing, -12.0F, 4.0F)};
+        }
+        float land = smooth01((progress - WALK_HEEL_READY) / (1.0F - WALK_HEEL_READY));
+        return new float[]{Mth.lerp(land, 0.25F, 1.0F), Mth.lerp(land, 4.0F, 0.0F)};
     }
 
     private static double computeStancePelvisPx(Vec3 footPx, double hipX, GiantessRigProportions rig) {
@@ -974,6 +1023,7 @@ public class BipedalGaitController {
         this.smoothedPelvisOffsetPx = -0.22F;
         this.smoothedPelvisShiftXPx = 0.0F;
         this.landingDipPx = 0.0F;
+        this.idleBlend = 0.0F;
         this.smoothedRunBlend = 0.0F;
         this.smoothedBouncePx = 0.0F;
         this.runPhase = 0.0F;
@@ -1015,6 +1065,8 @@ public class BipedalGaitController {
         this.rightFoot.initialized = true;
 
         this.idleAnchorYaw = bodyYaw;
+        this.landingDipPx = 0.0F;
+        this.idleBlend = 0.0F;
         this.airborneTicks = 0;
         this.runPhaseSynced = false;
         this.pivotTurnActive = false;
@@ -1226,7 +1278,7 @@ public class BipedalGaitController {
         double offZ = normZ * pushDir * arcMag;
 
         // 兜底核查当前插值点与支撑脚的实时水平净距（t 接近 0/1 时平滑衰减保持起止点精确贴地）
-        float smoothT = t * t * (3.0F - 2.0F * t);
+        float smoothT = smooth01(t);
         double curX = Mth.lerp(smoothT, startX, foot.stepTargetPos.x) + offX;
         double curZ = Mth.lerp(smoothT, startZ, foot.stepTargetPos.z) + offZ;
         double curDist = Math.hypot(curX - otherFootWorld.x, curZ - otherFootWorld.z);
@@ -1512,7 +1564,7 @@ public class BipedalGaitController {
         foot.stepProgress = Math.min(1.0F, foot.stepProgress + stepDelta);
         float t = foot.stepProgress;
 
-        float smoothT = t * t * (3.0F - 2.0F * t);
+        float smoothT = smooth01(t);
         foot.currentYawDeg = Mth.rotLerp(smoothT, foot.stepStartYawDeg, foot.stepTargetYawDeg);
         double arcWave = Mth.sin(t * Mth.PI);
         Vec3 arcOffset = computeSwingArcOffsetXZ(isLeft, foot, otherFootPos, t, arcWave, rig, scale);

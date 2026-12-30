@@ -503,7 +503,8 @@ public class GiantessModelGalleryScreen extends Screen {
         dummy.setModelPreset(normalized);
         dummy.setRigProportions(GiantessModelCatalog.getRigProportions(normalized));
         dummy.setPosture(GiantessDummyEntity.POSTURE_STANDING);
-        dummy.getClientPoseSmoother().applyShowcasePose(0.0D, GiantessClientPoseSmoother.DEMO_IDLE, 0.05F);
+        dummy.getClientPoseSmoother().applyShowcasePose(
+                0.0D, GiantessClientPoseSmoother.DEMO_IDLE, 0.05F, dummy.getRigProportions());
         this.thumbnailDummies.put(normalized, dummy);
         return dummy;
     }
@@ -731,7 +732,8 @@ public class GiantessModelGalleryScreen extends Screen {
             double animTick = this.showcaseTimeSec * 20.0D;
             dummy.tickCount = (int) animTick;
             float animPt = (float) (animTick - dummy.tickCount);
-            dummy.getClientPoseSmoother().applyShowcasePose(this.showcaseTimeSec, this.activeDemoMode, dtSec);
+            dummy.getClientPoseSmoother().applyShowcasePose(
+                    this.showcaseTimeSec, this.activeDemoMode, dtSec, dummy.getRigProportions());
             this.renderEntityInBox(
                     graphics, dummy,
                     x + 2, y + 18, w - 4, h - 24,

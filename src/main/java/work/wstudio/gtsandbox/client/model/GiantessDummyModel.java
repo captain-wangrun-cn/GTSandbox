@@ -149,15 +149,24 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     }
 
     @Override
+    public void applyMolangQueries(GiantessDummyEntity animatable, double animTime) {
+        // GeckoLib 4 在 preAnimationSetup 中调用此钩子；到 setCustomAnimations 时眨眼和发丝已求值。
+        // 共享模型的次级骨必须在关键帧之前清除上一实体的睡眠闭眼和物理偏移。
+        this.resetMappedBones(this.resolveRigProfile(animatable), false);
+        this.resetSingleBoneToInitialSnapshot("LeftEyelid");
+        this.resetSingleBoneToInitialSnapshot("RightEyelid");
+        this.resetSingleBoneToInitialSnapshot("LeftEyebrow");
+        this.resetSingleBoneToInitialSnapshot("RightEyebrow");
+        super.applyMolangQueries(animatable, animTime);
+    }
+
+    @Override
     public void setCustomAnimations(GiantessDummyEntity animatable, long instanceId,
                                     AnimationState<GiantessDummyEntity> animationState) {
-        SkeletonRigProfile rig = this.resolveRigProfile(animatable);
-        // 关键防串台/防累加复位：GeckoLib 单例 BakedGeoModel 被同款多实体共享（如画廊缩略图与大展台同帧渲染），
-        // 且当动画时钟未推进（如缩略图 tickCount=0 或切换首帧）时 super.setCustomAnimations 不会重写未变关键帧；
-        // 在求值前统一将全部映射骨骼复位到 initialSnapshot，彻底根治躯干折腰与刘海/发丝无限累加翻卷！
-        this.resetMappedBonesToInitialSnapshot(rig);
-
         super.setCustomAnimations(animatable, instanceId, animationState);
+        SkeletonRigProfile rig = this.resolveRigProfile(animatable);
+        // 核心骨与脚掌只接受同步姿态，不能再叠加资源里的骨盆起伏或手臂旋转。
+        this.resetMappedBones(rig, true);
 
         // 驱动客户端原生满帧平滑器（partialTick 内插 + 帧率无关解析临界阻尼微滤 + 满帧发丝/裙摆次级物理）
         GiantessClientPoseSmoother s = animatable.getClientPoseSmoother();
@@ -477,18 +486,14 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         return this.getAnimationProcessor().getBone(boneName);
     }
 
-    /**
-     * 每帧动画求值前，将全部已映射槽位及双侧眼睑/眉毛骨骼的位移、旋转与缩放复位至初始静态快照，
-     * 彻底避免多实体同帧渲染（画廊缩略图 + 大展台）或动画时钟未推进时在 {@code +=} 叠加中无限翻卷或残留闭眼状态。
-     */
-    private void resetMappedBonesToInitialSnapshot(SkeletonRigProfile rig) {
-        for (String boneName : rig.getSlotMappings().values()) {
-            this.resetSingleBoneToInitialSnapshot(boneName);
+    private void resetMappedBones(SkeletonRigProfile rig, boolean syncedPose) {
+        for (var entry : rig.getSlotMappings().entrySet()) {
+            GiantessBoneSlot slot = entry.getKey();
+            boolean synced = slot.isCore() || slot == GiantessBoneSlot.LEFT_FOOT || slot == GiantessBoneSlot.RIGHT_FOOT;
+            if (synced == syncedPose) {
+                this.resetSingleBoneToInitialSnapshot(entry.getValue());
+            }
         }
-        this.resetSingleBoneToInitialSnapshot("LeftEyelid");
-        this.resetSingleBoneToInitialSnapshot("RightEyelid");
-        this.resetSingleBoneToInitialSnapshot("LeftEyebrow");
-        this.resetSingleBoneToInitialSnapshot("RightEyebrow");
     }
 
     private void resetSingleBoneToInitialSnapshot(String boneName) {

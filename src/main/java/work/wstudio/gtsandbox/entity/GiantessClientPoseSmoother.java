@@ -1,6 +1,9 @@
 package work.wstudio.gtsandbox.entity;
 
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+
+import work.wstudio.gtsandbox.model.GiantessRigProportions;
 
 /**
  * 纯客户端高帧率姿态平滑与次级物理引擎（零 net.minecraft.client.* 依赖，安全驻留于实体实例中）：
@@ -369,7 +372,7 @@ public final class GiantessClientPoseSmoother {
         this.filteredHeadYawVel = Mth.lerp(velAlpha, this.filteredHeadYawVel, rawHeadYawVel);
 
         // 体型越大，发丝和布料惯性越厚重沉稳（固有频率略降，更具千吨级空气动力学厚重感）
-        float sizeT = Mth.clamp((scale - 6.0F) / 48.0F, 0.0F, 1.0F);
+        float sizeT = BipedalGaitController.massFactor(scale);
         float freqMul = Mth.lerp(sizeT, 1.0F, 0.68F);
         float totalTurnVel = this.filteredYawVel + this.filteredHeadYawVel * 0.85F;
         float torsoPitch = this.smoothVal[CH_TORSO_PITCH];
@@ -484,10 +487,26 @@ public final class GiantessClientPoseSmoother {
         return this.skirtRoll.val;
     }
 
-    /**
-     * 为模型展示画廊的纯客户端预览实体写入满帧平滑演示动作与次级发丝/裙摆物理。
-     */
-    public void applyShowcasePose(double timeSec, int demoMode, float dtSec) {
+    // 画廊替身按最小倍率绘制，但演示的是默认体型的节奏。
+    private static final float SHOWCASE_MASS = BipedalGaitController.massFactor(GiantessDummyEntity.DEFAULT_SCALE);
+    private static final double SHOWCASE_STEP_SECONDS = 0.68D;
+
+    private static void poseWalkLeg(float[] target, GiantessRigProportions rig, boolean left,
+                                    float stride, float lift, float progress) {
+        double length = rig.totalLegLen();
+        Vec3 footFromHip = new Vec3(-target[CH_PELVIS_SHIFT_X],
+                length * (0.14D * lift - 1.0D) - target[CH_PELVIS_OFFSET], -0.30D * length * stride);
+        var leg = GiantessKinematics.solveLeg2BoneIK(Vec3.ZERO, footFromHip, rig.legUpperLen(), rig.legLowerLen(), left);
+        target[left ? CH_L_LEG_UP_X : CH_R_LEG_UP_X] = leg.upperRotXDeg();
+        target[left ? CH_L_LEG_UP_Z : CH_R_LEG_UP_Z] = leg.upperRotZDeg();
+        target[left ? CH_L_LEG_LOW_X : CH_R_LEG_LOW_X] = leg.lowerRotXDeg();
+        float[] ankle = BipedalGaitController.walkAnkle(progress);
+        target[left ? CH_L_FOOT_GROUND_W : CH_R_FOOT_GROUND_W] = ankle[0];
+        target[left ? CH_L_FOOT_SWING_PITCH : CH_R_FOOT_SWING_PITCH] = ankle[1];
+    }
+
+    /** 为纯客户端预览实体写入满帧演示动作与次级发丝/裙摆物理。 */
+    public void applyShowcasePose(double timeSec, int demoMode, float dtSec, GiantessRigProportions rig) {
         float t = (float) timeSec;
         float dt = Mth.clamp(dtSec, 0.001F, 0.05F);
         float[] target = new float[CHANNEL_COUNT];
@@ -498,36 +517,35 @@ public final class GiantessClientPoseSmoother {
 
         switch (demoMode) {
             case DEMO_WALK -> {
-                float phase = t * 5.2F;
-                float stride = Mth.sin(phase);
-                float cosStride = Mth.cos(phase);
-                float liftL = Math.max(0.0F, cosStride);
-                float liftR = Math.max(0.0F, -cosStride);
-                target[CH_PELVIS_OFFSET] = -0.35F + Math.abs(cosStride) * 0.45F;
-                target[CH_PELVIS_SHIFT_X] = stride * 0.35F;
-                target[CH_TORSO_PITCH] = 4.5F + Math.abs(stride) * 1.2F;
-                target[CH_TORSO_ROLL] = -stride * 2.2F;
+                double steps = timeSec / SHOWCASE_STEP_SECONDS % 2.0D;
+                boolean swingLeft = steps < 1.0D;
+                float progress = (float) (swingLeft ? steps : steps - 1.0D);
+                float phase = progress * Mth.PI;
+                float side = swingLeft ? -1.0F : 1.0F;
+                float stride = side * Mth.cos(phase);
+                float lift = Mth.sin(phase);
+                float support = side * BipedalGaitController.walkSupportWeight(progress);
+                target[CH_PELVIS_OFFSET] = -(float) rig.totalLegLen() * (0.022F + 0.055F * stride * stride);
+                target[CH_PELVIS_SHIFT_X] = support * 0.46F;
+                target[CH_TORSO_PITCH] = -2.0F - 0.6F * stride * stride;
+                target[CH_TORSO_ROLL] = support * 1.1F;
                 target[CH_HEAD_REL_YAW] = Mth.sin(t * 1.1F) * 6.0F;
                 target[CH_HEAD_PITCH] = 2.0F;
 
-                target[CH_L_LEG_UP_X] = stride * 28.0F + liftL * 8.0F;
-                target[CH_L_LEG_LOW_X] = -liftL * 42.0F - Math.max(0.0F, -stride) * 8.0F;
-                target[CH_R_LEG_UP_X] = -stride * 28.0F + liftR * 8.0F;
-                target[CH_R_LEG_LOW_X] = -liftR * 42.0F - Math.max(0.0F, stride) * 8.0F;
+                poseWalkLeg(target, rig, true, stride, swingLeft ? lift : 0.0F, swingLeft ? progress : 1.0F);
+                poseWalkLeg(target, rig, false, -stride, swingLeft ? 0.0F : lift, swingLeft ? 1.0F : progress);
 
-                target[CH_L_FOOT_GROUND_W] = 1.0F - liftL;
-                target[CH_R_FOOT_GROUND_W] = 1.0F - liftR;
-                target[CH_L_FOOT_SWING_PITCH] = liftL * 10.0F;
-                target[CH_R_FOOT_SWING_PITCH] = liftR * 10.0F;
+                float swing = stride * BipedalGaitController.walkArmAmplitude(1.0F, SHOWCASE_MASS);
+                target[CH_L_ARM_UP_X] = -swing;
+                target[CH_L_ARM_UP_Z] = -BipedalGaitController.WALK_ARM_SPREAD;
+                target[CH_L_ARM_LOW_X] = BipedalGaitController.WALK_ELBOW_BEND
+                        + Math.max(0.0F, -stride) * BipedalGaitController.WALK_ELBOW_EXTRA;
+                target[CH_R_ARM_UP_X] = swing;
+                target[CH_R_ARM_UP_Z] = BipedalGaitController.WALK_ARM_SPREAD;
+                target[CH_R_ARM_LOW_X] = BipedalGaitController.WALK_ELBOW_BEND
+                        + Math.max(0.0F, stride) * BipedalGaitController.WALK_ELBOW_EXTRA;
 
-                target[CH_L_ARM_UP_X] = -stride * 24.0F;
-                target[CH_L_ARM_UP_Z] = -5.0F;
-                target[CH_L_ARM_LOW_X] = 12.0F + Math.max(0.0F, -stride) * 14.0F;
-                target[CH_R_ARM_UP_X] = stride * 24.0F;
-                target[CH_R_ARM_UP_Z] = 5.0F;
-                target[CH_R_ARM_LOW_X] = 12.0F + Math.max(0.0F, stride) * 14.0F;
-
-                simFwdVel = 4.2F;
+                simFwdVel = 3.2F;
                 simVertVel = Mth.sin(phase * 2.0F) * 1.6F;
             }
             case DEMO_RUN -> {
@@ -631,24 +649,23 @@ public final class GiantessClientPoseSmoother {
                 target[CH_R_ARM_LOW_X] = 48.0F;
             }
             default -> {
-                // DEMO_IDLE：双脚稳稳贴地（不上下漂移），仅做胸腔微呼吸、自然垂臂与微微顾盼
-                float breath = Mth.sin(t * 1.6F);
-                target[CH_PELVIS_OFFSET] = 0.0F;
-                target[CH_TORSO_PITCH] = breath * 0.9F;
-                target[CH_HEAD_REL_YAW] = Mth.sin(t * 0.75F) * 9.0F;
-                target[CH_HEAD_PITCH] = Mth.sin(t * 0.55F + 0.8F) * 3.0F;
+                double cycles = timeSec * 20.0D / GiantessIdlePose.cycleTicks(SHOWCASE_MASS);
+                GiantessIdlePose idle = GiantessIdlePose.sample(cycles, GiantessDummyEntity.DEFAULT_SCALE, 1.0F);
+                target[CH_TORSO_PITCH] = idle.torsoPitch();
+                target[CH_TORSO_ROLL] = idle.torsoRoll();
+                target[CH_HEAD_REL_YAW] = Mth.sin(t * 0.56F) * 7.0F;
+                target[CH_HEAD_PITCH] = 4.0F + Mth.sin(t * 0.43F + 0.8F) * 3.0F;
 
                 target[CH_L_LEG_UP_Z] = -2.2F;
                 target[CH_R_LEG_UP_Z] = 2.2F;
                 target[CH_L_FOOT_GROUND_W] = 1.0F;
                 target[CH_R_FOOT_GROUND_W] = 1.0F;
 
-                target[CH_L_ARM_UP_X] = breath * 1.8F;
-                target[CH_L_ARM_UP_Z] = -6.0F - breath * 1.2F;
-                target[CH_L_ARM_LOW_X] = 7.0F + breath * 1.5F;
-                target[CH_R_ARM_UP_X] = -breath * 1.8F;
-                target[CH_R_ARM_UP_Z] = 6.0F + breath * 1.2F;
-                target[CH_R_ARM_LOW_X] = 7.0F + breath * 1.5F;
+                float spread = BipedalGaitController.WALK_ARM_SPREAD + idle.armSpread();
+                target[CH_L_ARM_UP_X] = target[CH_R_ARM_UP_X] = idle.armPitch();
+                target[CH_L_ARM_UP_Z] = -spread;
+                target[CH_R_ARM_UP_Z] = spread;
+                target[CH_L_ARM_LOW_X] = target[CH_R_ARM_LOW_X] = BipedalGaitController.WALK_ELBOW_BEND + idle.elbowBend();
 
                 simFwdVel = 0.4F + Mth.sin(t * 1.3F) * 0.35F;
             }
