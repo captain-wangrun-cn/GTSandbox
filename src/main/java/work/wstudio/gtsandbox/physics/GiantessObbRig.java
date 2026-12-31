@@ -517,7 +517,7 @@ public final class GiantessObbRig {
             }
         }
 
-        // 3. 沿躯干指向掌心的水平前向移至掌面最前端安全区（保留玩家半宽以上内缩，确保站稳顶面不挂侧壁）
+        // 3. 在掌部 OBB 自身局部坐标系中沿主前向轴前移至前沿中央（横向归零居中，杜绝斜向投影推到角外！）
         double outX = palmCenter.x - entity.getX();
         double outZ = palmCenter.z - entity.getZ();
         double outLen = Math.hypot(outX, outZ);
@@ -529,21 +529,64 @@ public final class GiantessObbRig {
             outX /= outLen;
             outZ /= outLen;
         }
-        double centerProj = bestBox.center.x * outX + bestBox.center.z * outZ;
-        double halfExtOut = Math.abs(bestBox.axisX.x * outX + bestBox.axisX.z * outZ) * bestBox.hx
-                + Math.abs(bestBox.axisY.x * outX + bestBox.axisY.z * outZ) * bestBox.hy
-                + Math.abs(bestBox.axisZ.x * outX + bestBox.axisZ.z * outZ) * bestBox.hz;
-        double baseProj = palmCenter.x * outX + palmCenter.z * outZ;
-        double safeInset = Mth.clamp(halfExtOut * 0.28D, 0.34D, 1.15D);
-        double frontTargetProj = (centerProj + halfExtOut) - safeInset;
-        double forwardShift = Math.max(0.0D, frontTargetProj - baseProj);
-        double holdX = palmCenter.x + outX * forwardShift;
-        double holdZ = palmCenter.z + outZ * forwardShift;
+        Vec3 outDir = new Vec3(outX, 0.0D, outZ);
+        double lx = outDir.dot(bestBox.axisX);
+        double ly = outDir.dot(bestBox.axisY);
+        double lz = outDir.dot(bestBox.axisZ);
+        double sx = Math.abs(lx) * bestBox.hx;
+        double sy = Math.abs(ly) * bestBox.hy;
+        double sz = Math.abs(lz) * bestBox.hz;
 
-        // 4. 在靠前掌面位置垂直向下射线求取真实最高支撑顶面 Y
+        // 判断哪条轴最朝上（厚度轴，保留原局部值不改动），剩余两条中主朝前轴前移、横向轴归零居中
+        double upX = Math.abs(bestBox.axisX.y);
+        double upY = Math.abs(bestBox.axisY.y);
+        double upZ = Math.abs(bestBox.axisZ.y);
+        int upAxis = (upX >= upY && upX >= upZ) ? 0 : (upY >= upZ ? 1 : 2);
+
+        Vec3 local = bestBox.worldToLocal(palmCenter);
+        double tx = local.x;
+        double ty = local.y;
+        double tz = local.z;
+        if (upAxis == 0) {
+            if (sy >= sz) {
+                double inset = Mth.clamp(bestBox.hy * 0.28D, 0.36D, 0.90D);
+                ty = Math.signum(ly) * Math.max(0.0D, bestBox.hy - inset);
+                tz = 0.0D;
+            } else {
+                double inset = Mth.clamp(bestBox.hz * 0.28D, 0.36D, 0.90D);
+                tz = Math.signum(lz) * Math.max(0.0D, bestBox.hz - inset);
+                ty = 0.0D;
+            }
+        } else if (upAxis == 1) {
+            if (sx >= sz) {
+                double inset = Mth.clamp(bestBox.hx * 0.28D, 0.36D, 0.90D);
+                tx = Math.signum(lx) * Math.max(0.0D, bestBox.hx - inset);
+                tz = 0.0D;
+            } else {
+                double inset = Mth.clamp(bestBox.hz * 0.28D, 0.36D, 0.90D);
+                tz = Math.signum(lz) * Math.max(0.0D, bestBox.hz - inset);
+                tx = 0.0D;
+            }
+        } else {
+            if (sx >= sy) {
+                double inset = Mth.clamp(bestBox.hx * 0.28D, 0.36D, 0.90D);
+                tx = Math.signum(lx) * Math.max(0.0D, bestBox.hx - inset);
+                ty = 0.0D;
+            } else {
+                double inset = Mth.clamp(bestBox.hy * 0.28D, 0.36D, 0.90D);
+                ty = Math.signum(ly) * Math.max(0.0D, bestBox.hy - inset);
+                tx = 0.0D;
+            }
+        }
+
+        Vec3 frontPalm = bestBox.localToWorld(new Vec3(tx, ty, tz));
+        double holdX = frontPalm.x;
+        double holdZ = frontPalm.z;
+
+        // 4. 在掌面靠前正中位置垂直向下射线求取真实最高支撑顶面 Y
         double bestTopY = Double.NEGATIVE_INFINITY;
         for (OrientedBox box : palmBoxes) {
-            double hitY = box.queryTopSurfaceY(holdX, holdZ, minBoxY - 2.0D, maxBoxY + 2.0D, 0.35D);
+            double hitY = box.queryTopSurfaceY(holdX, holdZ, minBoxY - 2.0D, maxBoxY + 2.0D, 0.20D);
             if (!Double.isNaN(hitY) && hitY > bestTopY) {
                 bestTopY = hitY;
             }

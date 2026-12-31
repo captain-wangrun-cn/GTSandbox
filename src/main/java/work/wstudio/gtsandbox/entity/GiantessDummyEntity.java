@@ -3144,9 +3144,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
 
         // 未攀岩时：判断是否遇到高陡山坡/绝壁或深坑，自动启动四肢交替攀岩
-        // 注意：双手捧持 / 放下阶段由抓取系统驱动左臂 IK，严禁在此衰减拉扯导致左臂卡在 70.4% 权重无法合拢！
+        // 注意：双手捧持 / 掌拍左手托持 / 放下阶段由抓取系统驱动左臂 IK，严禁在此衰减拉扯；
+        // 单手抓起（非掌拍）时左臂空闲，自然衰减放回身侧
         int curGrabState = this.getGrabState();
-        boolean grabDrivesLeftArm = curGrabState == GRAB_HOLDING
+        boolean palmSlamHold = curGrabState == GRAB_HOLDING
+                && this.directedAttackController.isActive()
+                && this.directedAttackController.getMode() == GiantessDirectedAttackController.MODE_PALM_SLAM;
+        boolean grabDrivesLeftArm = (curGrabState == GRAB_HOLDING && (!this.isGrabSingleHand() || palmSlamHold))
                 || curGrabState == GRAB_WALK_AND_PLACE
                 || curGrabState == GRAB_PLACING
                 || curGrabState == GRAB_PLACING_SHOULDER;
