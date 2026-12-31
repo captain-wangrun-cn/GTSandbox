@@ -309,6 +309,7 @@
   "gtsandbox.hud.select.target": "대상",
   "gtsandbox.hud.select.body_part": "그녀의 몸에 놓기",
   "gtsandbox.hud.select.locked": "고정",
+  "gtsandbox.hud.select.rotate": "방향 회전 (Shift: 미세)",
   "gtsandbox.hud.select.cancel": "취소",
   "gtsandbox.hud.quick.title": "§b● 빠른 동작",
   "gtsandbox.hud.mode.goto": "지정 이동",

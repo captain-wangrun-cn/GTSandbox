@@ -262,6 +262,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> DATA_DIRECTED_TARGET_ENTITY_ID =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> DATA_DIRECTED_TARGET_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Optional<UUID>> DATA_OWNER_UUID =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.OPTIONAL_UUID);
     private static final EntityDataAccessor<Boolean> DATA_FOLLOWING =
@@ -543,6 +545,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_DIRECTED_TARGET_Y, 0.0F);
         this.entityData.define(DATA_DIRECTED_TARGET_Z, 0.0F);
         this.entityData.define(DATA_DIRECTED_TARGET_ENTITY_ID, -1);
+        this.entityData.define(DATA_DIRECTED_TARGET_YAW, Float.NaN);
     }
 
     @Override
@@ -1321,6 +1324,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      * 下达「指哪踩哪 / 连续踩扁 / 俯身掌拍」定点破坏指令（支持方块坐标与生物追踪）。
      */
     public void startDirectedAttack(int attackMode, Vec3 targetPos, @Nullable Entity targetEntity) {
+        this.startDirectedAttack(attackMode, targetPos, targetEntity, false, 0.0F);
+    }
+
+    /**
+     * 下达「指哪踩哪 / 连续踩扁 / 俯身掌拍」定点破坏指令，支持指定滚轮旋转后的落脚/掌拍朝向角。
+     */
+    public void startDirectedAttack(int attackMode, Vec3 targetPos, @Nullable Entity targetEntity,
+                                    boolean useCustomYaw, float customYawDeg) {
         if (this.level().isClientSide || targetPos == null) {
             return;
         }
@@ -1337,7 +1348,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.wanderJogging = false;
         this.commandIdleHoldTicks = COMMAND_IDLE_HOLD_TICKS;
         this.macroLocomotion.clearMacroPath();
-        this.directedAttackController.start(attackMode, targetPos, targetEntity);
+        this.directedAttackController.start(attackMode, targetPos, targetEntity, useCustomYaw, customYawDeg);
         this.syncDirectedAttackData();
         GiantessRegistrySavedData.recordIfServer(this);
     }
@@ -1355,6 +1366,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (!this.directedAttackController.isActive()) {
             this.entityData.set(DATA_DIRECTED_ATTACK_MODE, GiantessDirectedAttackController.MODE_NONE);
             this.entityData.set(DATA_DIRECTED_TARGET_ENTITY_ID, -1);
+            this.entityData.set(DATA_DIRECTED_TARGET_YAW, Float.NaN);
             return;
         }
         Vec3 pos = this.directedAttackController.getActiveTargetPos();
@@ -1363,6 +1375,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.set(DATA_DIRECTED_TARGET_Y, (float) pos.y);
         this.entityData.set(DATA_DIRECTED_TARGET_Z, (float) pos.z);
         this.entityData.set(DATA_DIRECTED_TARGET_ENTITY_ID, this.directedAttackController.getTargetEntityId());
+        this.entityData.set(DATA_DIRECTED_TARGET_YAW,
+                this.directedAttackController.hasCustomYaw()
+                        ? this.directedAttackController.getCustomYawDeg()
+                        : Float.NaN);
+    }
+
+    public boolean hasSyncedDirectedCustomYaw() {
+        return Float.isFinite(this.entityData.get(DATA_DIRECTED_TARGET_YAW));
+    }
+
+    public float getSyncedDirectedCustomYawDeg() {
+        float yaw = this.entityData.get(DATA_DIRECTED_TARGET_YAW);
+        return Float.isFinite(yaw) ? yaw : this.yBodyRot;
     }
 
     public int getDirectedAttackMode() {
@@ -2123,7 +2148,39 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
         }
 
+        // 3. 兜底垂直向上逃逸（防止厚山体/大树冠/巨木内部无净空时将玩家直接传送进实心方块）
+        if (ColossalTerrainSampler.isBlockChunkLoaded(level, Mth.floor(rawPos.x), Mth.floor(rawPos.z))) {
+            int maxEscapeY = Math.min(level.getMaxBuildHeight() - 2, Mth.floor(primary.y) + 48);
+            for (int y = Mth.floor(primary.y) + 1; y <= maxEscapeY; y++) {
+                Vec3 cand = new Vec3(primary.x, y + 0.02D, primary.z);
+                if (isTargetSpaceClear(level, target, cand, halfW, height)) {
+                    return cand;
+                }
+            }
+            int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING, Mth.floor(rawPos.x), Mth.floor(rawPos.z));
+            Vec3 skyTop = new Vec3(rawPos.x, topY + 0.02D, rawPos.z);
+            if (isTargetSpaceClear(level, target, skyTop, halfW, height)) {
+                return skyTop;
+            }
+        }
+
         return primary;
+    }
+
+    private static boolean isVerticalClearAt(Level level, BlockPos.MutableBlockPos pos,
+                                             int bx, int bz, int startY, int requiredAirBlocks) {
+        int maxY = level.getMaxBuildHeight() - 1;
+        for (int k = 0; k < requiredAirBlocks; k++) {
+            int cy = startY + k;
+            if (cy > maxY) {
+                return true;
+            }
+            pos.set(bx, cy, bz);
+            if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static double findExactSupportSurfaceY(Level level, double x, double refY, double z,
@@ -2134,7 +2191,27 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         int maxY = level.getMaxBuildHeight() - 1;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(bx, minY, bz);
 
-        // 1. 优先在目标高度附近精准匹配半砖/楼梯/雪层/地毯碰撞箱顶面
+        // 0. 若参考点本身已陷在实心方块/山体/树干内部，优先向上寻出首个露空支撑顶面，绝不返回埋在内部的方块顶面
+        if (ColossalTerrainSampler.isBlockChunkLoaded(level, bx, bz)) {
+            int refBlockY = Mth.clamp(Mth.floor(refY), minY, maxY);
+            pos.set(bx, refBlockY, bz);
+            VoxelShape refShape = level.getBlockState(pos).getCollisionShape(level, pos);
+            boolean insideRefBlock = !refShape.isEmpty() && refY < refBlockY + refShape.max(Direction.Axis.Y) - 0.02D;
+            if (insideRefBlock) {
+                int requiredAir = Math.max(1, Mth.ceil(targetHeight - 0.05D));
+                int topLimit = Math.min(maxY - requiredAir, refBlockY + 48);
+                for (int y = refBlockY + 1; y <= topLimit; y++) {
+                    if (isVerticalClearAt(level, pos, bx, bz, y, requiredAir)) {
+                        pos.set(bx, y - 1, bz);
+                        VoxelShape below = level.getBlockState(pos).getCollisionShape(level, pos);
+                        double surfaceY = below.isEmpty() ? y : ((y - 1) + below.max(Direction.Axis.Y));
+                        return surfaceY + 0.02D;
+                    }
+                }
+            }
+        }
+
+        // 1. 优先在目标高度附近精准匹配半砖/楼梯/雪层/地毯/树冠碰撞箱顶面（要求上方具备站立净空）
         int startY = Mth.clamp(Mth.floor(refY) + 2, minY, maxY);
         int endY = Mth.clamp(Mth.floor(refY) - 4, minY, maxY);
         for (int y = startY; y >= endY; y--) {
@@ -2145,7 +2222,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 continue;
             }
             double topY = y + shape.max(Direction.Axis.Y);
-            if (topY <= refY + 1.25D && topY >= refY - 4.0D) {
+            int aboveStartY = y + 1;
+            int needBlocks = Math.max(1, Mth.ceil(topY + targetHeight - aboveStartY - 0.05D));
+            if (topY <= refY + 1.25D && topY >= refY - 4.0D
+                    && isVerticalClearAt(level, pos, bx, bz, aboveStartY, needBlocks)) {
                 return topY + 0.02D;
             }
         }
@@ -2161,8 +2241,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                     return y + shape.max(Direction.Axis.Y) + 0.02D;
                 }
             }
-            // 3. 若参考点高于/低于地表较远，使用世界真实高度图 MOTION_BLOCKING_NO_LEAVES 再向下确认实心碰撞箱顶面
-            int hmY = Mth.clamp(level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz), minY, maxY);
+            // 3. 若参考点高于/低于地表较远，使用 MOTION_BLOCKING（保留树冠作为有效站立面）再向下确认碰撞箱顶面
+            int hmY = Mth.clamp(level.getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz), minY, maxY);
             int hmStartY = Mth.clamp(hmY + 2, minY, maxY);
             int hmEndY = Mth.clamp(hmY - 24, minY, maxY);
             for (int y = hmStartY; y >= hmEndY; y--) {
@@ -5065,8 +5145,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public void tick() {
-            Vec3 target = this.giantess.directedAttackController.getActiveTargetPos();
             float scale = this.giantess.getGiantessScale();
+            if (this.giantess.directedAttackController.hasCustomYaw()) {
+                Vec3 standPos = this.giantess.directedAttackController.getApproachStandPos(scale);
+                double standStop = Math.max(0.85D, scale * 0.14D);
+                this.giantess.getMacroLocomotion().stepToward(
+                        this.giantess, standPos, standStop, 1.12D, false);
+                return;
+            }
+            Vec3 target = this.giantess.directedAttackController.getActiveTargetPos();
             double stopDist = this.giantess.directedAttackController.getApproachStopDistance(scale);
             this.giantess.getMacroLocomotion().stepToward(
                     this.giantess, target, stopDist, 1.12D, false);

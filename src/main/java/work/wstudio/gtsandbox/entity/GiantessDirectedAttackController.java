@@ -93,6 +93,8 @@ public final class GiantessDirectedAttackController {
     private int completedHits = 0;
     private int maxHits = 1;
     private float lockedYawDeg = 0.0F;
+    private boolean hasCustomYaw = false;
+    private float customYawDeg = 0.0F;
 
     private Vec3 leftFootAnchorWorld = Vec3.ZERO;
     private Vec3 rightFootAnchorWorld = Vec3.ZERO;
@@ -155,10 +157,26 @@ public final class GiantessDirectedAttackController {
         return this.targetEntityId;
     }
 
+    public boolean hasCustomYaw() {
+        return this.hasCustomYaw;
+    }
+
+    public float getCustomYawDeg() {
+        return this.customYawDeg;
+    }
+
     /**
      * 启动一次新的定点破坏指令（支持方块坐标或实体追踪）。
      */
     public void start(int attackMode, Vec3 targetPos, @Nullable Entity targetEntity) {
+        this.start(attackMode, targetPos, targetEntity, false, 0.0F);
+    }
+
+    /**
+     * 启动一次新的定点破坏指令，可选指定落脚/掌拍的目标朝向角（degrees，匹配 {@code yBodyRot}）。
+     */
+    public void start(int attackMode, Vec3 targetPos, @Nullable Entity targetEntity,
+                      boolean useCustomYaw, float yawDeg) {
         this.mode = Mth.clamp(attackMode, MODE_STOMP_SINGLE, MODE_PALM_SLAM);
         this.phase = PHASE_APPROACH;
         this.phaseTicks = 0;
@@ -172,6 +190,8 @@ public final class GiantessDirectedAttackController {
                 ? (targetEntity != null ? MAX_MULTI_STOMPS_ENTITY : MAX_MULTI_STOMPS_BLOCK)
                 : 1;
         this.useLeftFoot = false;
+        this.hasCustomYaw = useCustomYaw && Float.isFinite(yawDeg);
+        this.customYawDeg = this.hasCustomYaw ? Mth.wrapDegrees(yawDeg) : 0.0F;
     }
 
     public void cancel() {
@@ -182,6 +202,26 @@ public final class GiantessDirectedAttackController {
         this.targetEntityUuid = null;
         this.targetEntityId = -1;
         this.completedHits = 0;
+        this.hasCustomYaw = false;
+        this.customYawDeg = 0.0F;
+    }
+
+    /**
+     * 计算指定自定义朝向时巨娘应当站立的进近坐标（位于落点后方 {@code stopDist} 处）。
+     */
+    public Vec3 getApproachStandPos(float scale) {
+        if (!this.hasCustomYaw) {
+            return this.activeStrikePos;
+        }
+        double stopDist = this.getApproachStopDistance(scale);
+        float yawRad = this.customYawDeg * Mth.DEG_TO_RAD;
+        double fwdX = -Mth.sin(yawRad);
+        double fwdZ = Mth.cos(yawRad);
+        return new Vec3(
+                this.activeStrikePos.x - fwdX * stopDist,
+                this.activeStrikePos.y,
+                this.activeStrikePos.z - fwdZ * stopDist
+        );
     }
 
     /**
@@ -261,6 +301,7 @@ public final class GiantessDirectedAttackController {
         float faceYaw = horizDist > 0.25D
                 ? (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F
                 : entity.yBodyRot;
+        float desiredYaw = this.hasCustomYaw ? this.customYawDeg : faceYaw;
         double strikeReach = this.getStrikeReachDistance(scale);
 
         this.phaseTicks++;
@@ -268,11 +309,18 @@ public final class GiantessDirectedAttackController {
         // ==================== 阶段 1：走近/追踪目标 ====================
         if (this.phase == PHASE_APPROACH) {
             this.totalApproachTicks++;
-            boolean arrived = horizDist <= strikeReach;
+            boolean arrived;
+            if (this.hasCustomYaw) {
+                Vec3 standPos = this.getApproachStandPos(scale);
+                double standDist = Math.hypot(standPos.x - entity.getX(), standPos.z - entity.getZ());
+                arrived = standDist <= Math.max(1.25D, scale * 0.22D);
+            } else {
+                arrived = horizDist <= strikeReach;
+            }
             boolean stuckCloseEnough = entity.getMacroLocomotion().getStuckTicks() >= 28
                     && horizDist <= strikeReach * 1.45D;
             if (arrived || stuckCloseEnough) {
-                this.lockedYawDeg = faceYaw;
+                this.lockedYawDeg = desiredYaw;
                 entity.setDeltaMovement(0.0D, Math.min(entity.getDeltaMovement().y, 0.0D), 0.0D);
                 this.enterPhase(PHASE_ALIGN);
             } else if (this.totalApproachTicks >= MAX_APPROACH_TICKS) {
@@ -281,22 +329,22 @@ public final class GiantessDirectedAttackController {
             return null;
         }
 
-        // ==================== 阶段 2：停步转身正对目标 ====================
+        // ==================== 阶段 2：停步转身正对目标或自定义踩踏方向 ====================
         if (this.phase == PHASE_ALIGN) {
             // 若移动目标在转向期间跑远，立即重新追击
             if (tracked != null && horizDist > strikeReach * 1.25D) {
                 this.enterPhase(PHASE_APPROACH);
                 return null;
             }
-            this.lockedYawDeg = faceYaw;
-            entity.setDesiredMoveBodyYaw(faceYaw);
+            this.lockedYawDeg = desiredYaw;
+            entity.setDesiredMoveBodyYaw(desiredYaw);
             Vec3 curVel = entity.getDeltaMovement();
             entity.setDeltaMovement(curVel.x * 0.40D, curVel.y, curVel.z * 0.40D);
 
             // 头部先转过去盯紧目标
             this.aimHeadAtTarget(entity, this.activeStrikePos);
 
-            float yawErr = Math.abs(Mth.wrapDegrees(faceYaw - entity.yBodyRot));
+            float yawErr = Math.abs(Mth.wrapDegrees(desiredYaw - entity.yBodyRot));
             if (yawErr <= 24.0F || this.phaseTicks >= MAX_ALIGN_TICKS) {
                 this.beginStrikeCycle(entity, gait, tracked, true);
             }

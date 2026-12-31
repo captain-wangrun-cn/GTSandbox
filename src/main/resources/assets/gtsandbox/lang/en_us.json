@@ -309,6 +309,7 @@
   "gtsandbox.hud.select.target": "Target",
   "gtsandbox.hud.select.body_part": "Place on her body",
   "gtsandbox.hud.select.locked": "Locked",
+  "gtsandbox.hud.select.rotate": "Rotate (Shift: fine)",
   "gtsandbox.hud.select.cancel": "Cancel",
   "gtsandbox.hud.quick.title": "§b● Quick Action",
   "gtsandbox.hud.mode.goto": "Point & Walk",

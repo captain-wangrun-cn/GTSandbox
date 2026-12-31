@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.language.I18n;
@@ -97,6 +98,8 @@ public final class GiantessPointSelectController {
     private static final double PLACE_BASE_RANGE = 110.0D;
     private static final double PLACE_MAX_RANGE = 260.0D;
     private static final double SKY_FALLBACK_DIST = 80.0D;
+    private static final float ROTATE_STEP_DEG = 15.0F;
+    private static final float ROTATE_FINE_STEP_DEG = 5.0F;
     private static final Vec3 UP_AXIS = new Vec3(0.0D, 1.0D, 0.0D);
 
     private static boolean selecting = false;
@@ -104,6 +107,8 @@ public final class GiantessPointSelectController {
     private static UUID targetUuid = null;
     private static SelectMode selectMode = SelectMode.GOTO;
     private static boolean requireLeftRelease = false;
+    private static boolean hasCustomYaw = false;
+    private static float customYawDeg = 0.0F;
     @Nullable
     private static Vec3 previewTarget = null;
     @Nullable
@@ -131,6 +136,14 @@ public final class GiantessPointSelectController {
         return selecting ? selectMode.getDirectedAttackMode() : GiantessDirectedAttackController.MODE_NONE;
     }
 
+    public static boolean hasCustomAttackYaw() {
+        return selecting && selectMode.isDirectedAttack() && hasCustomYaw;
+    }
+
+    public static float getCustomAttackYawDeg() {
+        return customYawDeg;
+    }
+
     /**
      * 进入选点模式（由主面板点击「走到 / 奔袭 / 重踏 / 连踩 / 掌拍」触发）。
      */
@@ -139,6 +152,8 @@ public final class GiantessPointSelectController {
         targetUuid = giantessUuid;
         selectMode = mode;
         requireLeftRelease = true;
+        hasCustomYaw = false;
+        customYawDeg = 0.0F;
         previewTarget = null;
         previewTargetEntity = null;
         previewIsBodyPart = false;
@@ -157,6 +172,8 @@ public final class GiantessPointSelectController {
         targetUuid = null;
         selectMode = SelectMode.GOTO;
         requireLeftRelease = false;
+        hasCustomYaw = false;
+        customYawDeg = 0.0F;
         previewTarget = null;
         previewTargetEntity = null;
         previewIsBodyPart = false;
@@ -231,7 +248,9 @@ public final class GiantessPointSelectController {
                         previewTarget.x,
                         previewTarget.y,
                         previewTarget.z,
-                        entityId
+                        entityId,
+                        selectMode.isDirectedAttack() && hasCustomYaw,
+                        customYawDeg
                 ));
                 mc.player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.65F,
                         selectMode == SelectMode.GOTO ? 1.0F : 1.2F);
@@ -246,6 +265,48 @@ public final class GiantessPointSelectController {
             cancelSelection();
             mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.6F, 0.75F);
         }
+    }
+
+    /**
+     * 定点踩踏/连踩/掌拍选点期间，使用鼠标滚轮旋转预览与实际落脚/掌拍方向（Shift 精细微调）。
+     */
+    @SubscribeEvent
+    public static void onMouseScroll(InputEvent.MouseScrollingEvent event) {
+        if (!selecting || !selectMode.isDirectedAttack()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null || mc.screen != null) {
+            return;
+        }
+        double scrollDelta = event.getScrollDelta();
+        if (Math.abs(scrollDelta) < 1.0E-4D) {
+            return;
+        }
+        event.setCanceled(true);
+        if (!hasCustomYaw) {
+            GiantessDummyEntity bound = findClientGiantess(mc, targetUuid);
+            Vec3 targetPos = previewTarget != null ? previewTarget : mc.player.position();
+            customYawDeg = computeApproachYaw(bound, targetPos, mc.player.getYRot());
+            hasCustomYaw = true;
+        }
+        float stepDeg = Screen.hasShiftDown() ? ROTATE_FINE_STEP_DEG : ROTATE_STEP_DEG;
+        float deltaDeg = (scrollDelta > 0.0D ? 1.0F : -1.0F) * stepDeg;
+        customYawDeg = Mth.wrapDegrees(customYawDeg + deltaDeg);
+        mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.25F,
+                scrollDelta > 0.0D ? 1.45F : 1.25F);
+    }
+
+    private static float computeApproachYaw(@Nullable GiantessDummyEntity giantess, Vec3 targetPos, float fallbackYaw) {
+        if (giantess == null) {
+            return fallbackYaw;
+        }
+        double dx = targetPos.x - giantess.getX();
+        double dz = targetPos.z - giantess.getZ();
+        if (dx * dx + dz * dz < 0.04D) {
+            return giantess.yBodyRot;
+        }
+        return (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
     }
 
     @SubscribeEvent
@@ -643,6 +704,11 @@ public final class GiantessPointSelectController {
             rows.add(new KeyHintRow(
                     attackKey,
                     SilverKeyIcons.text(confirmText, ChatFormatting.WHITE)));
+            if (selectMode.isDirectedAttack()) {
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.mouseScroll(),
+                        SilverKeyIcons.translatable("gtsandbox.hud.select.rotate", ChatFormatting.WHITE)));
+            }
             rows.add(new KeyHintRow(
                     SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),
                     SilverKeyIcons.translatable("gtsandbox.hud.select.cancel", ChatFormatting.GRAY)));

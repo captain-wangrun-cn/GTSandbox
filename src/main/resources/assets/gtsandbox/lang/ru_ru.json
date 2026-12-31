@@ -309,6 +309,7 @@
   "gtsandbox.hud.select.target": "Цель",
   "gtsandbox.hud.select.body_part": "На её тело",
   "gtsandbox.hud.select.locked": "Захват",
+  "gtsandbox.hud.select.rotate": "Повернуть (Shift: точно)",
   "gtsandbox.hud.select.cancel": "Отмена",
   "gtsandbox.hud.quick.title": "§b● Быстрое действие",
   "gtsandbox.hud.mode.goto": "Идти к точке",

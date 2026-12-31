@@ -309,6 +309,7 @@
   "gtsandbox.hud.select.target": "対象",
   "gtsandbox.hud.select.body_part": "彼女の体に乗せる",
   "gtsandbox.hud.select.locked": "ロック",
+  "gtsandbox.hud.select.rotate": "向きを回転 (Shift: 微調整)",
   "gtsandbox.hud.select.cancel": "キャンセル",
   "gtsandbox.hud.quick.title": "§b● クイック操作",
   "gtsandbox.hud.mode.goto": "指差し移動",

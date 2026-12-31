@@ -89,7 +89,9 @@ public final class GiantessStompPreviewRenderer {
                 consumer = buffers.getBuffer(RenderType.debugQuads());
             }
 
-            float yawDeg = computeApproachYaw(giantess.position(), markerPos, giantess.yBodyRot);
+            float yawDeg = giantess.hasSyncedDirectedCustomYaw()
+                    ? giantess.getSyncedDirectedCustomYawDeg()
+                    : computeApproachYaw(giantess.position(), markerPos, giantess.yBodyRot);
             drawAttackMarker(consumer, mat4, cam, markerPos, tracked, giantess.getGiantessScale(),
                     yawDeg, mode, pulse, true, partialTick);
         }
@@ -106,9 +108,11 @@ public final class GiantessStompPreviewRenderer {
                         ? aim.targetEntity().getPosition(partialTick)
                         : aim.targetPos();
                 float scale = bound != null ? bound.getGiantessScale() : 10.0F;
-                float yawDeg = bound != null
-                        ? computeApproachYaw(bound.position(), previewPos, bound.yBodyRot)
-                        : mc.player.getYRot();
+                float yawDeg = GiantessPointSelectController.hasCustomAttackYaw()
+                        ? GiantessPointSelectController.getCustomAttackYawDeg()
+                        : (bound != null
+                                ? computeApproachYaw(bound.position(), previewPos, bound.yBodyRot)
+                                : mc.player.getYRot());
 
                 if (consumer == null) {
                     poseStack.pushPose();
@@ -218,6 +222,8 @@ public final class GiantessStompPreviewRenderer {
                     slamR * 0.48D, strokeW * 0.68D, 24, hiR, hiG, hiB, alphaBase * 0.92F);
             drawCrosshair(consumer, mat4, targetPos.x, ringY + 0.04D, targetPos.z,
                     Math.min(slamR * 0.75D, 4.5D), strokeW * 0.42D, hiR, hiG, hiB, alphaBase);
+            drawDirectionArrow(consumer, mat4, targetPos.x, ringY + 0.05D, targetPos.z,
+                    slamR * 1.15D, Math.max(0.45D, slamR * 0.28D), yawDeg, strokeW * 0.78D, hiR, hiG, hiB, alphaBase);
         } else {
             // 按真实脚掌比例绘制带足弓收腰的旋转脚印轮廓预览
             double halfW = Mth.clamp(scale * 0.115D, 0.40D, 36.0D);
@@ -231,6 +237,8 @@ public final class GiantessStompPreviewRenderer {
             }
             drawCrosshair(consumer, mat4, targetPos.x, ringY + 0.04D, targetPos.z,
                     Math.min(halfW * 0.85D, 2.8D), strokeW * 0.40D, hiR, hiG, hiB, alphaBase);
+            drawDirectionArrow(consumer, mat4, targetPos.x, ringY + 0.05D, targetPos.z,
+                    halfL * 1.12D, Math.max(0.38D, halfW * 0.52D), yawDeg, strokeW * 0.75D, hiR, hiG, hiB, alphaBase);
         }
 
         // 活跃指令或实体锁定时绘制醒目垂直红光柱
@@ -330,6 +338,72 @@ public final class GiantessStompPreviewRenderer {
             consumer.vertex(mat4, (float) ox1, y, (float) oz1).color(r, g, b, a).endVertex();
             consumer.vertex(mat4, (float) ix1, y, (float) iz1).color(r, g, b, a).endVertex();
         }
+    }
+
+    /**
+     * 在脚印/掌拍预览轮廓正前方绘制简洁 V 形方向箭头，直观展示滚轮旋转后的朝向。
+     */
+    private static void drawDirectionArrow(
+            VertexConsumer consumer,
+            Matrix4f mat4,
+            double cx,
+            double cy,
+            double cz,
+            double forwardOffset,
+            double arrowSize,
+            float yawDeg,
+            double thickness,
+            float r,
+            float g,
+            float b,
+            float a
+    ) {
+        float yawRad = yawDeg * Mth.DEG_TO_RAD;
+        double fwdX = -Mth.sin(yawRad);
+        double fwdZ = Mth.cos(yawRad);
+        double leftX = Mth.cos(yawRad);
+        double leftZ = Mth.sin(yawRad);
+
+        double tipX = cx + fwdX * (forwardOffset + arrowSize * 0.85D);
+        double tipZ = cz + fwdZ * (forwardOffset + arrowSize * 0.85D);
+        double baseCenterX = cx + fwdX * forwardOffset;
+        double baseCenterZ = cz + fwdZ * forwardOffset;
+        double leftWingX = baseCenterX + leftX * arrowSize;
+        double leftWingZ = baseCenterZ + leftZ * arrowSize;
+        double rightWingX = baseCenterX - leftX * arrowSize;
+        double rightWingZ = baseCenterZ - leftZ * arrowSize;
+
+        drawFlatSegment(consumer, mat4, leftWingX, leftWingZ, tipX, tipZ, cy, thickness, r, g, b, a);
+        drawFlatSegment(consumer, mat4, rightWingX, rightWingZ, tipX, tipZ, cy, thickness, r, g, b, a);
+    }
+
+    private static void drawFlatSegment(
+            VertexConsumer consumer,
+            Matrix4f mat4,
+            double x0,
+            double z0,
+            double x1,
+            double z1,
+            double y,
+            double thickness,
+            float r,
+            float g,
+            float b,
+            float a
+    ) {
+        double dx = x1 - x0;
+        double dz = z1 - z0;
+        double len = Math.hypot(dx, dz);
+        if (len < 1.0E-4D) {
+            return;
+        }
+        double nx = (-dz / len) * (thickness * 0.5D);
+        double nz = (dx / len) * (thickness * 0.5D);
+        float yf = (float) y;
+        consumer.vertex(mat4, (float) (x0 - nx), yf, (float) (z0 - nz)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (x1 - nx), yf, (float) (z1 - nz)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (x1 + nx), yf, (float) (z1 + nz)).color(r, g, b, a).endVertex();
+        consumer.vertex(mat4, (float) (x0 + nx), yf, (float) (z0 + nz)).color(r, g, b, a).endVertex();
     }
 
     private static void drawHorizontalRing(

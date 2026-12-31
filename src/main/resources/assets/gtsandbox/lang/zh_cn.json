@@ -309,6 +309,7 @@
   "gtsandbox.hud.select.target": "目标",
   "gtsandbox.hud.select.body_part": "放到她的身体位置",
   "gtsandbox.hud.select.locked": "锁定",
+  "gtsandbox.hud.select.rotate": "旋转方向 (Shift 微调)",
   "gtsandbox.hud.select.cancel": "取消选择",
   "gtsandbox.hud.quick.title": "§b● 快捷操作",
   "gtsandbox.hud.mode.goto": "指哪走哪 (Goto)",

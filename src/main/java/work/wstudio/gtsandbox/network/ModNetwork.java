@@ -1251,7 +1251,9 @@ public final class ModNetwork {
             double x,
             double y,
             double z,
-            int targetEntityId
+            int targetEntityId,
+            boolean hasCustomYaw,
+            float customYawDeg
     ) {
         public static final int MODE_GOTO = 0;
         public static final int MODE_RUSH = 1;
@@ -1266,6 +1268,8 @@ public final class ModNetwork {
             buf.writeDouble(msg.y);
             buf.writeDouble(msg.z);
             buf.writeVarInt(msg.targetEntityId);
+            buf.writeBoolean(msg.hasCustomYaw);
+            buf.writeFloat(msg.customYawDeg);
         }
 
         public static C2SPointCommandPacket decode(FriendlyByteBuf buf) {
@@ -1275,7 +1279,9 @@ public final class ModNetwork {
                     buf.readDouble(),
                     buf.readDouble(),
                     buf.readDouble(),
-                    buf.readVarInt()
+                    buf.readVarInt(),
+                    buf.readBoolean(),
+                    buf.readFloat()
             );
         }
 
@@ -1348,7 +1354,9 @@ public final class ModNetwork {
                         };
                         Entity tracked = resolveValidAttackEntity(level, msg.targetEntityId, player, target);
                         Vec3 attackPos = tracked != null ? tracked.position() : dest;
-                        target.startDirectedAttack(attackMode, attackPos, tracked);
+                        boolean useCustomYaw = msg.hasCustomYaw && Float.isFinite(msg.customYawDeg);
+                        float yawDeg = useCustomYaw ? Mth.wrapDegrees(msg.customYawDeg) : 0.0F;
+                        target.startDirectedAttack(attackMode, attackPos, tracked, useCustomYaw, yawDeg);
                     }
                     default -> {
                     }

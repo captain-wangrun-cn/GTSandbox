@@ -309,6 +309,7 @@
   "gtsandbox.hud.select.target": "Objetivo",
   "gtsandbox.hud.select.body_part": "Colocar en su cuerpo",
   "gtsandbox.hud.select.locked": "Fijado",
+  "gtsandbox.hud.select.rotate": "Rotar dirección (Shift: fino)",
   "gtsandbox.hud.select.cancel": "Cancelar",
   "gtsandbox.hud.quick.title": "§b● Acción rápida",
   "gtsandbox.hud.mode.goto": "Ir al punto",
