@@ -5,14 +5,12 @@ import net.minecraftforge.common.MinecraftForge;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
-import work.wstudio.gtsandbox.addon.AddonFileLocator;
 import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueSet;
 import work.wstudio.gtsandbox.api.model.AddonModelDefinition;
 import work.wstudio.gtsandbox.api.sound.GiantessSoundSet;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -26,8 +24,8 @@ import java.util.Set;
  * GTSandbox 扩展包统一注册中心（双端安全）：
  * <ul>
  *   <li>启动时通过 {@code MinecraftForge.EVENT_BUS} 派发注册事件收集本机已安装的附属 Mod；</li>
- *   <li>联机模式下严格模仿 YSM「服务器权威」策略：仅激活服务端清单中包含的扩展包，
- *       客户端独有的扩展包不会在联机世界中暴露或生效；</li>
+ *   <li>联机模式下严格遵循「服务器权威」策略：服务端会校验客户端扩展包，缺失或版本不符直接拒绝进入；
+ *       客户端独有的扩展包不会在联机世界中激活；</li>
  *   <li>单机或尚未收到服务器清单时（{@code serverActiveAddonIds == null}），激活本机全部扩展包。</li>
  * </ul>
  */
@@ -36,25 +34,14 @@ public final class GtsandboxAddonRegistry {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final GtsandboxAddonRegistry INSTANCE = new GtsandboxAddonRegistry();
 
-    /** 本机已注册扩展包的完整档案（含本地 JAR 路径与哈希）。 */
-    public record LocalAddonRecord(
-            GtsandboxAddonMeta meta,
-            AddonFileLocator.LocatedJar jarInfo
-    ) {
+    /** 本机已注册扩展包档案。 */
+    public record LocalAddonRecord(GtsandboxAddonMeta meta) {
         public AddonManifestEntry toManifestEntry() {
             return new AddonManifestEntry(
                     this.meta.addonId(),
                     this.meta.displayName(),
-                    this.meta.version(),
-                    this.jarInfo.fileName(),
-                    this.jarInfo.fileSizeBytes(),
-                    this.jarInfo.sha256()
+                    this.meta.version()
             );
-        }
-
-        @Nullable
-        public Path jarPath() {
-            return this.jarInfo.path();
         }
     }
 
@@ -117,10 +104,8 @@ public final class GtsandboxAddonRegistry {
                 meta.description(),
                 meta.apiVersion()
         );
-        AddonFileLocator.LocatedJar jarInfo = AddonFileLocator.locateForAddon(normalizedId);
-        this.localAddons.put(normalizedId, new LocalAddonRecord(cleanMeta, jarInfo));
-        LOGGER.info("[GTSandbox][Addon] 已注册扩展包: {} v{} (可自动同步={})",
-                normalizedId, cleanMeta.version(), jarInfo.isDownloadable());
+        this.localAddons.put(normalizedId, new LocalAddonRecord(cleanMeta));
+        LOGGER.info("[GTSandbox][Addon] 已注册扩展包: {} v{}", normalizedId, cleanMeta.version());
     }
 
     void registerModel(AddonModelDefinition definition) {

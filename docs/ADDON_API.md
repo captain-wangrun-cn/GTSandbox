@@ -1,6 +1,6 @@
 # GTSandbox 扩展包（Addon API）开发文档
 
-本文档面向希望为 **GTSandbox** 制作角色、音效与台词扩展包的开发者，覆盖工程配置、双端事件 API、客户端渲染绑定、骨骼映射与 OBB 自动对齐、服务器权威校验与自动下载同步机制。
+本文档面向希望为 **GTSandbox** 制作角色、音效与台词扩展包的开发者，覆盖工程配置、双端事件 API、客户端渲染绑定、骨骼映射与 OBB 自动对齐、以及联机服务器权威校验机制。
 
 - **适用版本**：Minecraft `1.20.1` / Forge `47.4.32`（`[47,)`） / Java `17` / Official Mojang Mappings
 - **前置依赖**：`gtsandbox`（`1.0-SNAPSHOT`）+ `geckolib`（`[4.4,)`）
@@ -13,7 +13,7 @@
 
 GTSandbox 扩展包以 **标准 Forge 附属 Mod（`.jar` 放于 `mods/` 目录）** 为载体，天然享有 Forge 的依赖排序、资源包挂载、`sounds.json` 与多语言 `lang/*.json` 合并能力。
 
-### 1.1 服务器权威与自动同步流程
+### 1.1 服务器权威校验流程
 
 ```mermaid
 sequenceDiagram
@@ -21,34 +21,23 @@ sequenceDiagram
     participant C as 客户端 (GTSandbox)
     Note over S,C: 启动阶段：双方通过 MinecraftForge.EVENT_BUS 注册各自本地扩展包
     C->>S: 玩家登录加入服务器
-    S->>C: S2CAddonManifestPacket (服务端清单 + allowAddonDownload)
+    S->>C: S2CAddonManifestPacket (服务端清单)
     Note over C: 立即禁用仅本机存在的扩展包，只激活双方共有集合
     C->>S: C2SAddonManifestAckPacket (缺失 / 版本不符 / 仅客户端)
-    alt 存在缺失或版本不符且允许下载
-        C->>C: 聊天栏提示差异与 [点击同步下载] 按钮
-        C->>S: 玩家执行 /gtaddons sync -> C2SRequestAddonSyncPacket
-        S->>C: S2CAddonDownloadStartPacket (元数据 + 总块数)
-        loop 每 tick 最多 4 块，每块 24KB
-            S->>C: S2CAddonDownloadChunkPacket
-        end
-        S->>C: S2CAddonDownloadFinishPacket
-        Note over C: 校验字节数与 SHA-256 后写入 mods/（被锁定则暂存 gtsandbox_addon_updates/）
-        Note over C: 提示玩家重启客户端生效
+    alt 存在缺失或版本不符
+        S--xC: 直接提示差异列表并拒绝进入服务器（提示安装对应 .jar 到 mods/）
+    else 仅存在客户端独有扩展包
+        C->>C: 聊天栏提示已按服务器权威规则禁用
     end
 ```
 
 ### 1.2 核心规则
 
 1. **单机 / 本地模式**：未收到服务端清单过滤时，激活本机已注册的全部扩展包。
-2. **联机模式（模仿 YSM 服务器权威）**：
-   - 客户端只激活**服务端清单中也存在**的扩展包；仅本机安装的扩展包在联机世界中自动禁用。
-   - 若实体的 `modelId` 所属扩展包未在客户端安装，渲染层会自动回退至内置模型，不会崩溃或隐形。
-3. **安全性保障**：
-   - 必须由玩家显式执行 `/gtaddons sync`（或点击聊天按钮）才会发起下载，不会静默写入 `mods/`。
-   - 文件名经 `AddonFileLocator.sanitizeJarFileName` 清洗，严格阻止路径穿越。
-   - 下载完成严格校验文件字节数与 **SHA-256**，不匹配立即丢弃临时文件。
-   - 若旧版 `.jar` 在 Windows 下被 JVM 占用无法原地覆盖，新文件会自动暂存到 `<游戏目录>/gtsandbox_addon_updates/` 并给出绝对路径提示。
-4. **重启生效**：由于 Forge 附属 Mod `.jar` 包含 Java 类与注册表，下载完成后需**重启客户端**加载。
+2. **联机模式（服务器权威）**：
+   - 客户端缺失或版本不匹配服务端已注册的扩展包时，服务端**直接提示差异并拒绝进入服务器**，引导玩家将对应版本 `.jar` 放入 `mods/` 目录后重启客户端。
+   - 客户端额外安装了服务端没有的扩展包时，允许进入，但这些仅本机存在的扩展包会在联机世界中自动禁用。
+   - 不提供运行时自动下载/热加载 `.jar`，避免安全风险与类加载污染。
 
 ---
 
@@ -90,7 +79,7 @@ ordering = "AFTER"
 side = "BOTH"
 ```
 
-> 建议将 `gtsandbox` 的 `ordering` 设为 `AFTER`，并保证扩展包的 `modId` 与注册 `GtsandboxAddonMeta` 时传入的 `addonId` 保持一致（`AddonFileLocator` 会用该 ID 通过 `ModList` 定位 `.jar` 以计算 SHA-256 和支持自动同步）。
+> 建议将 `gtsandbox` 的 `ordering` 设为 `AFTER`，并保证扩展包的 `modId` 与注册 `GtsandboxAddonMeta` 时传入的 `addonId` 保持一致。
 
 ### 2.2 `build.gradle` 开发依赖
 
@@ -158,6 +147,8 @@ src/main/
 3. `GtsandboxAddonEvents.RegisterDialogueSetsEvent`
 4. `GtsandboxAddonEvents.RegisterModelsEvent`
 
+此外，主模组还会在服务端运行时派发踩踏命中事件 `GtsandboxAddonEvents.StompEntityEvent`（详见 3.5 节），供音效、血迹、击杀特效类扩展包挂载自定义反馈。
+
 ### 3.1 注册扩展包元信息（`RegisterAddonsEvent`）
 
 ```java
@@ -172,8 +163,7 @@ event.register(new GtsandboxAddonMeta(
 ```
 
 - 构造函数自动填入 `apiVersion = GtsandboxAddonMeta.CURRENT_API_VERSION`（当前为 `1`）。
-- 注册后系统会自动尝试通过 `ModList.get().getModContainerById(addonId)` 定位 `.jar` 文件并计算 SHA-256。
-- 开发环境下若模组以目录形式加载，`fileSizeBytes` 为 `0`、`sha256` 为空，仅做版本校验，不会触发分发下载。
+- 联机校验以 `addonId` 与 `version` 为准；请确保每次发布内容或接口变更时递增 `version`。
 
 ### 3.2 注册音效集（`RegisterSoundSetsEvent`）
 
@@ -278,6 +268,41 @@ event.register(AddonModelDefinition.builder("my_addon", "alice")
         .rigSummary("16 骨双段 IK + 次级物理")
         .build());
 ```
+
+### 3.5 踩踏命中反馈事件（`StompEntityEvent`）
+
+当巨大娘踩踏或掌拍成功对存活实体造成伤害后，主模组会在**服务端**向 `MinecraftForge.EVENT_BUS` 派发 `GtsandboxAddonEvents.StompEntityEvent`，供血迹、击杀特效、专属压扁/碎裂音效等玩法扩展包监听：
+
+```java
+@Mod.EventBusSubscriber(modid = "my_addon")
+public final class MyStompHandler {
+
+    @SubscribeEvent
+    public static void onStompEntity(GtsandboxAddonEvents.StompEntityEvent event) {
+        ServerLevel level = event.getLevel();
+        LivingEntity target = event.getTarget();
+        boolean killed = event.isKilled();
+        GtsandboxAddonEvents.StompKind kind = event.getKind();
+        // 在 event.getImpactPos() / target.position() 处生成血迹贴花、粒子或播放自定义音效
+    }
+}
+```
+
+`StompEntityEvent` 主要字段说明：
+
+| 方法 | 说明 |
+| --- | --- |
+| `getLevel()` | 服务端世界 `ServerLevel` |
+| `getGiantess()` | 触发踩踏/掌拍的巨大娘实体 |
+| `getTarget()` | 被命中的生物实体 |
+| `getKind()` | 命中类型：`FOOTSTEP` / `HEAVY_LANDING` / `DIRECTED_STOMP` / `PALM_SLAM` |
+| `getImpactPos()` | 落脚或掌拍中心世界坐标 |
+| `getGiantessScale()` | 巨大娘当前体型缩放倍率 |
+| `getImpactRadius()` | 接触面等效半径 |
+| `getDamageDealt()` | 本次计算的冲击伤害值 |
+| `isKilled()` | 本次命中是否直接致死 |
+| `isInWater()` | 是否发生在水体中 |
+| `isStrideRun()` | 是否为奔跑/强击态 |
 
 ---
 
@@ -410,26 +435,15 @@ public static void onRegisterRenderers(GtsandboxClientAddonEvents.RegisterClient
 
 ---
 
-## 七、 指令与服务端配置
-
-### 7.1 客户端指令 `/gtaddons`
+## 七、 客户端指令 `/gtaddons`
 
 | 指令 | 作用 |
 | --- | --- |
 | `/gtaddons list` | 列出当前世界已激活的内置与扩展包模型（附 `[套用]` / `[诊断]`） |
-| `/gtaddons check` | 查看本机与服务器的扩展包差异详情 |
-| `/gtaddons sync` | 向服务器请求下载缺失/版本不符的扩展包（完成后校验 SHA-256） |
+| `/gtaddons check` | 查看当前扩展包加载与服务器校验状态 |
 | `/gtaddons reload` | 重新烘焙内置精模与扩展包模型资源（等同 `F3+T` 的模型阶段） |
 | `/gtaddons inspect <modelId>` | 输出该模型的骨骼映射、身高缩放与 3D OBB 对齐诊断报告 |
 | `/gtaddons mods` | 显示并点击复制本地 `mods/` 目录路径 |
-
-### 7.2 服务端配置（`config/gtsandbox-common.toml`）
-
-| 配置项 | 默认值 | 范围 | 说明 |
-| --- | --- | --- | --- |
-| `allowAddonDownload` | `true` | 布尔 | 是否允许客户端通过 `/gtaddons sync` 从服务端分块下载扩展包 `.jar` |
-| `maxAddonDownloadSizeMb` | `64` | `1 ~ 512` | 单个扩展包允许下发的最大体积（MB） |
-| `strictAddonMismatchKick` | `false` | 布尔 | 校验存在缺失或版本不符时是否强制断开客户端（默认仅提示警告） |
 
 ---
 
@@ -442,9 +456,7 @@ public static void onRegisterRenderers(GtsandboxClientAddonEvents.RegisterClient
 2. **模型大小不对或双脚悬空/陷地怎么办？**
    - 先运行 `/gtaddons inspect ext:<addonId>/<modelName>` 查看静态测量高度、视觉缩放与核心骨骼命中数。
    - 检查 `boneOverrides` 是否遗漏了腿部或脚掌骨骼，或通过 `AlignmentOverride` 微调 `yOffsetPx` / `scaleOverride`。
-3. **`/gtaddons sync` 提示“不是可分发的 JAR 文件”？**
-   - 服务端当前是在 IDE 开发环境（未打包 `.jar`）中运行。将扩展包构建为 `.jar` 放入服务端 `mods/` 后即可正常同步。
-4. **下载完成后提示写入 `gtsandbox_addon_updates/`？**
-   - 常见于 Windows 下旧版本 `.jar` 正被运行中的游戏进程锁定。关闭游戏后，将暂存目录中的新 `.jar` 替换进 `mods/` 并重启即可。
-5. **自定义音效没有远近衰减？**
+3. **进服被提示“扩展包不匹配”怎么办？**
+   - 对照断开界面列出的“缺失”与“版本不符”清单，将与服务端完全一致版本的扩展包 `.jar` 放入客户端 `mods/` 目录并重启客户端。
+4. **自定义音效没有远近衰减？**
    - Minecraft 的 3D 定位音效要求 `.ogg` 文件为**单声道（Mono）**，立体声文件会以全图无衰减方式播放。

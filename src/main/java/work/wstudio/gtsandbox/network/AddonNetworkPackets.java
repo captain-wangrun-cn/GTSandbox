@@ -18,20 +18,18 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * 扩展包双端权威校验与指令分块下载同步网络包集合（双端安全）。
+ * 扩展包双端权威校验网络包集合（双端安全）。
  */
 public final class AddonNetworkPackets {
 
     private static final int MAX_LIST_SIZE = 128;
     private static final int MAX_ID_LEN = 64;
-    private static final int MAX_ERROR_LEN = 192;
-    private static final int MAX_CHUNK_BYTES = 32 * 1024;
 
     private AddonNetworkPackets() {
     }
 
     /**
-     * 将扩展包相关网络包注册到统一 {@link SimpleChannel}。
+     * 将扩展包校验网络包注册到统一 {@link SimpleChannel}。
      */
     public static int registerAll(SimpleChannel channel, int startId) {
         int id = startId;
@@ -48,45 +46,16 @@ public final class AddonNetworkPackets {
                 C2SAddonManifestAckPacket::decode,
                 C2SAddonManifestAckPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
-
-        channel.registerMessage(id++,
-                C2SRequestAddonSyncPacket.class,
-                C2SRequestAddonSyncPacket::encode,
-                C2SRequestAddonSyncPacket::decode,
-                C2SRequestAddonSyncPacket::handle,
-                Optional.of(NetworkDirection.PLAY_TO_SERVER));
-
-        channel.registerMessage(id++,
-                S2CAddonDownloadStartPacket.class,
-                S2CAddonDownloadStartPacket::encode,
-                S2CAddonDownloadStartPacket::decode,
-                S2CAddonDownloadStartPacket::handle,
-                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
-
-        channel.registerMessage(id++,
-                S2CAddonDownloadChunkPacket.class,
-                S2CAddonDownloadChunkPacket::encode,
-                S2CAddonDownloadChunkPacket::decode,
-                S2CAddonDownloadChunkPacket::handle,
-                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
-
-        channel.registerMessage(id++,
-                S2CAddonDownloadFinishPacket.class,
-                S2CAddonDownloadFinishPacket::encode,
-                S2CAddonDownloadFinishPacket::decode,
-                S2CAddonDownloadFinishPacket::handle,
-                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         return id;
     }
 
-    public record S2CAddonManifestPacket(List<AddonManifestEntry> entries, boolean allowDownload) {
+    public record S2CAddonManifestPacket(List<AddonManifestEntry> entries) {
         public static void encode(S2CAddonManifestPacket msg, FriendlyByteBuf buf) {
             int count = Math.min(msg.entries.size(), MAX_LIST_SIZE);
             buf.writeVarInt(count);
             for (int i = 0; i < count; i++) {
                 msg.entries.get(i).write(buf);
             }
-            buf.writeBoolean(msg.allowDownload);
         }
 
         public static S2CAddonManifestPacket decode(FriendlyByteBuf buf) {
@@ -95,15 +64,13 @@ public final class AddonNetworkPackets {
             for (int i = 0; i < count; i++) {
                 list.add(AddonManifestEntry.read(buf));
             }
-            boolean allowDownload = buf.readBoolean();
-            return new S2CAddonManifestPacket(list, allowDownload);
+            return new S2CAddonManifestPacket(list);
         }
 
         public static void handle(S2CAddonManifestPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
             NetworkEvent.Context ctx = ctxSupplier.get();
             ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> ClientAddonSyncState.getInstance().handleServerManifest(
-                            msg.entries, msg.allowDownload)));
+                    () -> () -> ClientAddonSyncState.getInstance().handleServerManifest(msg.entries)));
             ctx.setPacketHandled(true);
         }
     }
@@ -136,93 +103,6 @@ public final class AddonNetworkPackets {
                             player, msg.missingIds, msg.versionMismatchIds, msg.clientOnlyIds);
                 }
             });
-            ctx.setPacketHandled(true);
-        }
-    }
-
-    public record C2SRequestAddonSyncPacket(List<String> addonIds) {
-        public static void encode(C2SRequestAddonSyncPacket msg, FriendlyByteBuf buf) {
-            writeStringList(buf, msg.addonIds);
-        }
-
-        public static C2SRequestAddonSyncPacket decode(FriendlyByteBuf buf) {
-            return new C2SRequestAddonSyncPacket(readStringList(buf));
-        }
-
-        public static void handle(C2SRequestAddonSyncPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
-            NetworkEvent.Context ctx = ctxSupplier.get();
-            ctx.enqueueWork(() -> {
-                ServerPlayer player = ctx.getSender();
-                if (player != null) {
-                    AddonSyncManager.enqueueDownloadRequests(player, msg.addonIds);
-                }
-            });
-            ctx.setPacketHandled(true);
-        }
-    }
-
-    public record S2CAddonDownloadStartPacket(AddonManifestEntry entry, int totalChunks) {
-        public static void encode(S2CAddonDownloadStartPacket msg, FriendlyByteBuf buf) {
-            msg.entry.write(buf);
-            buf.writeVarInt(Math.max(1, msg.totalChunks));
-        }
-
-        public static S2CAddonDownloadStartPacket decode(FriendlyByteBuf buf) {
-            return new S2CAddonDownloadStartPacket(AddonManifestEntry.read(buf), Math.max(1, buf.readVarInt()));
-        }
-
-        public static void handle(S2CAddonDownloadStartPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
-            NetworkEvent.Context ctx = ctxSupplier.get();
-            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> ClientAddonSyncState.getInstance().handleDownloadStart(
-                            msg.entry, msg.totalChunks)));
-            ctx.setPacketHandled(true);
-        }
-    }
-
-    public record S2CAddonDownloadChunkPacket(String addonId, int chunkIndex, byte[] data) {
-        public static void encode(S2CAddonDownloadChunkPacket msg, FriendlyByteBuf buf) {
-            buf.writeUtf(msg.addonId, MAX_ID_LEN);
-            buf.writeVarInt(msg.chunkIndex);
-            buf.writeByteArray(msg.data);
-        }
-
-        public static S2CAddonDownloadChunkPacket decode(FriendlyByteBuf buf) {
-            String addonId = buf.readUtf(MAX_ID_LEN);
-            int chunkIndex = buf.readVarInt();
-            byte[] data = buf.readByteArray(MAX_CHUNK_BYTES);
-            return new S2CAddonDownloadChunkPacket(addonId, chunkIndex, data);
-        }
-
-        public static void handle(S2CAddonDownloadChunkPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
-            NetworkEvent.Context ctx = ctxSupplier.get();
-            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> ClientAddonSyncState.getInstance().handleDownloadChunk(
-                            msg.addonId, msg.chunkIndex, msg.data)));
-            ctx.setPacketHandled(true);
-        }
-    }
-
-    public record S2CAddonDownloadFinishPacket(String addonId, boolean success, String errorMessage) {
-        public static void encode(S2CAddonDownloadFinishPacket msg, FriendlyByteBuf buf) {
-            buf.writeUtf(msg.addonId, MAX_ID_LEN);
-            buf.writeBoolean(msg.success);
-            buf.writeUtf(msg.errorMessage == null ? "" : msg.errorMessage, MAX_ERROR_LEN);
-        }
-
-        public static S2CAddonDownloadFinishPacket decode(FriendlyByteBuf buf) {
-            return new S2CAddonDownloadFinishPacket(
-                    buf.readUtf(MAX_ID_LEN),
-                    buf.readBoolean(),
-                    buf.readUtf(MAX_ERROR_LEN)
-            );
-        }
-
-        public static void handle(S2CAddonDownloadFinishPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
-            NetworkEvent.Context ctx = ctxSupplier.get();
-            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> ClientAddonSyncState.getInstance().handleDownloadFinish(
-                            msg.addonId, msg.success, msg.errorMessage)));
             ctx.setPacketHandled(true);
         }
     }

@@ -24,18 +24,15 @@ import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
-import work.wstudio.gtsandbox.network.AddonNetworkPackets;
-import work.wstudio.gtsandbox.network.ModNetwork;
 
 import java.nio.file.Path;
 import java.util.List;
 
 /**
- * 客户端扩展包管理、校验与自动同步指令（仅在物理客户端注册，单机与联机均可用）：
+ * 客户端扩展包管理与校验指令（仅在物理客户端注册，单机与联机均可用）：
  * <ul>
  *   <li>{@code /gtaddons list} — 列出当前世界已激活的全部内置与扩展包模型</li>
- *   <li>{@code /gtaddons check} — 查看本机与服务器扩展包差异（仅联机生效）</li>
- *   <li>{@code /gtaddons sync} — 向服务器发起缺失/版本不符扩展包的自动下载同步</li>
+ *   <li>{@code /gtaddons check} — 查看本机与服务器扩展包校验状态（仅联机生效）</li>
  *   <li>{@code /gtaddons reload} — 重新烘焙内置精模与扩展包模型资源</li>
  *   <li>{@code /gtaddons inspect <modelId>} — 查看模型骨骼映射与 32px OBB 对齐详情</li>
  *   <li>{@code /gtaddons mods} — 输出扩展包 {@code mods/} 目录路径</li>
@@ -54,7 +51,6 @@ public final class ClientModelCommands {
         dispatcher.register(Commands.literal("gtaddons")
                 .then(Commands.literal("list").executes(ctx -> executeList(ctx.getSource())))
                 .then(Commands.literal("check").executes(ctx -> executeCheck(ctx.getSource())))
-                .then(Commands.literal("sync").executes(ctx -> executeSync(ctx.getSource())))
                 .then(Commands.literal("reload").executes(ctx -> executeReload(ctx.getSource())))
                 .then(Commands.literal("mods").executes(ctx -> executeModsFolder(ctx.getSource())))
                 .then(Commands.literal("inspect")
@@ -177,40 +173,6 @@ public final class ClientModelCommands {
                     String.valueOf(diff.clientOnly().size())
             ), false);
         }
-        if (diff.hasActionableMismatch() && diff.serverAllowsDownload()) {
-            MutableComponent btn = Component.translatable("gtsandbox.command.addon.sync_btn")
-                    .withStyle(style -> style
-                            .withColor(ChatFormatting.GREEN)
-                            .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/gtaddons sync"))
-                            .withHoverEvent(new HoverEvent(
-                                    HoverEvent.Action.SHOW_TEXT,
-                                    Component.translatable("gtsandbox.command.addon.sync_btn_hover"))));
-            source.sendSuccess(() -> btn, false);
-        }
-        return 1;
-    }
-
-    private static int executeSync(CommandSourceStack source) {
-        GtsandboxAddonRegistry registry = GtsandboxAddonRegistry.getInstance();
-        if (!registry.isServerFiltered()) {
-            source.sendFailure(Component.translatable("gtsandbox.command.addon.sync_not_remote"));
-            return 0;
-        }
-        ClientAddonSyncState.DiffReport diff = ClientAddonSyncState.getInstance().getLastDiff();
-        if (!diff.hasActionableMismatch()) {
-            source.sendSuccess(() -> Component.translatable("gtsandbox.command.addon.sync_up_to_date"), false);
-            return 1;
-        }
-        if (!diff.serverAllowsDownload()) {
-            source.sendFailure(Component.translatable("gtsandbox.command.addon.download_disabled"));
-            return 0;
-        }
-        List<String> targets = diff.getSyncTargetIds();
-        ModNetwork.CHANNEL.sendToServer(new AddonNetworkPackets.C2SRequestAddonSyncPacket(targets));
-        source.sendSuccess(() -> Component.translatable(
-                "gtsandbox.command.addon.sync_requested",
-                String.valueOf(targets.size())
-        ), false);
         return 1;
     }
 
