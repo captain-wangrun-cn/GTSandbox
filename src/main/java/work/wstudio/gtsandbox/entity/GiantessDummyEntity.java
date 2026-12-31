@@ -89,6 +89,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final float DEFAULT_SCALE = 10.0F;
     public static final float MIN_SCALE = 1.5F;
     public static final float MAX_SCALE = ColossalTerrainSampler.MAX_COLOSSAL_SCALE;
+    private static final double MAX_VANILLA_HEALTH_CAP = 1024.0D; // MC 1.20.1 generic.max_health 原版上限
+    private static final double HEALTH_SCALE_FACTOR = 45.0D;      // 平方根血量曲线系数
 
     public static final float DEFAULT_FOOTSTEP_SOUND_SCALE = 1.0F;
     public static final float MIN_FOOTSTEP_SOUND_SCALE = 0.0F;
@@ -1023,10 +1025,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     /**
      * 判断当前是否应抑制主动转头盯人：
-     * 玩家站在头顶/肩上、正在攀爬她的身体，或已经贴近她脸部/头顶上方时，稳住头部避免近距剧烈甩头夹人进头部。
+     * 玩家站在头顶/肩上/脚背身体上、正在攀爬她的身体、贴近她脸部/头顶上方，
+     * 或紧贴她脚边正下方时，稳住头身避免近距剧烈甩头与原地转髋扫脚。
      */
     public boolean isHeadLookSuppressed() {
-        if (this.hasPlayerOnHead() || this.hasPlayerOnShoulder()) {
+        if (this.hasPlayerOnHead() || this.hasPlayerOnShoulder() || this.lastOccupancy.playerOnBody()) {
             return true;
         }
         if (!this.obbRig.isInitialized()) {
@@ -1041,6 +1044,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         OrientedBox headBox = this.findHeadObb();
         double headSafeRadSq = Math.pow(Math.max(1.8D, scale * 0.34D), 2.0D);
+        // 脚下中心极近距盲区：玩家在脚边移动半步会导致 atan2 角度剧变并触发原地转髋扫脚
+        double underfootRadSq = Math.pow(Math.max(2.0D, scale * 0.32D), 2.0D);
+        double underfootMaxY = this.getY() + Math.max(2.5D, scale * 0.75D);
         for (Player p : players) {
             if (BodyClimbStateRegistry.isClimbing(p)) {
                 return true;
@@ -1051,6 +1057,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 if (dx * dx + dz * dz <= headSafeRadSq && p.getY() >= headBox.broadPhase.minY - 1.2D) {
                     return true;
                 }
+            }
+            double fdx = p.getX() - this.getX();
+            double fdz = p.getZ() - this.getZ();
+            if (fdx * fdx + fdz * fdz <= underfootRadSq && p.getY() <= underfootMaxY) {
+                return true;
             }
         }
         return false;
@@ -1087,6 +1098,38 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (followAttr != null) {
                 followAttr.setBaseValue(Math.min(4096.0D, Math.max(128.0D, scale * 8.0D)));
             }
+            this.updateMaxHealthForScale(scale);
+        }
+    }
+
+    /**
+     * 按体型缩放计算最大生命值（平方根曲线覆盖 1.5x~500x 全预设范围，且不突破原版 1024 上限）：
+     * 1.5x≈55、10x≈142、50x≈318、100x≈450、250x≈712、500x≈1006。
+     */
+    public static double calculateMaxHealthForScale(float scale) {
+        float clampedScale = Mth.clamp(scale, MIN_SCALE, MAX_SCALE);
+        double scaledHealth = Math.round(Math.sqrt(clampedScale) * HEALTH_SCALE_FACTOR);
+        return Mth.clamp(scaledHealth, 20.0D, MAX_VANILLA_HEALTH_CAP);
+    }
+
+    private void updateMaxHealthForScale(float scale) {
+        AttributeInstance healthAttr = this.getAttribute(Attributes.MAX_HEALTH);
+        if (healthAttr == null) {
+            return;
+        }
+        double oldMaxHealth = healthAttr.getValue();
+        double targetMaxHealth = calculateMaxHealthForScale(scale);
+        if (Math.abs(healthAttr.getBaseValue() - targetMaxHealth) < 1.0E-3D) {
+            return;
+        }
+        float currentHealth = this.getHealth();
+        healthAttr.setBaseValue(targetMaxHealth);
+        if (oldMaxHealth > 0.0D && currentHealth > 0.0F) {
+            // 按比例同步当前生命值，避免放大变残血或缩小时血量溢出
+            float healthRatio = Mth.clamp((float) (currentHealth / oldMaxHealth), 0.0F, 1.0F);
+            this.setHealth(Math.max(1.0F, (float) (targetMaxHealth * healthRatio)));
+        } else if (currentHealth > targetMaxHealth) {
+            this.setHealth((float) targetMaxHealth);
         }
     }
 
@@ -1124,9 +1167,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     protected void doPush(Entity entity) {
     }
 
+    @Override
+    public void push(Entity entity) {
+    }
+
+    @Override
+    public void push(double x, double y, double z) {
+    }
+
     public static AttributeSupplier.Builder createAttributes() {
         return PathfinderMob.createMobAttributes()
-                .add(Attributes.MAX_HEALTH, 500.0D)
+                .add(Attributes.MAX_HEALTH, calculateMaxHealthForScale(DEFAULT_SCALE))
                 .add(Attributes.MOVEMENT_SPEED, 0.30D)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D)
                 .add(Attributes.FOLLOW_RANGE, 256.0D);
@@ -2968,6 +3019,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return this.desiredMoveBodyYaw;
         }
         float curBody = this.rotInertiaInitialized ? this.jBodyYaw.value : this.yBodyRot;
+        if (this.isHeadLookSuppressed()) {
+            return curBody;
+        }
         float headLead = Mth.wrapDegrees(this.yHeadRot - curBody);
         if (Math.abs(headLead) > 42.0F) {
             return Mth.wrapDegrees(this.yHeadRot - Math.signum(headLead) * 24.0F);

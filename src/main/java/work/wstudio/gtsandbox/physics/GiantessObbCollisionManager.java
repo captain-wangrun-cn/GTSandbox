@@ -405,12 +405,12 @@ public final class GiantessObbCollisionManager {
                         if (onHoldingPlatform && rig.isLowerArmBox(obb)) {
                             continue;
                         }
-                        // 若实体在本次移动前就已被旋转部件（如转头）吞入深处，且本帧正在朝外/朝上挣脱，则放行逃逸绝不死锁！
+                        // 若实体在本次移动前就已被旋转部件（如转头/脚掌）挤入，且本帧正在朝外/朝上挣脱，则放行逃逸绝不死锁！
                         OrientedBox.SatContact startPen = obb.intersectAABB(startBox);
-                        if (startPen != null && startPen.depth() > 0.16D) {
+                        if (startPen != null && startPen.depth() > 0.02D) {
                             boolean escapingUp = (obb.region == OrientedBox.BodyRegion.HEAD
                                     || obb.region == OrientedBox.BodyRegion.SHOULDER) && resolvedMove.y > 0.02D;
-                            boolean escapingOut = resolvedMove.dot(startPen.normal()) > 0.02D;
+                            boolean escapingOut = resolvedMove.dot(startPen.normal()) > 0.01D;
                             if (escapingUp || escapingOut) {
                                 continue;
                             }
@@ -907,8 +907,28 @@ public final class GiantessObbCollisionManager {
                 }
 
                 AABB targetBox = eBox.move(push);
+                Vec3 appliedPush = null;
                 if (level.noCollision(entity, targetBox)) {
-                    entity.setPos(entity.getX() + push.x, entity.getY() + push.y, entity.getZ() + push.z);
+                    appliedPush = push;
+                } else if (push.y < 0.0D) {
+                    // 脚掌贴地时若 SAT 推出方向含向下分量会被地面挡死，改为纯水平推出脱困
+                    double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+                    if (horizLen > 1.0E-4D) {
+                        double hDist = (contact.depth() / horizLen) + 0.04D;
+                        Vec3 hPush = new Vec3(
+                                (contact.normal().x / horizLen) * hDist,
+                                0.0D,
+                                (contact.normal().z / horizLen) * hDist);
+                        if (level.noCollision(entity, eBox.move(hPush))) {
+                            appliedPush = hPush;
+                        }
+                    }
+                }
+                if (appliedPush != null) {
+                    entity.setPos(
+                            entity.getX() + appliedPush.x,
+                            entity.getY() + appliedPush.y,
+                            entity.getZ() + appliedPush.z);
                     eBox = entity.getBoundingBox();
                     ejectedAny = true;
                 }
