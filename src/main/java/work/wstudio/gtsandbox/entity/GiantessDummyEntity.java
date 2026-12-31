@@ -52,6 +52,10 @@ import software.bernie.geckolib.core.animation.AnimationController;
 import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
+import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueDispatcher;
+import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueTrigger;
+import work.wstudio.gtsandbox.api.sound.GiantessSoundResolver;
+import work.wstudio.gtsandbox.api.sound.GiantessSoundSlot;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.item.GiantessSpawnEggItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
@@ -1387,6 +1391,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (alreadyFollowingThisPlayer) {
             this.clearFollowTarget();
             GiantessRegistrySavedData.recordIfServer(this);
+            GiantessDialogueDispatcher.tryTrigger(
+                    this, this.getModelPreset(), player, GiantessDialogueTrigger.FOLLOW_STOP);
             return false;
         }
         if (this.getPosture() != POSTURE_STANDING) {
@@ -1399,6 +1405,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.followPlayerName = player.getGameProfile().getName();
         this.syncFollowingData();
         GiantessRegistrySavedData.recordIfServer(this);
+        GiantessDialogueDispatcher.tryTrigger(
+                this, this.getModelPreset(), player, GiantessDialogueTrigger.FOLLOW_START);
         return true;
     }
 
@@ -1814,6 +1822,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 ? this.rightGrabAnchorWorld
                 : GiantessKinematics.modelPxToWorld(this, -5.5D, 12.0D, 0.0D);
         this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
+        GiantessDialogueDispatcher.tryTrigger(
+                this, this.getModelPreset(), target, GiantessDialogueTrigger.GRAB_HOLD);
     }
 
     /**
@@ -2181,8 +2191,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         Entity active = this.getGrabbedEntity();
         if (active != null && active.isAlive() && (targetIfNotHeld == null || active == targetIfNotHeld)) {
             this.startPlaceOnBodyPart(active, "shoulder_l", Vec3.ZERO);
+            GiantessDialogueDispatcher.tryTrigger(
+                    this, this.getModelPreset(), active, GiantessDialogueTrigger.PLACE_SHOULDER);
         } else if (targetIfNotHeld != null && targetIfNotHeld.isAlive()) {
             this.startPlaceOnBodyPart(targetIfNotHeld, "shoulder_l", Vec3.ZERO);
+            GiantessDialogueDispatcher.tryTrigger(
+                    this, this.getModelPreset(), targetIfNotHeld, GiantessDialogueTrigger.PLACE_SHOULDER);
         }
     }
 
@@ -2205,6 +2219,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.setGrabSubPhase(0);
             this.entityData.set(DATA_GRAB_STATE, GRAB_PLACING);
             this.grabStateTicks = 0;
+            GiantessDialogueDispatcher.tryTrigger(
+                    this, this.getModelPreset(), this.getGrabbedEntity(), GiantessDialogueTrigger.PLACE_DOWN);
         }
     }
 
@@ -3378,8 +3394,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 0.55F;
         float pitch = Mth.clamp(0.84F - scale * 0.005F, 0.52F, 0.84F);
-        serverLevel.playSound(null, handPos.x, handPos.y, handPos.z,
-                state.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume, pitch);
+        GiantessSoundResolver.play(
+                serverLevel, this.getModelPreset(), GiantessSoundSlot.CLIMB_HAND,
+                handPos.x, handPos.y, handPos.z, SoundSource.NEUTRAL,
+                state.getSoundType().getStepSound(), volume, pitch);
     }
 
     /**
@@ -3434,11 +3452,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 0.72F;
         float pitch = Mth.clamp(0.76F - scale * 0.005F, 0.50F, 0.78F);
-        serverLevel.playSound(null, this.getX(), this.getY(), this.getZ(),
-                groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume, pitch);
+        GiantessSoundResolver.play(
+                serverLevel, this.getModelPreset(), GiantessSoundSlot.POSTURE_SETTLE,
+                this.getX(), this.getY(), this.getZ(), SoundSource.NEUTRAL,
+                groundState.getSoundType().getStepSound(), volume, pitch);
         if (scale >= 10.0F) {
-            serverLevel.playSound(null, this.getX(), this.getY(), this.getZ(),
-                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume * 0.80F, pitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_SUB_BASS,
+                    this.getX(), this.getY(), this.getZ(), SoundSource.NEUTRAL,
+                    SoundEvents.RAVAGER_STEP, volume * 0.80F, pitch);
         }
     }
 
@@ -3475,13 +3497,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 1.45F;
         float pitch = Mth.clamp(0.68F - scale * 0.004F, 0.50F, 0.72F);
         if (isWater) {
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, volume, pitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.HEAVY_LANDING_WATER,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.GENERIC_SPLASH, volume, pitch);
         } else {
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume, pitch);
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, volume * 1.15F, 0.50F);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.HEAVY_LANDING_LAND,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.RAVAGER_STEP, volume, pitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_SUB_BASS,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.WARDEN_STEP, volume * 1.15F, 0.50F);
         }
     }
 
@@ -3846,19 +3874,27 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         if (isWater) {
             // 涉水重踏：厚重低音踩水 + 巨浪溅水声
-            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                    SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, baseVolume, lowPitch);
-            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, baseVolume * 0.90F, lowPitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_WATER,
+                    footPos.x, footPos.y, footPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.GENERIC_SPLASH, baseVolume, lowPitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_LAND,
+                    footPos.x, footPos.y, footPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.RAVAGER_STEP, baseVolume * 0.90F, lowPitch);
         } else {
             // 陆地重踏：劫掠兽重步主音 + 脚下材质步声 + 大体型/压迫大步跑叠加监守者低频重响
-            serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, baseVolume, lowPitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_LAND,
+                    footPos.x, footPos.y, footPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.RAVAGER_STEP, baseVolume, lowPitch);
             serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
                     groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, baseVolume * 0.85F, lowPitch);
             if (scale >= 12.0F || (strideRun && scale >= 6.0F)) {
-                serverLevel.playSound(null, footPos.x, footPos.y, footPos.z,
-                        SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, baseVolume * (strideRun ? 1.15F : 1.0F), 0.50F);
+                GiantessSoundResolver.play(
+                        serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_SUB_BASS,
+                        footPos.x, footPos.y, footPos.z, SoundSource.NEUTRAL,
+                        SoundEvents.WARDEN_STEP, baseVolume * (strideRun ? 1.15F : 1.0F), 0.50F);
             }
         }
     }
@@ -3905,19 +3941,30 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         float volume = (this.getFootstepHearingRadiusBlocks() / 16.0F) * 1.45F;
         float pitch = Mth.clamp(0.70F - scale * 0.0045F, 0.50F, 0.72F);
         if (isWater) {
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.GENERIC_SPLASH, SoundSource.NEUTRAL, volume, pitch);
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume, pitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.STOMP_IMPACT_WATER,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.GENERIC_SPLASH, volume, pitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.STOMP_IMPACT_LAND,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.RAVAGER_STEP, volume, pitch);
         } else {
             // 纯厚重踩踏音效：劫掠兽重步 + 脚下材质步声 + 监守者低频重响
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL, volume, pitch);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.STOMP_IMPACT_LAND,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.RAVAGER_STEP, volume, pitch);
             serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
                     groundState.getSoundType().getStepSound(), SoundSource.NEUTRAL, volume * 0.95F, pitch);
-            serverLevel.playSound(null, impactPos.x, impactPos.y, impactPos.z,
-                    SoundEvents.WARDEN_STEP, SoundSource.NEUTRAL, volume * 1.25F, 0.50F);
+            GiantessSoundResolver.play(
+                    serverLevel, this.getModelPreset(), GiantessSoundSlot.FOOTSTEP_SUB_BASS,
+                    impactPos.x, impactPos.y, impactPos.z, SoundSource.NEUTRAL,
+                    SoundEvents.WARDEN_STEP, volume * 1.25F, 0.50F);
         }
+        GiantessDialogueDispatcher.tryTrigger(
+                this, this.getModelPreset(), pose.impactTargetEntity(),
+                pose.impactIsPalm() ? GiantessDialogueTrigger.PALM_SLAM : GiantessDialogueTrigger.STOMP_ATTACK);
     }
 
     private void tickGrabSystemServer() {
@@ -4679,14 +4726,20 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
                         float sweepVol = Mth.clamp(scale * (isWindmillTier ? 0.24F : 0.16F), 1.0F, 8.0F);
                         float sweepPitch = Mth.clamp(0.82F - scale * 0.0022F, 0.45F, 0.85F);
-                        this.level().playSound(null, clearLaunchPos.x, clearLaunchPos.y, clearLaunchPos.z,
-                                SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.NEUTRAL, sweepVol, sweepPitch);
+                        GiantessSoundResolver.play(
+                                this.level(), this.getModelPreset(), GiantessSoundSlot.THROW_SWEEP,
+                                clearLaunchPos.x, clearLaunchPos.y, clearLaunchPos.z,
+                                SoundSource.NEUTRAL, SoundEvents.PLAYER_ATTACK_SWEEP, sweepVol, sweepPitch);
                         if (isWindmillTier) {
                             float boomPitch = Mth.clamp(0.72F - scale * 0.0025F, 0.42F, 0.72F);
-                            this.level().playSound(null, clearLaunchPos.x, clearLaunchPos.y, clearLaunchPos.z,
-                                    SoundEvents.ENDER_DRAGON_FLAP, SoundSource.NEUTRAL,
+                            GiantessSoundResolver.play(
+                                    this.level(), this.getModelPreset(), GiantessSoundSlot.THROW_WINDMILL_BOOM,
+                                    clearLaunchPos.x, clearLaunchPos.y, clearLaunchPos.z,
+                                    SoundSource.NEUTRAL, SoundEvents.ENDER_DRAGON_FLAP,
                                     Mth.clamp(scale * 0.22F, 1.5F, 8.0F), boomPitch);
                         }
+                        GiantessDialogueDispatcher.tryTrigger(
+                                this, this.getModelPreset(), grabbed, GiantessDialogueTrigger.THROW_LAUNCH);
                     }
                 }
             } else if (isWindmillTier) {
@@ -5443,6 +5496,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         GiantessObbCollisionManager.unregisterActiveGiantess(this);
         FootstepSafetyAvoidance.clearEntityModeOverride(this.getUUID());
+        GiantessDialogueDispatcher.forget(this.getUUID());
         if (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION) {
             GiantessRegistrySavedData.removeIfServer(this);
         } else {

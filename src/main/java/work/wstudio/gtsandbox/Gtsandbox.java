@@ -30,8 +30,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
 
-import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
-import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
+import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.item.GiantessSpawnEggItem;
@@ -130,8 +130,11 @@ public class Gtsandbox {
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
-        event.enqueueWork(ModNetwork::register);
-        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道已注册");
+        event.enqueueWork(() -> {
+            ModNetwork.register();
+            GtsandboxAddonRegistry.getInstance().bootstrap();
+        });
+        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道与扩展包系统已注册");
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
@@ -160,14 +163,14 @@ public class Gtsandbox {
 
         @SubscribeEvent
         public static void onClientSetup(FMLClientSetupEvent event) {
-            event.enqueueWork(ExternalModelPackLoader::ensureModelsDirectoryInitialized);
+            event.enqueueWork(() -> GiantessRenderRegistry.getInstance().dispatchClientRegistrationEvents());
             LOGGER.info("[GTSandbox] 客户端初始化完成");
             LOGGER.info("[GTSandbox] 当前玩家名 >> {}", Minecraft.getInstance().getUser().getName());
         }
 
         @SubscribeEvent
         public static void onRegisterClientReloadListeners(RegisterClientReloadListenersEvent event) {
-            event.registerReloadListener(ExternalModelRegistry.getInstance());
+            event.registerReloadListener(GiantessRenderRegistry.getInstance());
         }
 
         @SubscribeEvent

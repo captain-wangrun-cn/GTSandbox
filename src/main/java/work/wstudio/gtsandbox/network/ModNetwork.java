@@ -219,6 +219,8 @@ public final class ModNetwork {
                 C2SThrowDirectionPacket::decode,
                 C2SThrowDirectionPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
+
+        nextPacketId = AddonNetworkPackets.registerAll(CHANNEL, nextPacketId);
     }
 
     public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId,

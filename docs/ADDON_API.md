@@ -1,0 +1,450 @@
+# GTSandbox 扩展包（Addon API）开发文档
+
+本文档面向希望为 **GTSandbox** 制作角色、音效与台词扩展包的开发者，覆盖工程配置、双端事件 API、客户端渲染绑定、骨骼映射与 OBB 自动对齐、服务器权威校验与自动下载同步机制。
+
+- **适用版本**：Minecraft `1.20.1` / Forge `47.4.32`（`[47,)`） / Java `17` / Official Mojang Mappings
+- **前置依赖**：`gtsandbox`（`1.0-SNAPSHOT`）+ `geckolib`（`[4.4,)`）
+- **当前扩展 API 版本**：`GtsandboxAddonMeta.CURRENT_API_VERSION = 1`
+- **双端隔离原则**：`work.wstudio.gtsandbox.api.*` 双端安全；所有渲染与资源加载仅允许在 `Dist.CLIENT` 侧通过 `work.wstudio.gtsandbox.client.api.*` 注册。
+
+---
+
+## 一、 系统架构与运行规则
+
+GTSandbox 扩展包以 **标准 Forge 附属 Mod（`.jar` 放于 `mods/` 目录）** 为载体，天然享有 Forge 的依赖排序、资源包挂载、`sounds.json` 与多语言 `lang/*.json` 合并能力。
+
+### 1.1 服务器权威与自动同步流程
+
+```mermaid
+sequenceDiagram
+    participant S as 服务端 (GTSandbox)
+    participant C as 客户端 (GTSandbox)
+    Note over S,C: 启动阶段：双方通过 MinecraftForge.EVENT_BUS 注册各自本地扩展包
+    C->>S: 玩家登录加入服务器
+    S->>C: S2CAddonManifestPacket (服务端清单 + allowAddonDownload)
+    Note over C: 立即禁用仅本机存在的扩展包，只激活双方共有集合
+    C->>S: C2SAddonManifestAckPacket (缺失 / 版本不符 / 仅客户端)
+    alt 存在缺失或版本不符且允许下载
+        C->>C: 聊天栏提示差异与 [点击同步下载] 按钮
+        C->>S: 玩家执行 /gtaddons sync -> C2SRequestAddonSyncPacket
+        S->>C: S2CAddonDownloadStartPacket (元数据 + 总块数)
+        loop 每 tick 最多 4 块，每块 24KB
+            S->>C: S2CAddonDownloadChunkPacket
+        end
+        S->>C: S2CAddonDownloadFinishPacket
+        Note over C: 校验字节数与 SHA-256 后写入 mods/（被锁定则暂存 gtsandbox_addon_updates/）
+        Note over C: 提示玩家重启客户端生效
+    end
+```
+
+### 1.2 核心规则
+
+1. **单机 / 本地模式**：未收到服务端清单过滤时，激活本机已注册的全部扩展包。
+2. **联机模式（模仿 YSM 服务器权威）**：
+   - 客户端只激活**服务端清单中也存在**的扩展包；仅本机安装的扩展包在联机世界中自动禁用。
+   - 若实体的 `modelId` 所属扩展包未在客户端安装，渲染层会自动回退至内置模型，不会崩溃或隐形。
+3. **安全性保障**：
+   - 必须由玩家显式执行 `/gtaddons sync`（或点击聊天按钮）才会发起下载，不会静默写入 `mods/`。
+   - 文件名经 `AddonFileLocator.sanitizeJarFileName` 清洗，严格阻止路径穿越。
+   - 下载完成严格校验文件字节数与 **SHA-256**，不匹配立即丢弃临时文件。
+   - 若旧版 `.jar` 在 Windows 下被 JVM 占用无法原地覆盖，新文件会自动暂存到 `<游戏目录>/gtsandbox_addon_updates/` 并给出绝对路径提示。
+4. **重启生效**：由于 Forge 附属 Mod `.jar` 包含 Java 类与注册表，下载完成后需**重启客户端**加载。
+
+---
+
+## 二、 附属 Mod 工程配置
+
+### 2.1 `mods.toml` 依赖声明
+
+```toml
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "my_addon"
+version = "1.0.0"
+displayName = "示例角色扩展包"
+authors = "AuthorName"
+description = '''GTSandbox 示例扩展包：角色模型 + 音效 + 台词'''
+
+[[dependencies.my_addon]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.my_addon]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1,1.21)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.my_addon]]
+modId = "gtsandbox"
+mandatory = true
+versionRange = "[1.0,)"
+ordering = "AFTER"
+side = "BOTH"
+```
+
+> 建议将 `gtsandbox` 的 `ordering` 设为 `AFTER`，并保证扩展包的 `modId` 与注册 `GtsandboxAddonMeta` 时传入的 `addonId` 保持一致（`AddonFileLocator` 会用该 ID 通过 `ModList` 定位 `.jar` 以计算 SHA-256 和支持自动同步）。
+
+### 2.2 `build.gradle` 开发依赖
+
+在你的 ForgeGradle 1.20.1 工程中，将 GTSandbox 放入 `libs/` 或本地 Maven 引入：
+
+```groovy
+repositories {
+    flatDir {
+        dir 'libs'
+    }
+    maven {
+        name = 'GeckoLib'
+        url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
+        content {
+            includeGroupByRegex("software\\.bernie.*")
+            includeGroup("com.eliotlash.mclib")
+        }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:1.20.1-47.4.32"
+    implementation fg.deobf("software.bernie.geckolib:geckolib-forge-1.20.1:4.8.4")
+    implementation fg.deobf("work.wstudio:gtsandbox-1.20.1:1.0-SNAPSHOT")
+}
+```
+
+> 实际 artifact 名称请以你本地打包出的 `.jar` 文件名为准。
+
+### 2.3 推荐资源目录结构
+
+```text
+src/main/
+├── java/com/example/myaddon/
+│   ├── MyAddon.java                  # @Mod 入口，注册 SoundEvent 等
+│   ├── MyAddonEvents.java            # 双端注册（meta / sound / dialogue / model）
+│   └── client/
+│       └── MyAddonClientEvents.java  # 仅客户端渲染绑定（Dist.CLIENT）
+└── resources/
+    ├── META-INF/mods.toml
+    └── assets/my_addon/
+        ├── geo/
+        │   └── alice.geo.json        # Bedrock 1.8 ~ 1.21 几何模型
+        ├── animations/
+        │   └── alice.animation.json  # 可选 GeckoLib 动画
+        ├── textures/entity/
+        │   └── alice.png
+        ├── sounds/
+        │   ├── alice_step.ogg        # 单声道 .ogg，用于 3D 距离衰减
+        │   └── alice_grab.ogg
+        ├── sounds.json
+        └── lang/
+            ├── zh_cn.json
+            └── en_us.json
+```
+
+---
+
+## 三、 双端注册 API（`work.wstudio.gtsandbox.api.*`）
+
+所有注册事件均通过 `MinecraftForge.EVENT_BUS` 在主模组 `FMLCommonSetupEvent` 阶段按以下顺序派发：
+
+1. `GtsandboxAddonEvents.RegisterAddonsEvent`
+2. `GtsandboxAddonEvents.RegisterSoundSetsEvent`
+3. `GtsandboxAddonEvents.RegisterDialogueSetsEvent`
+4. `GtsandboxAddonEvents.RegisterModelsEvent`
+
+### 3.1 注册扩展包元信息（`RegisterAddonsEvent`）
+
+```java
+event.register(new GtsandboxAddonMeta(
+        "my_addon",                 // addonId：建议与 mods.toml 的 modId 完全一致
+        "示例角色扩展包",            // displayName
+        "1.0.0",                    // version：参与联机版本比对
+        "AuthorName",               // author
+        "MIT",                      // license
+        "包含爱丽丝角色模型、语音与台词" // description
+));
+```
+
+- 构造函数自动填入 `apiVersion = GtsandboxAddonMeta.CURRENT_API_VERSION`（当前为 `1`）。
+- 注册后系统会自动尝试通过 `ModList.get().getModContainerById(addonId)` 定位 `.jar` 文件并计算 SHA-256。
+- 开发环境下若模组以目录形式加载，`fileSizeBytes` 为 `0`、`sha256` 为空，仅做版本校验，不会触发分发下载。
+
+### 3.2 注册音效集（`RegisterSoundSetsEvent`）
+
+使用 `GiantessSoundSet.builder(addonId, name)`，最终生成的 `soundSetId` 为 `"<addonId>:<name>"`。
+
+```java
+event.register(GiantessSoundSet.builder("my_addon", "alice_voice")
+        // 完整参数：slot, soundEvent, volumeMultiplier, pitchMultiplier, keepFallbackLayer
+        .override(GiantessSoundSlot.FOOTSTEP_LAND, MySounds.ALICE_STEP.get(), 1.0F, 0.95F, true)
+        // 简写：默认音量/音高倍率 1.0，不叠加原版音层
+        .override(GiantessSoundSlot.CLIMB_PLAYER_CLOTH, MySounds.ALICE_CLOTH.get())
+        .build());
+```
+
+- `keepFallbackLayer = true` 时，会**同时**播放自定义音效与原版默认音层（适合保留重低音冲击感的同时叠加角色专属声响）。
+- 未覆盖的槽位会自动回退至原版默认音效。
+
+#### `GiantessSoundSlot` 完整槽位表
+
+| 槽位 | 默认回退音效 | 触发时机 |
+| --- | --- | --- |
+| `FOOTSTEP_LAND` | `SoundEvents.RAVAGER_STEP` | 陆地步行 / 奔跑主脚步音（涉水时也会作为辅助层） |
+| `FOOTSTEP_WATER` | `SoundEvents.GENERIC_SPLASH` | 涉水脚步主音 |
+| `FOOTSTEP_SUB_BASS` | `SoundEvents.WARDEN_STEP`（落座为 `RAVAGER_STEP`） | 大体型、压迫奔跑、落座、重坠与定向重击的低频震响层 |
+| `POSTURE_SETTLE` | 脚下方块步声 | 切换非站立姿态并落稳地面时 |
+| `HEAVY_LANDING_LAND` | `SoundEvents.RAVAGER_STEP` | 高空坠落陆地重击 |
+| `HEAVY_LANDING_WATER` | `SoundEvents.GENERIC_SPLASH` | 高空坠落水面重击 |
+| `STOMP_IMPACT_LAND` | `SoundEvents.RAVAGER_STEP` | 定点重踏 / 连续踩扁 / 掌拍陆地命中 |
+| `STOMP_IMPACT_WATER` | `SoundEvents.GENERIC_SPLASH` | 定点重踏 / 连续踩扁 / 掌拍水面命中 |
+| `CLIMB_HAND` | 手部支撑方块步声 | 巨大娘双手撑地攀爬脱困时 |
+| `THROW_SWEEP` | `SoundEvents.PLAYER_ATTACK_SWEEP` | 抛掷玩家脱手瞬间挥臂破风声 |
+| `THROW_WINDMILL_BOOM` | `SoundEvents.ENDER_DRAGON_FLAP` | 满力大风车抛掷音爆声 |
+| `CLIMB_PLAYER_CLOTH` | `SoundEvents.WOOL_STEP` | 玩家攀爬 `softClothStyle = true` 模型时的摩擦声 |
+| `CLIMB_PLAYER_LADDER` | `SoundEvents.LADDER_STEP` | 玩家攀爬 `softClothStyle = false` 模型时的攀爬声 |
+
+### 3.3 注册台词与语音集（`RegisterDialogueSetsEvent`）
+
+使用 `GiantessDialogueSet.builder(addonId, name)`，最终生成的 `dialogueSetId` 为 `"<addonId>:<name>"`。
+
+```java
+event.register(GiantessDialogueSet.builder("my_addon", "alice_dialogue")
+        .cooldownTicks(80) // 单个实体两次触发最小间隔（默认 60 ticks = 3 秒）
+        .addLine(
+                GiantessDialogueTrigger.GRAB_HOLD,
+                GiantessDialogueLine.translatable("dialogue.my_addon.grab_1", MySounds.ALICE_GRAB.get())
+        )
+        .addLine(
+                GiantessDialogueTrigger.GRAB_HOLD,
+                new GiantessDialogueLine(
+                        "dialogue.my_addon.grab_2", // 本地化键或纯文本
+                        true,                       // translatable
+                        null,                       // 可选语音 SoundEvent
+                        1.0F,                       // 语音音量
+                        1.0F,                       // 语音音高
+                        2,                          // 随机权重（必须 > 0）
+                        false                       // true=聊天栏，false=ActionBar
+                )
+        )
+        .build());
+```
+
+#### `GiantessDialogueTrigger` 枚举与当前接入状态
+
+| 触发时机 | 含义 | 当前主模组接入状态 |
+| --- | --- | --- |
+| `GRAB_HOLD` | 双手捧起玩家（及复用入口的单手抓起） | ✅ 已接入 |
+| `PLACE_DOWN` | 温柔放下玩家 | ✅ 已接入 |
+| `PLACE_SHOULDER` | 将玩家放到肩上 | ✅ 已接入 |
+| `THROW_LAUNCH` | 蓄力抛出瞬间 | ✅ 已接入 |
+| `STOMP_ATTACK` | 定点重踏 / 连续踩扁命中 | ✅ 已接入 |
+| `PALM_SLAM` | 俯身掌拍命中 | ✅ 已接入 |
+| `FOLLOW_START` | 开启跟随 | ✅ 已接入 |
+| `FOLLOW_STOP` | 停止跟随 | ✅ 已接入 |
+| `PICKUP_SINGLE` | 独立单手抓起时机 | ⏳ 预留枚举 |
+| `THROW_PREPARE` | 进入抛掷瞄准态 | ⏳ 预留枚举 |
+| `POSTURE_CHANGE` | 切换生活姿态 | ⏳ 预留枚举 |
+| `VISION_SPOTTED` | 真实头骨视锥发现玩家 | ⏳ 预留枚举 |
+| `VISION_LOST` | 真实头骨视锥丢失玩家 | ⏳ 预留枚举 |
+
+### 3.4 注册角色模型定义（`RegisterModelsEvent`）
+
+使用 `AddonModelDefinition.builder(addonId, modelName)`，最终生成的 `modelId` 为 `"ext:<addonId>/<modelName>"`（不可与内置 ID `dummy` / `anime` / `aileen_coat` / `aileen_nocoat` 冲突）。
+
+```java
+event.register(AddonModelDefinition.builder("my_addon", "alice")
+        .displayName("爱丽丝")
+        .author("AuthorName")
+        .license("MIT")
+        .description("示例扩展角色")
+        .softClothStyle(true) // true=布料攀爬声，false=硬质梯子声
+        .horizonPalette(new GiantessModelDescriptor.HorizonPalette(
+                0.20F, 0.22F, 0.30F, // 腿部 RGB (0~1)
+                0.85F, 0.88F, 0.96F, // 裙部 RGB
+                0.88F, 0.92F, 0.98F, // 躯干 RGB
+                0.95F, 0.86F, 0.80F, // 手臂 RGB
+                0.96F, 0.87F, 0.82F, // 头部 RGB
+                0.78F, 0.85F, 0.96F, // 发色 RGB
+                true                 // true=二次元剪影，false=方块白模剪影
+        ))
+        .soundSetId("my_addon:alice_voice")
+        .dialogueSetId("my_addon:alice_dialogue")
+        .rigSummary("16 骨双段 IK + 次级物理")
+        .build());
+```
+
+---
+
+## 四、 客户端渲染绑定（`work.wstudio.gtsandbox.client.api.*`）
+
+所有客户端注册类必须标注 `value = Dist.CLIENT`，严禁在双端类直接引用客户端类。
+
+### 4.1 简易模式：`RegisterClientModelSpecsEvent`（推荐）
+
+只需提供 `assets/<modid>/` 下的 `.geo.json`、`.png` 与可选 `.animation.json`，GTSandbox 会自动执行：
+- `BedrockGeoNormalizer` 几何与动画规范化（兼容 Bedrock `1.8 ~ 1.21`）
+- `SkeletonBoneMapper` 四级骨骼映射（自动识别单段/双段肢体、脚踝接地与次级物理骨）
+- `BoneCollisionBaker` 逐骨 3D OBB 烘焙与 `32px` 脚底贴地归一化，并自动回写模型目录
+
+```java
+@Mod.EventBusSubscriber(modid = "my_addon", value = Dist.CLIENT)
+public final class MyAddonClientEvents {
+
+    @SubscribeEvent
+    public static void onRegisterSpecs(GtsandboxClientAddonEvents.RegisterClientModelSpecsEvent event) {
+        Map<GiantessBoneSlot, String> boneOverrides = Map.of(
+                GiantessBoneSlot.HAIR_BACK, "LongHair",
+                GiantessBoneSlot.SKIRT_BACK, "SkirtBack"
+        );
+        SkeletonBoneMapper.AlignmentOverride alignment =
+                new SkeletonBoneMapper.AlignmentOverride(true, null, 0.0F, false);
+
+        event.register(new GtsandboxClientAddonEvents.ClientModelSpec(
+                "ext:my_addon/alice",
+                new ResourceLocation("my_addon", "geo/alice.geo.json"),
+                new ResourceLocation("my_addon", "textures/entity/alice.png"),
+                new ResourceLocation("my_addon", "animations/alice.animation.json"), // 可为 null
+                "animation.alice.idle", // 可选默认循环待机动画名，可为 null
+                boneOverrides,
+                alignment
+        ));
+    }
+}
+```
+
+`AlignmentOverride` 参数说明：
+
+| 参数 | 说明 |
+| --- | --- |
+| `autoNormalize` | 是否自动按静态测量身高归一化至标准 `32px` 基准 |
+| `scaleOverride` | 手动指定视觉缩放系数（`null` 表示自动计算） |
+| `yOffsetPx` | 额外垂直贴地偏移（单位：模型像素） |
+| `forwardFlip180` | 若模型导出时面朝反方向，设为 `true` 旋转 `180°` 纠正 |
+
+### 4.2 高级模式：`RegisterClientModelRenderersEvent`
+
+需要完全自定义 `BakedGeoModel`、程序化动画解析或动态纹理时，可实现 `GiantessRenderProvider` 接口并注册：
+
+```java
+@SubscribeEvent
+public static void onRegisterRenderers(GtsandboxClientAddonEvents.RegisterClientModelRenderersEvent event) {
+    event.register(new MyCustomRenderProvider());
+}
+```
+
+---
+
+## 五、 骨骼槽位参考（`GiantessBoneSlot`）
+
+自动映射器会先读取 `boneOverrides` 手动覆盖，再匹配内置多语言/TLM/YSM 别名词典与层级结构。推荐的规范骨骼名如下：
+
+### 核心骨架槽位（14 个）
+
+| 槽位枚举 | 规范名 | 说明 |
+| --- | --- | --- |
+| `ROOT` | `root` | 根节点（枢轴在脚底中心） |
+| `PELVIS` | `pelvis` | 骨盆（控制身体起伏与重心侧移） |
+| `TORSO` | `torso` | 躯干 |
+| `HEAD` | `head` | 头部（枢轴在颈部） |
+| `LEFT_ARM_UPPER` / `RIGHT_ARM_UPPER` | `left_arm_upper` / `right_arm_upper` | 左右上臂（肩部枢轴） |
+| `LEFT_ARM_LOWER` / `RIGHT_ARM_LOWER` | `left_arm_lower` / `right_arm_lower` | 左右前臂（肘部枢轴） |
+| `LEFT_GRAB_ANCHOR` / `RIGHT_GRAB_ANCHOR` | `left_grab_anchor` / `right_grab_anchor` | 左右掌心抓取锚点空组 |
+| `LEFT_LEG_UPPER` / `RIGHT_LEG_UPPER` | `left_leg_upper` / `right_leg_upper` | 左右大腿（胯部枢轴） |
+| `LEFT_LEG_LOWER` / `RIGHT_LEG_LOWER` | `left_leg_lower` / `right_leg_lower` | 左右小腿（膝部枢轴） |
+
+### 可选脚掌贴地槽位（2 个）
+
+| 槽位枚举 | 规范名 | 说明 |
+| --- | --- | --- |
+| `LEFT_FOOT` / `RIGHT_FOOT` | `left_foot` / `right_foot` | 嵌套在小腿下时自动启用 3D 脚踝水平贴地补偿 |
+
+### 可选次级物理与表情槽位（11 个）
+
+| 槽位枚举 | 规范名 | 说明 |
+| --- | --- | --- |
+| `EYELIDS` | `eyelids` | 眼睑闭眼贴片（另兼容 `LeftEyelid` / `RightEyelid` 双侧缩放式眼睑） |
+| `SKIRT_FRONT` / `SKIRT_BACK` / `SKIRT_LEFT` / `SKIRT_RIGHT` | 同左小写 | 分片裙摆/外套下摆（抬腿自动顶起防穿模 + 空气摆动） |
+| `HAIR_PONYTAIL` | `hair_ponytail` | 马尾弹性物理 |
+| `AHOGE` | `ahoge` | 呆毛弹性物理 |
+| `HAIR_BACK` | `hair_back` | 后发弹性物理 |
+| `HAIR_SIDE_LEFT` / `HAIR_SIDE_RIGHT` | 同左小写 | 左右侧发弹性物理 |
+| `HAIR_BANGS` | `hair_bangs` | 前刘海弹性物理 |
+
+---
+
+## 六、 完整最小示例资源
+
+### `assets/my_addon/sounds.json`
+
+```json
+{
+  "alice_step": {
+    "category": "neutral",
+    "sounds": [
+      { "name": "my_addon:alice_step", "stream": false }
+    ]
+  },
+  "alice_grab": {
+    "category": "neutral",
+    "sounds": [
+      { "name": "my_addon:alice_grab", "stream": false }
+    ]
+  }
+}
+```
+
+### `assets/my_addon/lang/zh_cn.json`
+
+```json
+{
+  "dialogue.my_addon.grab_1": "§d[爱丽丝] 抓到你啦，别乱动哦。",
+  "dialogue.my_addon.grab_2": "§d[爱丽丝] 哇，你在我手里好小一只。"
+}
+```
+
+---
+
+## 七、 指令与服务端配置
+
+### 7.1 客户端指令 `/gtaddons`
+
+| 指令 | 作用 |
+| --- | --- |
+| `/gtaddons list` | 列出当前世界已激活的内置与扩展包模型（附 `[套用]` / `[诊断]`） |
+| `/gtaddons check` | 查看本机与服务器的扩展包差异详情 |
+| `/gtaddons sync` | 向服务器请求下载缺失/版本不符的扩展包（完成后校验 SHA-256） |
+| `/gtaddons reload` | 重新烘焙内置精模与扩展包模型资源（等同 `F3+T` 的模型阶段） |
+| `/gtaddons inspect <modelId>` | 输出该模型的骨骼映射、身高缩放与 3D OBB 对齐诊断报告 |
+| `/gtaddons mods` | 显示并点击复制本地 `mods/` 目录路径 |
+
+### 7.2 服务端配置（`config/gtsandbox-common.toml`）
+
+| 配置项 | 默认值 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| `allowAddonDownload` | `true` | 布尔 | 是否允许客户端通过 `/gtaddons sync` 从服务端分块下载扩展包 `.jar` |
+| `maxAddonDownloadSizeMb` | `64` | `1 ~ 512` | 单个扩展包允许下发的最大体积（MB） |
+| `strictAddonMismatchKick` | `false` | 布尔 | 校验存在缺失或版本不符时是否强制断开客户端（默认仅提示警告） |
+
+---
+
+## 八、 常见问题与排错
+
+1. **为什么模型列表里看不到我的扩展包？**
+   - 检查 `mods.toml` 的 `modId` 与注册 `GtsandboxAddonMeta` 的 `addonId` 是否一致。
+   - 确认事件监听类带有 `@Mod.EventBusSubscriber(modid = "...")` 且方法为 `public static void`。
+   - 若处于联机模式，确认**服务端**也安装了该扩展包；客户端独有扩展包会自动禁用。
+2. **模型大小不对或双脚悬空/陷地怎么办？**
+   - 先运行 `/gtaddons inspect ext:<addonId>/<modelName>` 查看静态测量高度、视觉缩放与核心骨骼命中数。
+   - 检查 `boneOverrides` 是否遗漏了腿部或脚掌骨骼，或通过 `AlignmentOverride` 微调 `yOffsetPx` / `scaleOverride`。
+3. **`/gtaddons sync` 提示“不是可分发的 JAR 文件”？**
+   - 服务端当前是在 IDE 开发环境（未打包 `.jar`）中运行。将扩展包构建为 `.jar` 放入服务端 `mods/` 后即可正常同步。
+4. **下载完成后提示写入 `gtsandbox_addon_updates/`？**
+   - 常见于 Windows 下旧版本 `.jar` 正被运行中的游戏进程锁定。关闭游戏后，将暂存目录中的新 `.jar` 替换进 `mods/` 并重启即可。
+5. **自定义音效没有远近衰减？**
+   - Minecraft 的 3D 定位音效要求 `.ogg` 文件为**单声道（Mono）**，立体声文件会以全图无衰减方式播放。

@@ -17,9 +17,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
-import work.wstudio.gtsandbox.client.model.ExternalModelEntry;
-import work.wstudio.gtsandbox.client.model.ExternalModelPackLoader;
-import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
+import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.entity.GiantessClientPoseSmoother;
@@ -463,17 +461,17 @@ public class GiantessModelGalleryScreen extends Screen {
     }
 
     private void reloadModelPacks() {
-        ExternalModelPackLoader.LoadReport report = ExternalModelRegistry.getInstance().reloadNow();
+        GiantessRenderRegistry.getInstance().reloadNow();
         this.dummyConfiguredModelId = null;
         this.thumbnailDummies.clear();
         this.refreshFilteredModels();
         this.syncPreviewDummyState();
-        int builtinCount = Math.max(0, GiantessModelCatalog.getAllModels().size()
-                - GiantessModelCatalog.getExternalModelCount());
+        int extCount = GiantessModelCatalog.getExternalModelCount();
+        int builtinCount = Math.max(0, GiantessModelCatalog.getAllModels().size() - extCount);
         this.showStatusBanner(I18n.get(
                 "gtsandbox.gui.gallery.status.reloaded",
                 String.valueOf(builtinCount),
-                String.valueOf(report.entries().size())));
+                String.valueOf(extCount)));
         this.rebuildWidgets();
     }
 
@@ -901,7 +899,7 @@ public class GiantessModelGalleryScreen extends Screen {
             int ry = this.rigCardY + 17;
             if (desc != null) {
                 String modelId = desc.modelId();
-                GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+                GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
                 SkeletonRigProfile rig = provider != null ? provider.getRigProfile(modelId) : SkeletonRigProfile.NATIVE_PROFILE;
                 ModelAlignmentMetrics align = rig.getAlignment();
                 GiantessRigProportions props = rig.getProportions();
@@ -958,8 +956,7 @@ public class GiantessModelGalleryScreen extends Screen {
         if (GiantessModelCatalog.MODEL_DUMMY.equals(modelId)) {
             return I18n.get("gtsandbox.gui.gallery.anim.dummy");
         }
-        ExternalModelEntry ext = ExternalModelRegistry.getInstance().getEntry(modelId);
-        if (ext != null && ext.bakedAnimations() != null) {
+        if (GiantessRenderRegistry.getInstance().isAddonSpecWithAnimation(modelId)) {
             return I18n.get("gtsandbox.gui.gallery.anim.ext_with_anim");
         }
         return I18n.get("gtsandbox.gui.gallery.anim.ext_ik");

@@ -110,6 +110,18 @@ public class Config {
             .comment("Footstep entity avoidance mode: 0=CAUTIOUS(default), 1=ALLY_ONLY, 2=UNCONSCIOUS")
             .defineInRange("footstepAvoidanceMode", FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId(), 0, 2);
 
+    private static final ForgeConfigSpec.BooleanValue ALLOW_ADDON_DOWNLOAD = BUILDER
+            .comment("Allow clients to download missing or outdated server addons via /gtaddons sync")
+            .define("allowAddonDownload", true);
+
+    private static final ForgeConfigSpec.IntValue MAX_ADDON_DOWNLOAD_SIZE_MB = BUILDER
+            .comment("Maximum single addon jar size (MB) allowed for /gtaddons sync streaming")
+            .defineInRange("maxAddonDownloadSizeMb", 64, 1, 512);
+
+    private static final ForgeConfigSpec.BooleanValue STRICT_ADDON_MISMATCH_KICK = BUILDER
+            .comment("Disconnect clients whose addons do not match the server manifest (default false = warn only)")
+            .define("strictAddonMismatchKick", false);
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -358,7 +370,7 @@ public class Config {
     }
 
     /**
-     * 运行时更新并持久化镜头晃动强度倍率（仅在客户端同步震动处理器）。
+     * 更新并持久化镜头晃动强度倍率（仅在客户端同步震动处理器）。
      */
     public static void setCameraShakeIntensity(float intensity) {
         float clamped = Mth.clamp(intensity, 0.0F, 3.0F);
@@ -369,5 +381,26 @@ public class Config {
         }
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                 () -> () -> GiantessCameraShakeHandler.globalMultiplier = rounded);
+    }
+
+    /**
+     * 是否允许客户端通过 {@code /gtaddons sync} 从服务端分块下载扩展包 JAR。
+     */
+    public static boolean isAllowAddonDownload() {
+        return !SPEC.isLoaded() || ALLOW_ADDON_DOWNLOAD.get();
+    }
+
+    /**
+     * 允许服务端分块下发的单个扩展包 JAR 上限（MB）。
+     */
+    public static int getMaxAddonDownloadSizeMb() {
+        return SPEC.isLoaded() ? MAX_ADDON_DOWNLOAD_SIZE_MB.get() : 64;
+    }
+
+    /**
+     * 扩展包校验存在缺失或版本不符时是否强制断开客户端连接。
+     */
+    public static boolean isStrictAddonMismatchKick() {
+        return SPEC.isLoaded() && STRICT_ADDON_MISMATCH_KICK.get();
     }
 }

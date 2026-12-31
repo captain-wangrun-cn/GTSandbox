@@ -102,9 +102,9 @@ public final class GiantessModelCatalog {
     }
 
     /**
-     * 更新内置高精模型的运行时烘焙对齐参数与 12 块 OBB 比例（由客户端加载内置精模后调用）。
+     * 更新指定模型（内置或扩展包）的运行时烘焙对齐参数与 12 块 OBB 比例。
      */
-    public static synchronized void updateBuiltinRigData(
+    public static synchronized void updateModelRigData(
             String modelId,
             ModelAlignmentMetrics alignment,
             GiantessRigProportions proportions,
@@ -112,35 +112,73 @@ public final class GiantessModelCatalog {
     ) {
         String normalized = normalizeModelId(modelId);
         GiantessModelDescriptor base = BUILTIN_DEFAULTS.get(normalized);
-        if (base == null) {
+        if (base != null) {
+            GiantessModelDescriptor updated = new GiantessModelDescriptor(
+                    base.modelId(),
+                    base.displayName(),
+                    base.author(),
+                    base.license(),
+                    base.description(),
+                    false,
+                    base.softClothStyle(),
+                    base.horizonPalette(),
+                    alignment != null ? alignment : base.alignment(),
+                    proportions != null ? proportions : base.rigProportions(),
+                    rigSummary != null && !rigSummary.isBlank() ? rigSummary : base.rigSummary()
+            );
+            Map<String, GiantessModelDescriptor> nextBuiltins = new LinkedHashMap<>(builtinOverrides);
+            nextBuiltins.put(normalized, updated);
+            builtinOverrides = nextBuiltins;
+            rebuildCatalogLocked();
             return;
         }
-        GiantessModelDescriptor updated = new GiantessModelDescriptor(
-                base.modelId(),
-                base.displayName(),
-                base.author(),
-                base.license(),
-                base.description(),
-                false,
-                base.softClothStyle(),
-                base.horizonPalette(),
-                alignment != null ? alignment : base.alignment(),
-                proportions != null ? proportions : base.rigProportions(),
-                rigSummary != null && !rigSummary.isBlank() ? rigSummary : base.rigSummary()
-        );
-        Map<String, GiantessModelDescriptor> nextBuiltins = new LinkedHashMap<>(builtinOverrides);
-        nextBuiltins.put(normalized, updated);
-        builtinOverrides = nextBuiltins;
-        rebuildCatalogLocked();
+        List<GiantessModelDescriptor> nextExternal = new ArrayList<>(externalCache.size());
+        boolean changed = false;
+        for (GiantessModelDescriptor ext : externalCache) {
+            if (normalizeModelId(ext.modelId()).equals(normalized)) {
+                nextExternal.add(new GiantessModelDescriptor(
+                        ext.modelId(),
+                        ext.displayName(),
+                        ext.author(),
+                        ext.license(),
+                        ext.description(),
+                        true,
+                        ext.softClothStyle(),
+                        ext.horizonPalette(),
+                        alignment != null ? alignment : ext.alignment(),
+                        proportions != null ? proportions : ext.rigProportions(),
+                        rigSummary != null && !rigSummary.isBlank() ? rigSummary : ext.rigSummary()
+                ));
+                changed = true;
+            } else {
+                nextExternal.add(ext);
+            }
+        }
+        if (changed) {
+            externalCache = List.copyOf(nextExternal);
+            rebuildCatalogLocked();
+        }
     }
 
     /**
-     * 更新外置模型包目录（由客户端外置模型管理器在启动和热重载时调用）。
+     * 更新内置高精模型的运行时烘焙对齐参数与 12 块 OBB 比例（保留给内置提供者兼容调用）。
      */
-    public static synchronized void setExternalDescriptors(List<GiantessModelDescriptor> externalList) {
+    public static synchronized void updateBuiltinRigData(
+            String modelId,
+            ModelAlignmentMetrics alignment,
+            GiantessRigProportions proportions,
+            String rigSummary
+    ) {
+        updateModelRigData(modelId, alignment, proportions, rigSummary);
+    }
+
+    /**
+     * 更新扩展包激活模型目录（由 {@code GtsandboxAddonRegistry} 同步调用）。
+     */
+    public static synchronized void setAddonDescriptors(List<GiantessModelDescriptor> addonList) {
         List<GiantessModelDescriptor> safeList = new ArrayList<>();
-        if (externalList != null) {
-            for (GiantessModelDescriptor descriptor : externalList) {
+        if (addonList != null) {
+            for (GiantessModelDescriptor descriptor : addonList) {
                 if (descriptor == null) {
                     continue;
                 }
