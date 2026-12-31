@@ -44,14 +44,14 @@ public final class GiantessLodCache {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final ResourceLocation DUMMY_GEO =
-            new ResourceLocation(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
     private static final ResourceLocation DUMMY_TEX =
-            new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
 
     private static final ResourceLocation ANIME_GEO =
-            new ResourceLocation(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
     private static final ResourceLocation ANIME_TEX =
-            new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
 
     private static final Map<String, GiantessModelLodSet> CACHE = new ConcurrentHashMap<>();
     private static final Set<String> FAILED_IDS = ConcurrentHashMap.newKeySet();

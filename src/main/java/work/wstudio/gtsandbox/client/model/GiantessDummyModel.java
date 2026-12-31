@@ -41,18 +41,18 @@ import java.util.UUID;
 public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     private static final ResourceLocation DUMMY_MODEL_RES =
-            new ResourceLocation(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
     private static final ResourceLocation DUMMY_TEXTURE_RES =
-            new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
     private static final ResourceLocation DUMMY_ANIMATION_RES =
-            new ResourceLocation(Gtsandbox.MODID, "animations/giantess_dummy.animation.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_dummy.animation.json");
 
     private static final ResourceLocation ANIME_MODEL_RES =
-            new ResourceLocation(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
     private static final ResourceLocation ANIME_TEXTURE_RES =
-            new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
     private static final ResourceLocation ANIME_ANIMATION_RES =
-            new ResourceLocation(Gtsandbox.MODID, "animations/giantess_anime.animation.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_anime.animation.json");
 
     private static final Logger LOGGER = LogUtils.getLogger();
 

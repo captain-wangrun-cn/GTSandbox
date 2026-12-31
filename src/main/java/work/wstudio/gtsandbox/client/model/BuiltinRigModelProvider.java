@@ -48,7 +48,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
     private static final BuiltinRigModelProvider INSTANCE = new BuiltinRigModelProvider();
 
     private static final ResourceLocation AILEEN_ANIMATION_RES =
-            new ResourceLocation(Gtsandbox.MODID, "animations/giantess_aileen.animation.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_aileen.animation.json");
     private static final String DEFAULT_IDLE_ANIM_NAME = "animation.giantess_dummy.idle";
 
     private record BuiltinModelSpec(
@@ -71,15 +71,15 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
     private static final List<BuiltinModelSpec> SPECS = List.of(
             new BuiltinModelSpec(
                     GiantessModelCatalog.MODEL_AILEEN_COAT,
-                    new ResourceLocation(Gtsandbox.MODID, "geo/giantess_aileen_coat.geo.json"),
-                    new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_aileen_coat.png"),
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_aileen_coat.geo.json"),
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_aileen_coat.png"),
                     AILEEN_ANIMATION_RES,
                     buildAileenOverrides(true)
             ),
             new BuiltinModelSpec(
                     GiantessModelCatalog.MODEL_AILEEN_NOCOAT,
-                    new ResourceLocation(Gtsandbox.MODID, "geo/giantess_aileen_nocoat.geo.json"),
-                    new ResourceLocation(Gtsandbox.MODID, "textures/entity/giantess_aileen_nocoat.png"),
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_aileen_nocoat.geo.json"),
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_aileen_nocoat.png"),
                     AILEEN_ANIMATION_RES,
                     buildAileenOverrides(false)
             )

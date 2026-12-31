@@ -25,7 +25,7 @@ import work.wstudio.gtsandbox.Gtsandbox;
 public final class SilverKeyIcons {
 
     /** 独立 Silver + 自绘键帽字体资源路径 */
-    public static final ResourceLocation SILVER_FONT = new ResourceLocation(Gtsandbox.MODID, "silver");
+    public static final ResourceLocation SILVER_FONT = ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "silver");
 
     /** 仅切换字体到 gtsandbox:silver 的基础样式 */
     public static final Style SILVER_STYLE = Style.EMPTY.withFont(SILVER_FONT);

@@ -55,7 +55,7 @@ public final class ModNetwork {
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
 
-            new ResourceLocation(Gtsandbox.MODID, "main"),
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "main"),
             () -> PROTOCOL_VERSION,
             PROTOCOL_VERSION::equals,
             PROTOCOL_VERSION::equals
