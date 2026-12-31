@@ -197,7 +197,7 @@ public final class GiantessDestructionEngine {
         }
     }
 
-    /** 脚掌水平局部坐标系（+U 为脚掌横向，+V 为指向脚尖的前向）。 */
+    /** 脚掌水平局部坐标系（+U 为身体左侧，+V 为指向脚尖的前向，footSideSign: -1 左脚 / +1 右脚 / 0 对称）。 */
     private record SoleFrame(
             double centerX,
             double centerY,
@@ -208,7 +208,8 @@ public final class GiantessDestructionEngine {
             double axisVz,
             double halfW,
             double halfL,
-            double rimWidth
+            double rimWidth,
+            double footSideSign
     ) {
         double projectU(double worldX, double worldZ) {
             return (worldX - this.centerX) * this.axisUx + (worldZ - this.centerZ) * this.axisUz;
@@ -227,6 +228,15 @@ public final class GiantessDestructionEngine {
         }
     }
 
+    /** 从 OBB 骨架解析出的脚掌几何参数快照。 */
+    private record ResolvedSole(
+            float yawDeg,
+            double halfW,
+            double halfL,
+            double footSideSign
+    ) {
+    }
+
     /** 单个维度的分帧队列与轻量统计计数。 */
     private static final class DimensionQueue {
         final ArrayDeque<BlockOp> pending = new ArrayDeque<>();
@@ -240,10 +250,10 @@ public final class GiantessDestructionEngine {
     public static final int MAX_BLOCKS_PER_TICK = 1200;
     public static final int DEFAULT_BLOCKS_PER_TICK = 260;
 
-    /** 单次脚印/冲击允许生成的最大操作数硬上限（防止 500x 巨足瞬间堆积爆内存）。 */
-    public static final int MAX_OPS_PER_FOOTPRINT = 3200;
+    /** 单次脚印/冲击允许生成的最大操作数硬上限（足以覆盖 500x 巨足连续无孔轮廓）。 */
+    public static final int MAX_OPS_PER_FOOTPRINT = 16000;
     /** 单个维度待执行队列总容量硬上限（超限自动淘汰最老操作）。 */
-    public static final int MAX_QUEUED_OPS_PER_DIM = 12000;
+    public static final int MAX_QUEUED_OPS_PER_DIM = 48000;
     /** 单次踩踏允许生成的最大受控飞溅碎块实体数量。 */
     public static final int MAX_DEBRIS_PER_STOMP = 10;
     /** 单次全身 OBB 体积扫掠允许生成的最大操作数硬上限。 */
@@ -267,14 +277,6 @@ public final class GiantessDestructionEngine {
     private static final int MIN_BEDROCK_BUFFER = 4;               // 距世界最低高度至少保留的安全层数
     private static final int FAST_SET_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
     private static final double TWO_PI = Math.PI * 2.0D;
-
-    /** 4×4 Bayer 有序抖动矩阵（用于在超大体型采样降密时保持均匀过渡，避免斑块空洞）。 */
-    private static final float[] BAYER_4X4 = {
-            0.0000F, 0.5000F, 0.1250F, 0.6250F,
-            0.7500F, 0.2500F, 0.8750F, 0.3750F,
-            0.1875F, 0.6875F, 0.0625F, 0.5625F,
-            0.9375F, 0.4375F, 0.8125F, 0.3125F
-    };
 
     // ==================== 运行时热更新配置字段 ====================
 
@@ -349,21 +351,28 @@ public final class GiantessDestructionEngine {
     }
 
     /**
-     * 从巨大娘当前 OBB 骨架解析落脚脚掌的世界朝向（角度制，与 {@code entity.yBodyRot} 同约定）。
-     * 优先匹配独立 {@code foot_l / foot_r}，其次匹配 {@code leg_l_low / leg_r_low}，无可用 OBB 时回退身体朝向。
+     * 从巨大娘当前 OBB 骨架解析落脚脚掌的世界朝向、真实宽长尺寸与左右脚标识。
+     * 优先匹配独立 {@code foot_l / foot_r}，其次匹配 {@code leg_l_low / leg_r_low}，无可用 OBB 时回退身体朝向与标准比例。
      */
-    public static float resolveFootYawDeg(@Nullable GiantessDummyEntity giantess, Vec3 footPos) {
+    private static ResolvedSole resolveSoleShape(
+            @Nullable GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float clampedScale,
+            float fallbackYawDeg
+    ) {
+        double defaultHalfW = Mth.clamp(clampedScale * 0.115F, 0.35F, 36.0F);
+        double defaultHalfL = Mth.clamp(clampedScale * 0.210F, 0.65F, 68.0F);
         if (giantess == null) {
-            return 0.0F;
+            return new ResolvedSole(fallbackYawDeg, defaultHalfW, defaultHalfL, 0.0D);
         }
-        float fallbackYaw = giantess.yBodyRot;
+        float yawFallback = giantess.yBodyRot;
         if (footPos == null) {
-            return fallbackYaw;
+            return new ResolvedSole(yawFallback, defaultHalfW, defaultHalfL, 0.0D);
         }
 
         GiantessObbRig rig = giantess.getObbRig();
         if (!rig.isInitialized()) {
-            return fallbackYaw;
+            return new ResolvedSole(yawFallback, defaultHalfW, defaultHalfL, 0.0D);
         }
 
         OrientedBox bestBox = null;
@@ -379,7 +388,7 @@ public final class GiantessDestructionEngine {
             double dx = box.center.x - footPos.x;
             double dz = box.center.z - footPos.z;
             double distSq = dx * dx + dz * dz;
-            // 优先匹配独立脚掌 OBB（比小腿更精确反映脚尖朝向）
+            // 优先匹配独立脚掌 OBB（比小腿更精确反映脚尖朝向与真实鞋底宽长）
             boolean isDedicatedFoot = box.partId.startsWith("foot_");
             double score = isDedicatedFoot ? distSq * 0.72D : distSq;
             if (score < bestScore) {
@@ -389,21 +398,59 @@ public final class GiantessDestructionEngine {
         }
 
         if (bestBox == null) {
-            return fallbackYaw;
+            return new ResolvedSole(yawFallback, defaultHalfW, defaultHalfL, 0.0D);
         }
-        double maxMatch = Math.max(3.0D, giantess.getGiantessScale() * 0.45D);
+        double maxMatch = Math.max(3.0D, clampedScale * 0.45D);
         if (bestScore > maxMatch * maxMatch) {
-            return fallbackYaw;
+            return new ResolvedSole(yawFallback, defaultHalfW, defaultHalfL, 0.0D);
+        }
+
+        // 判断左右脚（-1 = 左脚，内侧在身体右侧 -u；+1 = 右脚，内侧在身体左侧 +u）
+        double footSideSign = 0.0D;
+        if (bestBox.partId.startsWith("foot_l") || bestBox.partId.startsWith("leg_l")) {
+            footSideSign = -1.0D;
+        } else if (bestBox.partId.startsWith("foot_r") || bestBox.partId.startsWith("leg_r")) {
+            footSideSign = 1.0D;
         }
 
         // GiantessKinematics 约定模型局部 -Z 方向为脚尖正前方
         double fwdX = -bestBox.axisZ.x;
         double fwdZ = -bestBox.axisZ.z;
         double horizLen = Math.hypot(fwdX, fwdZ);
-        if (horizLen <= 1.0E-3D) {
-            return fallbackYaw;
+        float yawDeg = (horizLen > 1.0E-3D)
+                ? (float) (Mth.atan2(-fwdX, fwdZ) * Mth.RAD_TO_DEG)
+                : yawFallback;
+
+        double halfW = defaultHalfW;
+        double halfL = defaultHalfL;
+        if (bestBox.partId.startsWith("foot_") && horizLen > 1.0E-3D) {
+            double fNx = fwdX / horizLen;
+            double fNz = fwdZ / horizLen;
+            double lNx = fNz;
+            double lNz = -fNx;
+            double obbHalfW = bestBox.hx * Math.abs(bestBox.axisX.x * lNx + bestBox.axisX.z * lNz)
+                    + bestBox.hy * Math.abs(bestBox.axisY.x * lNx + bestBox.axisY.z * lNz)
+                    + bestBox.hz * Math.abs(bestBox.axisZ.x * lNx + bestBox.axisZ.z * lNz);
+            double obbHalfL = bestBox.hx * Math.abs(bestBox.axisX.x * fNx + bestBox.axisX.z * fNz)
+                    + bestBox.hy * Math.abs(bestBox.axisY.x * fNx + bestBox.axisY.z * fNz)
+                    + bestBox.hz * Math.abs(bestBox.axisZ.x * fNx + bestBox.axisZ.z * fNz);
+            halfW = Mth.clamp(obbHalfW, Math.max(0.35D, clampedScale * 0.065D), Math.min(36.0D, clampedScale * 0.19D));
+            halfL = Mth.clamp(obbHalfL, Math.max(0.65D, clampedScale * 0.135D), Math.min(68.0D, clampedScale * 0.32D));
+            // 保障最小合理的鞋底长宽比，避免方块脚/短靴显得过于圆胖
+            if (halfL < halfW * 1.45D) {
+                halfL = Mth.clamp(halfW * 1.55D, 0.65D, 68.0D);
+            }
         }
-        return (float) (Mth.atan2(-fwdX, fwdZ) * Mth.RAD_TO_DEG);
+        return new ResolvedSole(yawDeg, halfW, halfL, footSideSign);
+    }
+
+    /**
+     * 从巨大娘当前 OBB 骨架解析落脚脚掌的世界朝向（角度制，与 {@code entity.yBodyRot} 同约定）。
+     */
+    public static float resolveFootYawDeg(@Nullable GiantessDummyEntity giantess, Vec3 footPos) {
+        float scale = (giantess != null) ? Math.max(1.0F, giantess.getGiantessScale()) : 1.0F;
+        float fallbackYaw = (giantess != null) ? giantess.yBodyRot : 0.0F;
+        return resolveSoleShape(giantess, footPos, scale, fallbackYaw).yawDeg();
     }
 
     /** 查询指定维度当前待执行方块操作数。 */
@@ -529,8 +576,16 @@ public final class GiantessDestructionEngine {
             boolean isWater,
             StompImpactPhysics.ImpactProfile profile
     ) {
-        float footYawDeg = resolveFootYawDeg(giantess, footPos);
-        enqueueFootprintDestruction(level, footPos, footYawDeg, scale, isJog, isStrideRun, isWater, profile);
+        float clampedScale = Math.max(1.0F, scale);
+        float fallbackYaw = (giantess != null) ? giantess.yBodyRot : 0.0F;
+        ResolvedSole sole = resolveSoleShape(giantess, footPos, clampedScale, fallbackYaw);
+        StompImpactPhysics.ImpactProfile resolved = profile != null
+                ? profile
+                : StompImpactPhysics.forFootstep(clampedScale, isJog, isStrideRun, 0.0D, 0.0D, isWater);
+        enqueueFootprintDestructionInternal(
+                level, footPos, sole, clampedScale, isJog, isStrideRun, isWater,
+                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0, resolved
+        );
     }
 
     /**
@@ -546,11 +601,18 @@ public final class GiantessDestructionEngine {
             boolean isWater,
             StompImpactPhysics.ImpactProfile profile
     ) {
+        float clampedScale = Math.max(1.0F, scale);
+        ResolvedSole sole = new ResolvedSole(
+                footYawDeg,
+                Mth.clamp(clampedScale * 0.115F, 0.35F, 36.0F),
+                Mth.clamp(clampedScale * 0.210F, 0.65F, 68.0F),
+                0.0D
+        );
         StompImpactPhysics.ImpactProfile resolved = profile != null
                 ? profile
-                : StompImpactPhysics.forFootstep(scale, isJog, isStrideRun, 0.0D, 0.0D, isWater);
+                : StompImpactPhysics.forFootstep(clampedScale, isJog, isStrideRun, 0.0D, 0.0D, isWater);
         enqueueFootprintDestructionInternal(
-                level, footPos, footYawDeg, scale, isJog, isStrideRun, isWater,
+                level, footPos, sole, clampedScale, isJog, isStrideRun, isWater,
                 destructionLevel, GiantessStompFeedback.protectBuildings, false, 0, resolved
         );
     }
@@ -586,24 +648,44 @@ public final class GiantessDestructionEngine {
             boolean isWater,
             StompImpactPhysics.ImpactProfile profile
     ) {
+        enqueueDirectedFootStomp(level, null, footPos, footYawDeg, scale, heavyCrush, isWater, profile);
+    }
+
+    /**
+     * 玩家明确下令「指哪踩哪 / 连续踩扁」脚掌重踏落地瞬间调用（附带实体骨架以精确适配脚型与左右脚）。
+     */
+    public static void enqueueDirectedFootStomp(
+            ServerLevel level,
+            @Nullable GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean heavyCrush,
+            boolean isWater,
+            StompImpactPhysics.ImpactProfile profile
+    ) {
         if (level == null || footPos == null) {
             return;
         }
+        float clampedScale = Math.max(1.0F, scale);
+        ResolvedSole sole = resolveSoleShape(giantess, footPos, clampedScale, footYawDeg);
+        // 保留玩家明确旋转选点输入的脚掌朝向，同时沿用模型真实宽长比与左右脚标识
+        ResolvedSole orientedSole = new ResolvedSole(footYawDeg, sole.halfW(), sole.halfL(), sole.footSideSign());
         StompImpactPhysics.ImpactProfile resolved = profile != null
                 ? profile
-                : StompImpactPhysics.forDirectedStomp(scale, heavyCrush, 0.0D, 0, isWater);
+                : StompImpactPhysics.forDirectedStomp(clampedScale, heavyCrush, 0.0D, 0, isWater);
         if (directedStompFollowGlobal) {
             enqueueFootprintDestructionInternal(
-                    level, footPos, footYawDeg, scale, true, true, isWater,
+                    level, footPos, orientedSole, clampedScale, true, true, isWater,
                     destructionLevel, GiantessStompFeedback.protectBuildings, false, 0, resolved
             );
             return;
         }
-        DestructionLevel forcedMode = (scale >= 16.0F || heavyCrush)
+        DestructionLevel forcedMode = (clampedScale >= 16.0F || heavyCrush)
                 ? DestructionLevel.CATACLYSM
                 : DestructionLevel.COLLAPSE;
         enqueueFootprintDestructionInternal(
-                level, footPos, footYawDeg, scale, true, true, isWater,
+                level, footPos, orientedSole, clampedScale, true, true, isWater,
                 forcedMode, false, true, heavyCrush ? 1 : 0, resolved
         );
     }
@@ -787,7 +869,7 @@ public final class GiantessDestructionEngine {
     private static void enqueueFootprintDestructionInternal(
             ServerLevel level,
             Vec3 footPos,
-            float footYawDeg,
+            ResolvedSole sole,
             float scale,
             boolean isJog,
             boolean isStrideRun,
@@ -811,25 +893,26 @@ public final class GiantessDestructionEngine {
             return;
         }
 
-        // 1. 构建脚掌局部坐标系 (u, v) 与真实比例半宽/半长
+        // 1. 构建脚掌局部坐标系 (u, v)，并贴合模型实际脚底宽长与左右脚标识
+        float footYawDeg = sole.yawDeg();
         float yawRad = footYawDeg * Mth.DEG_TO_RAD;
         double fwdX = -Mth.sin(yawRad);
         double fwdZ = Mth.cos(yawRad);
         double leftX = Mth.cos(yawRad);
         double leftZ = Mth.sin(yawRad);
 
-        double halfW = Mth.clamp(clampedScale * 0.115F, 0.35F, 36.0F);
-        double halfL = Mth.clamp(clampedScale * 0.210F, 0.65F, 68.0F);
+        double halfW = sole.halfW();
+        double halfL = sole.halfL();
         double rimWidth = mode.isAtLeast(DestructionLevel.FOOTPRINT)
-                ? Mth.clamp(halfW * 0.30D, 0.95D, 6.0D)
+                ? Mth.clamp(halfW * 0.22D, 0.85D, 4.5D)
                 : 0.20D;
         SoleFrame frame = new SoleFrame(
                 footPos.x, footPos.y, footPos.z,
                 leftX, leftZ, fwdX, fwdZ,
-                halfW, halfL, rimWidth
+                halfW, halfL, rimWidth, sole.footSideSign()
         );
 
-        int maxDepth = Math.min(10, StompImpactPhysics.computeMaxCarveDepth(profile, mode) + extraDepthBoost);
+        int rawMaxDepth = Math.min(10, StompImpactPhysics.computeMaxCarveDepth(profile, mode) + extraDepthBoost);
         int fissureBudget = (mode == DestructionLevel.CATACLYSM && clampedScale >= 12.0F)
                 ? CATACLYSM_FISSURE_BUDGET
                 : 0;
@@ -849,28 +932,20 @@ public final class GiantessDestructionEngine {
         int minZ = Mth.floor(footPos.z - worldExtZ);
         int maxZ = Mth.ceil(footPos.z + worldExtZ);
 
-        // 3. 依据 500x 超大尺度面积自适应计算分层采样密度，保住完整足底外廓并防爆预算（避免单边截断）
-        double contourWidth = rimWidth + 2.35D;
-        double estimatedContourArea = 2.0D * (halfW + halfL) * contourWidth * 0.96D;
-        double estimatedSoleArea = Math.PI * halfW * halfL * 0.80D;
-        double avgInteriorOps = (mode == DestructionLevel.SOFT)
-                ? 1.0D
-                : (clampedScale > 120.0F
-                        ? Math.max(1.2D, Math.min(3.0D, maxDepth * 0.55D))
-                        : Math.max(1.0D, maxDepth * 0.72D));
-        double estimatedTotalOps = estimatedContourArea * 1.15D + estimatedSoleArea * avgInteriorOps;
-        boolean giantTerracedMode = (clampedScale > 120.0F || estimatedTotalOps > mainBudget * 1.10D);
-        float interiorKeepProb = 1.0F;
-        float rimKeepProb = 1.0F;
-        if (estimatedTotalOps > mainBudget * 0.85D) {
-            double borderBudget = mainBudget * 0.42D * 0.88D;
-            double innerBudget = mainBudget * 0.58D * 0.88D;
-            rimKeepProb = (float) Mth.clamp(borderBudget / Math.max(1.0D, estimatedContourArea * 1.15D), 0.18D, 1.0D);
-            interiorKeepProb = (float) Mth.clamp(innerBudget / Math.max(1.0D, estimatedSoleArea * avgInteriorOps), 0.08D, 1.0D);
+        // 3. 大尺度脚印保完整无点阵：绝不使用 Bayer 丢格制造华夫饼孔，而是按面积自动收敛每列深度
+        double estimatedSoleCols = Math.PI * halfW * halfL * 0.72D;
+        boolean giantTerracedMode = (clampedScale > 96.0F || estimatedSoleCols > 2200.0D);
+        int maxDepth = rawMaxDepth;
+        if (estimatedSoleCols > 7500.0D) {
+            maxDepth = Math.min(maxDepth, 1);
+        } else if (estimatedSoleCols > 4200.0D) {
+            maxDepth = Math.min(maxDepth, 2);
+        } else if (giantTerracedMode) {
+            maxDepth = Math.min(maxDepth, 3);
         }
 
-        List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_FOOTPRINT, 512));
-        Set<Long> seenPos = new HashSet<>(Math.min(MAX_OPS_PER_FOOTPRINT * 2, 1024));
+        List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_FOOTPRINT, 1024));
+        Set<Long> seenPos = new HashSet<>(Math.min(MAX_OPS_PER_FOOTPRINT * 2, 2048));
         List<Integer> debrisCandidates = new ArrayList<>(48);
         PlanningCounters counters = new PlanningCounters();
 
@@ -878,7 +953,7 @@ public final class GiantessDestructionEngine {
         int scanUp = computeScanUpHeight(mode, clampedScale);
         int scanDown = computeScanDownDepth(mode, maxDepth);
 
-        // 4. 遍历扫描包围盒，仅对 SDF 命中的已加载列读取方块状态
+        // 4. 遍历扫描包围盒，对 SDF 命中的每一列 100% 连续压出完整脚型轮廓与凹坑
         for (int wx = minX; wx <= maxX; wx++) {
             if (planned.size() >= mainBudget) {
                 break;
@@ -891,15 +966,8 @@ public final class GiantessDestructionEngine {
                 double cz = wz + 0.5D;
                 double u = frame.projectU(cx, cz);
                 double v = frame.projectV(cx, cz);
-                double sdf = computeFootprintSdf(u, v, halfW, halfL);
+                double sdf = computeFootprintSdf(u, v, halfW, halfL, frame.footSideSign());
                 if (sdf > rimWidth) {
-                    continue;
-                }
-
-                // 超大尺度采用 4×4 Bayer 有序采样：外廓高密度保真，内部均匀分布不丢脚趾/脚跟
-                boolean inContourBand = sdf >= -2.35D;
-                float keepProb = inContourBand ? rimKeepProb : interiorKeepProb;
-                if (keepProb < 0.999F && bayerThreshold(wx, wz) > keepProb) {
                     continue;
                 }
 
@@ -908,9 +976,10 @@ public final class GiantessDestructionEngine {
                 }
 
                 double distSq = (cx - footPos.x) * (cx - footPos.x) + (cz - footPos.z) * (cz - footPos.z);
+                double vNorm = v / Math.max(0.5D, halfL);
                 planColumn(
                         level, wx, wz, footFloorY, scanUp, scanDown, minSafeY, maxWorldY,
-                        sdf, rimWidth, halfW, maxDepth, clampedScale, isStrideRun, mode, protect,
+                        sdf, rimWidth, halfW, vNorm, maxDepth, clampedScale, isStrideRun, mode, protect,
                         giantTerracedMode, distSq, seed, mainBudget, profile,
                         planned, seenPos, debrisCandidates, counters
                 );
@@ -1019,19 +1088,23 @@ public final class GiantessDestructionEngine {
         int maxZ = Mth.ceil(center.z + totalR);
 
         double estArea = Math.PI * totalR * totalR;
-        float keepProb = (estArea > mainBudget * 0.85D)
-                ? (float) Mth.clamp((mainBudget * 0.78D) / Math.max(1.0D, estArea), 0.18D, 1.0D)
-                : 1.0F;
+        boolean terraced = (clampedRadius > 24.0D || estArea > 2600.0D);
+        if (estArea > 7500.0D) {
+            maxDepth = Math.min(maxDepth, 1);
+        } else if (estArea > 4200.0D) {
+            maxDepth = Math.min(maxDepth, 2);
+        } else if (terraced) {
+            maxDepth = Math.min(maxDepth, 3);
+        }
 
-        List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_FOOTPRINT, 384));
-        Set<Long> seenPos = new HashSet<>(Math.min(MAX_OPS_PER_FOOTPRINT * 2, 768));
+        List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_FOOTPRINT, 768));
+        Set<Long> seenPos = new HashSet<>(Math.min(MAX_OPS_PER_FOOTPRINT * 2, 1536));
         List<Integer> debrisCandidates = new ArrayList<>(32);
         PlanningCounters counters = new PlanningCounters();
 
         int centerFloorY = Mth.floor(center.y);
         int scanUp = computeScanUpHeight(mode, clampedScale);
         int scanDown = computeScanDownDepth(mode, maxDepth);
-        boolean terraced = (clampedRadius > 24.0D || estArea > mainBudget * 1.15D);
 
         for (int wx = minX; wx <= maxX; wx++) {
             if (planned.size() >= mainBudget) {
@@ -1051,16 +1124,13 @@ public final class GiantessDestructionEngine {
                 if (sdf > rimWidth) {
                     continue;
                 }
-                if (keepProb < 0.999F && sdf < -1.8D && bayerThreshold(wx, wz) > keepProb) {
-                    continue;
-                }
                 if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
                     continue;
                 }
 
                 planColumn(
                         level, wx, wz, centerFloorY, scanUp, scanDown, minSafeY, maxWorldY,
-                        sdf, rimWidth, clampedRadius, maxDepth, clampedScale, heavy, mode, protect,
+                        sdf, rimWidth, clampedRadius, Double.NaN, maxDepth, clampedScale, heavy, mode, protect,
                         terraced, dx * dx + dz * dz, seed, mainBudget, profile,
                         planned, seenPos, debrisCandidates, counters
                 );
@@ -1071,7 +1141,7 @@ public final class GiantessDestructionEngine {
             SoleFrame radialFrame = new SoleFrame(
                     center.x, center.y, center.z,
                     1.0D, 0.0D, 0.0D, 1.0D,
-                    clampedRadius, clampedRadius, rimWidth
+                    clampedRadius, clampedRadius, rimWidth, 0.0D
             );
             planCataclysmFissures(
                     level, radialFrame, centerFloorY, minSafeY, maxWorldY, clampedScale,
@@ -1274,10 +1344,6 @@ public final class GiantessDestructionEngine {
 
         double estArea = (maxX - minX + 1.0D) * (maxZ - minZ + 1.0D);
         int colStep = Math.max(1, Mth.ceil(Math.sqrt(estArea / MAX_POSTURE_COLUMN_PROBES)));
-        double sampledCols = estArea / ((double) colStep * colStep);
-        float keepProb = (sampledCols > MAX_OPS_PER_POSTURE_SETTLE * 0.75D)
-                ? (float) Mth.clamp((MAX_OPS_PER_POSTURE_SETTLE * 0.70D) / Math.max(1.0D, sampledCols), 0.14D, 1.0D)
-                : 1.0F;
         boolean terraced = (scale > 90.0F || estArea > MAX_OPS_PER_POSTURE_SETTLE);
 
         List<BlockOp> planned = new ArrayList<>(Math.min(MAX_OPS_PER_POSTURE_SETTLE, 384));
@@ -1300,9 +1366,6 @@ public final class GiantessDestructionEngine {
                 if (sdf > rimWidth) {
                     continue;
                 }
-                if (keepProb < 0.999F && sdf < -1.2D && bayerThreshold(wx, wz) > keepProb) {
-                    continue;
-                }
                 if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
                     continue;
                 }
@@ -1311,7 +1374,7 @@ public final class GiantessDestructionEngine {
                         + (cz - giantess.getZ()) * (cz - giantess.getZ());
                 planColumn(
                         level, wx, wz, baseFloorY, scanUp, scanDown, minSafeY, maxWorldY,
-                        sdf, rimWidth, effectiveHalfW, maxDepth, scale, false, mode, protect,
+                        sdf, rimWidth, effectiveHalfW, Double.NaN, maxDepth, scale, false, mode, protect,
                         terraced, distSq, seed, MAX_OPS_PER_POSTURE_SETTLE, settleProfile,
                         planned, seenPos, debrisCandidates, counters
                 );
@@ -1958,6 +2021,7 @@ public final class GiantessDestructionEngine {
             double sdf,
             double rimWidth,
             double halfW,
+            double vNorm,
             int maxDepth,
             float scale,
             boolean isStrideRun,
@@ -2063,11 +2127,12 @@ public final class GiantessDestructionEngine {
             return;
         }
 
-        // 4. 计算本列目标压陷深度与穿透能量（由足底 SDF 驱动：足跟与前掌更深，足弓自然较浅）
+        // 4. 计算本列目标压陷深度与穿透能量（由足底 SDF 与前掌/脚跟/足弓受力曲线共同驱动）
         double depthNorm = Mth.clamp(-sdf / Math.max(0.6D, halfW * 0.82D), 0.0D, 1.0D);
         double sdfProfile = Math.pow(depthNorm, 0.65D);
-        double columnEnergy = profile.effectiveEnergyDensity(mode) * (0.45D + 0.85D * sdfProfile);
-        int colDepth = computeColumnDepth(sdf, halfW, maxDepth, giantTerracedMode, wx, wz, seed);
+        double pressureWeight = Double.isNaN(vNorm) ? 1.0D : computeSolePressureWeight(vNorm);
+        double columnEnergy = profile.effectiveEnergyDensity(mode) * (0.45D + 0.85D * sdfProfile) * pressureWeight;
+        int colDepth = computeColumnDepth(sdf, halfW, vNorm, maxDepth, giantTerracedMode, wx, wz, seed);
 
         // 5. 天崩地裂档山体削坡：自顶向下逐层消耗能量，遇超硬岩体或能量耗尽时压裂后停止
         int shaveStartY = surfacePos.getY();
@@ -2344,7 +2409,7 @@ public final class GiantessDestructionEngine {
             for (int p = 0; p < 30; p++) {
                 double pu = dirU * probeDist;
                 double pv = dirV * probeDist;
-                if (computeFootprintSdf(pu, pv, frame.halfW, frame.halfL) >= 0.0D) {
+                if (computeFootprintSdf(pu, pv, frame.halfW, frame.halfL, frame.footSideSign()) >= 0.0D) {
                     startU = pu;
                     startV = pv;
                     break;
@@ -2639,15 +2704,22 @@ public final class GiantessDestructionEngine {
     // ==================== 5. 数学 SDF、深度剖面与噪声工具 ====================
 
     /**
-     * 圆角鞋底/足底轮廓有符号距离场（SDF，返回世界格为单位的精确近似距离）：
+     * 解剖学 / 鞋靴底轮廓有符号距离场（SDF，返回世界格单位的近似有符号距离）：
      * <ul>
-     *   <li>前掌宽圆（{@code +v} 朝向脚尖），足弓微收，脚跟窄圆（{@code -v}）；</li>
-     *   <li>{@code sdf < 0} 表示位于脚掌内部（值越负越深），{@code sdf >= 0} 为距脚缘外距。</li>
+     *   <li>{@code footSideSign}: {@code -1} 左脚（内侧足弓在 {@code -u}）、{@code +1} 右脚（内侧足弓在 {@code +u}）、{@code 0} 对称脚型；</li>
+     *   <li>前掌宽圆且大脚趾一侧略前伸（斜弧脚尖），内侧足弓显著收腰，外侧微弧平滑，脚跟紧凑饱满；</li>
+     *   <li>{@code sdf < 0} 表示位于脚掌内部，{@code sdf >= 0} 表示距脚缘外距。</li>
      * </ul>
      */
-    private static double computeFootprintSdf(double u, double v, double halfW, double halfL) {
-        double heelR = halfW * 0.66D;
-        double ballR = halfW * 0.94D;
+    private static double computeFootprintSdf(
+            double u,
+            double v,
+            double halfW,
+            double halfL,
+            double footSideSign
+    ) {
+        double heelR = halfW * 0.60D;
+        double ballR = halfW * 0.88D;
         double heelY = -halfL + heelR;
         double ballY = halfL - ballR;
         if (ballY < heelY + 0.05D) {
@@ -2655,27 +2727,59 @@ public final class GiantessDestructionEngine {
             ballY = 0.025D;
         }
 
-        double dHeel = Math.hypot(u, v - heelY) - heelR;
+        // 内侧坐标：> 0 为大脚趾/足弓内侧，< 0 为小脚趾外侧
+        double medialU = (footSideSign == 0.0D) ? 0.0D : (u * footSideSign);
+        double heelOffsetU = (footSideSign == 0.0D) ? 0.0D : (-footSideSign * halfW * 0.08D);
+        double ballOffsetU = (footSideSign == 0.0D) ? 0.0D : (footSideSign * halfW * 0.04D);
+
+        // 前掌自然斜切脚尖（大脚趾侧略前突、小脚趾侧微向后收）
+        double frontV = (footSideSign == 0.0D || v <= 0.0D)
+                ? v
+                : (v - medialU * 0.14D * Mth.clamp(v / Math.max(0.5D, halfL), 0.0D, 1.0D));
+
+        double dHeel = Math.hypot(u - heelOffsetU, v - heelY) - heelR;
         if (v < heelY) {
             return dHeel;
         }
 
-        double dBall = Math.hypot(u, v - ballY) - ballR;
-        if (v > ballY) {
+        double dBall = Math.hypot(u - ballOffsetU, frontV - ballY) - ballR;
+        if (frontV > ballY) {
             return dBall;
         }
 
-        // 足弓连接桥：中间段自然内收形成 unmistakable 足印腰线
         double t = Mth.clamp((v - heelY) / (ballY - heelY), 0.0D, 1.0D);
-        double archPinch = 0.25D * Math.sin(t * Math.PI);
-        double bridgeHalfW = Mth.lerp(t, heelR, ballR) * (1.0D - archPinch);
-        double dBridge = Math.abs(u) - bridgeHalfW;
+        double archWave = Math.sin(t * Math.PI);
+        double baseHalfW = Mth.lerp(t, heelR, ballR);
+
+        double dBridge;
+        if (footSideSign == 0.0D) {
+            // 对称回退：居中平滑收腰
+            double symHalfW = baseHalfW * (1.0D - 0.28D * archWave);
+            dBridge = Math.abs(u) - symHalfW;
+        } else {
+            // 左右脚不对称足弓：内侧显著内收（足弓腰线），外侧微弧平缓贴合真实脚型/靴底
+            double medialCenterOffset = Mth.lerp(t, -0.08D, 0.04D) * halfW;
+            double medialEdge = medialCenterOffset + baseHalfW * (1.0D - 0.42D * archWave);
+            double lateralEdge = medialCenterOffset - baseHalfW * (1.0D - 0.08D * archWave);
+            dBridge = Math.max(medialU - medialEdge, lateralEdge - medialU);
+        }
         return Math.min(Math.min(dHeel, dBall), dBridge);
+    }
+
+    /**
+     * 前掌/脚跟双深坑与足弓浅压脊受力权重（vNorm: -1 脚跟 -> +1 脚尖）。
+     */
+    private static double computeSolePressureWeight(double vNorm) {
+        double heelBump = Math.exp(-Math.pow((vNorm + 0.62D) / 0.34D, 2.0D));
+        double ballBump = Math.exp(-Math.pow((vNorm - 0.46D) / 0.36D, 2.0D));
+        double archDip = Math.exp(-Math.pow((vNorm + 0.06D) / 0.24D, 2.0D));
+        return Mth.clamp(0.68D + 0.38D * Math.max(heelBump, ballBump) - 0.24D * archDip, 0.46D, 1.08D);
     }
 
     private static int computeColumnDepth(
             double sdf,
             double halfW,
+            double vNorm,
             int maxDepth,
             boolean giantTerracedMode,
             int wx,
@@ -2686,18 +2790,19 @@ public final class GiantessDestructionEngine {
             return 0;
         }
         double depthNorm = Mth.clamp(-sdf / Math.max(0.6D, halfW * 0.82D), 0.0D, 1.0D);
-        double profile = Math.pow(depthNorm, 0.65D);
+        double pressureWeight = Double.isNaN(vNorm) ? 1.0D : computeSolePressureWeight(vNorm);
+        double profile = Math.pow(depthNorm, 0.62D) * pressureWeight;
 
         if (giantTerracedMode) {
-            // 超大尺度阶梯式等高坑底：宏观轮廓清晰且省下宝贵分帧预算
-            double stepped = Math.floor(profile * Math.min(4, maxDepth)) / Math.max(1.0D, Math.min(4, maxDepth));
-            int shallow = (int) Math.round(stepped * Math.min(maxDepth, 4));
-            return Math.max(depthNorm > 0.16D ? 1 : 0, shallow);
+            // 超大尺度实心连续阶梯坑底：内部每列至少压出 1 格浅凹/压实，绝不出现点阵方孔
+            int levels = Math.min(3, maxDepth);
+            int shallow = (int) Math.round(Mth.clamp(profile, 0.0D, 1.0D) * levels);
+            return Math.max(depthNorm > 0.04D ? 1 : 0, Math.min(levels, shallow));
         }
 
-        double jitter = (coherentNoise(wx * 0.5D, wz * 0.5D, seed + 19L) - 0.5D) * 0.35D;
+        double jitter = (coherentNoise(wx * 0.5D, wz * 0.5D, seed + 19L) - 0.5D) * 0.32D;
         int depth = (int) Math.round(profile * maxDepth + jitter);
-        return Mth.clamp(depth, depthNorm > 0.22D ? 1 : 0, maxDepth);
+        return Mth.clamp(depth, depthNorm > 0.14D ? 1 : 0, maxDepth);
     }
 
     private static int computeScanUpHeight(DestructionLevel mode, float scale) {
@@ -2718,12 +2823,6 @@ public final class GiantessDestructionEngine {
             case COLLAPSE -> Math.max(4, maxDepth + 2);
             case CATACLYSM -> Math.max(5, maxDepth + 3);
         };
-    }
-
-    private static float bayerThreshold(int wx, int wz) {
-        int ix = wx & 3;
-        int iz = wz & 3;
-        return BAYER_4X4[(iz << 2) | ix];
     }
 
     private static long computeSpatialSeed(double x, double z, float yawDeg) {

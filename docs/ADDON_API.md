@@ -441,7 +441,7 @@ public static void onRegisterRenderers(GtsandboxClientAddonEvents.RegisterClient
 
 | 指令 | 作用 |
 | --- | --- |
-| `/gtaddons list` | 列出当前世界已激活的内置与扩展包模型（附 `[套用]` / `[诊断]`） |
+| `/gtaddons list` | 列出当前已安装的扩展包及其启用状态（不含内置角色模型） |
 | `/gtaddons check` | 查看当前扩展包加载与服务器校验状态 |
 | `/gtaddons reload` | 重新烘焙内置精模与扩展包模型资源（等同 `F3+T` 的模型阶段） |
 | `/gtaddons inspect <modelId>` | 输出该模型的骨骼映射、身高缩放与 3D OBB 对齐诊断报告 |

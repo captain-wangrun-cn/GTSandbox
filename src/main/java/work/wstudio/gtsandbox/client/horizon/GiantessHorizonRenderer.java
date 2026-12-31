@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
@@ -287,7 +288,7 @@ public final class GiantessHorizonRenderer {
             GiantessLodPose livePose = GiantessLodPose.fromLiveEntity(real, partialTick);
 
             addCandidateIfVisible(
-                    candidates, uuid, real.getModelPreset(),
+                    candidates, level, uuid, real.getModelPreset(),
                     pos, yaw, scale, livePose, delegated.packedLight(),
                     camPos, camLook, cotHalfFov, renderDistBlocks, depthFarBlocks, horizonSphereRadius
             );
@@ -347,7 +348,7 @@ public final class GiantessHorizonRenderer {
             }
 
             addCandidateIfVisible(
-                    candidates, uuid, tracked.getModelPreset(),
+                    candidates, level, uuid, tracked.getModelPreset(),
                     targetPos, yaw, scale, snapPose, packedLight,
                     camPos, camLook, cotHalfFov, renderDistBlocks, depthFarBlocks, horizonSphereRadius
             );
@@ -429,6 +430,7 @@ public final class GiantessHorizonRenderer {
 
     private static void addCandidateIfVisible(
             List<RenderCandidate> out,
+            ClientLevel level,
             UUID uuid,
             String modelPreset,
             Vec3 targetPos,
@@ -445,8 +447,14 @@ public final class GiantessHorizonRenderer {
     ) {
         Vec3 dir = targetPos.subtract(camPos);
         double distSq = dir.lengthSqr();
-        double maxRenderDist = ColossalTerrainSampler.getHorizonMaxRenderDist(scale);
+        // 严格匹配客户端区块加载距离：超出渲染距离或所在区块未加载时不渲染 LOD
+        double maxRenderDist = Math.min(ColossalTerrainSampler.getHorizonMaxRenderDist(scale), renderDistBlocks);
         if (distSq < 16.0D || distSq > maxRenderDist * maxRenderDist) {
+            return;
+        }
+        int chunkX = SectionPos.blockToSectionCoord(Mth.floor(targetPos.x));
+        int chunkZ = SectionPos.blockToSectionCoord(Mth.floor(targetPos.z));
+        if (!level.hasChunk(chunkX, chunkZ)) {
             return;
         }
         double dist = Math.sqrt(distSq);
@@ -478,16 +486,16 @@ public final class GiantessHorizonRenderer {
         double projDepth = projected ? maxSafeDepth : dist;
 
         // Distant Horizons 风格连续空气透视雾曲线：
-        // 在 LOD0->LOD1 交接带附近保持接近 0 雾度（无缝衔接原版近景），随后随距离平缓融入天空雾色
-        double fogRangeStart = Math.max(64.0D, renderDistBlocks * 0.72D);
+        // 在区块边缘距离内平缓融入天空雾色，并在接近区块渲染边界前柔和淡出至不可见
+        double fogRangeStart = Math.max(32.0D, maxRenderDist * 0.60D);
         double fogT = Mth.clamp(
-                (dist - fogRangeStart) / Math.max(128.0D, maxRenderDist - fogRangeStart),
+                (dist - fogRangeStart) / Math.max(16.0D, maxRenderDist - fogRangeStart),
                 0.0D, 1.0D
         );
         float haze = Mth.clamp((float) (Math.pow(fogT, 0.85D) * 0.62D), 0.0F, 0.62F);
 
-        // 极限视距最后 25% 与极小屏幕占比处柔和渐隐至 0
-        double fadeStart = maxRenderDist * 0.74D;
+        // 区块渲染边界前 22% 与极小屏幕占比处柔和渐隐至 0
+        double fadeStart = maxRenderDist * 0.78D;
         float distAlpha = 1.0F;
         if (dist > fadeStart) {
             float fadeT = (float) Mth.clamp(

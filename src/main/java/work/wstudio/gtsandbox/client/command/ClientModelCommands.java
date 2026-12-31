@@ -18,12 +18,12 @@ import net.minecraftforge.fml.common.Mod;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.api.AddonManifestEntry;
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.api.model.AddonModelDefinition;
 import work.wstudio.gtsandbox.client.addon.ClientAddonSyncState;
 import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
-import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -31,7 +31,7 @@ import java.util.List;
 /**
  * 客户端扩展包管理与校验指令（仅在物理客户端注册，单机与联机均可用）：
  * <ul>
- *   <li>{@code /gtaddons list} — 列出当前世界已激活的全部内置与扩展包模型</li>
+ *   <li>{@code /gtaddons list} — 列出当前已安装的扩展包（仅扩展包，不含内置角色模型）</li>
  *   <li>{@code /gtaddons check} — 查看本机与服务器扩展包校验状态（仅联机生效）</li>
  *   <li>{@code /gtaddons reload} — 重新烘焙内置精模与扩展包模型资源</li>
  *   <li>{@code /gtaddons inspect <modelId>} — 查看模型骨骼映射与 32px OBB 对齐详情</li>
@@ -78,55 +78,79 @@ public final class ClientModelCommands {
     }
 
     private static int executeList(CommandSourceStack source) {
-        List<GiantessModelDescriptor> all = GiantessModelCatalog.getAllModels();
-        int extCount = GiantessModelCatalog.getExternalModelCount();
-        int builtinCount = Math.max(0, all.size() - extCount);
+        GtsandboxAddonRegistry registry = GtsandboxAddonRegistry.getInstance();
+        List<GtsandboxAddonRegistry.LocalAddonRecord> addons = registry.getLocalAddons();
+        if (addons.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("gtsandbox.command.addon.list_empty"), false);
+            return 1;
+        }
+
+        int activeCount = 0;
+        for (GtsandboxAddonRegistry.LocalAddonRecord record : addons) {
+            if (registry.isAddonActive(record.meta().addonId())) {
+                activeCount++;
+            }
+        }
+        int finalActiveCount = activeCount;
         source.sendSuccess(() -> Component.translatable(
-                "gtsandbox.command.model.list_header",
-                String.valueOf(all.size()),
-                String.valueOf(builtinCount),
-                String.valueOf(extCount)
+                "gtsandbox.command.addon.list_header",
+                String.valueOf(addons.size()),
+                String.valueOf(finalActiveCount)
         ), false);
 
-        for (GiantessModelDescriptor desc : all) {
-            Component tag = Component.translatable(desc.external()
-                    ? "gtsandbox.command.model.tag_external"
-                    : "gtsandbox.command.model.tag_builtin");
-            Component displayName = GiantessModelCatalog.getDisplayNameComponent(desc.modelId());
-            String rigKey = GiantessModelCatalog.getRigSummaryTranslationKey(desc.modelId());
-            Component rigSummary = rigKey != null
-                    ? Component.translatable(rigKey)
-                    : Component.literal(desc.rigSummary());
-            MutableComponent line = Component.literal("  ")
-                    .append(tag)
-                    .append(Component.literal(" §f"))
-                    .append(displayName)
-                    .append(Component.literal(" §7(" + desc.modelId() + ") "));
+        for (GtsandboxAddonRegistry.LocalAddonRecord record : addons) {
+            String addonId = record.meta().addonId();
+            boolean active = registry.isAddonActive(addonId);
+            Component statusTag = Component.translatable(active
+                    ? "gtsandbox.command.addon.tag_active"
+                    : "gtsandbox.command.addon.tag_disabled");
+            List<AddonModelDefinition> addonModels = registry.getModelsForAddon(addonId);
+            MutableComponent addonLine = Component.literal("  ")
+                    .append(statusTag)
+                    .append(Component.literal(" §f" + record.meta().displayName()))
+                    .append(Component.literal(" §7(" + addonId + " v" + record.meta().version() + ")"));
+            if (!record.meta().description().isBlank()) {
+                addonLine.withStyle(style -> style.withHoverEvent(new HoverEvent(
+                        HoverEvent.Action.SHOW_TEXT,
+                        Component.literal(record.meta().description()))));
+            }
+            source.sendSuccess(() -> addonLine, false);
 
-            MutableComponent applyBtn = Component.translatable("gtsandbox.command.model.apply_btn")
-                    .withStyle(style -> style
-                            .withColor(ChatFormatting.GREEN)
-                            .withClickEvent(new ClickEvent(
-                                    ClickEvent.Action.RUN_COMMAND,
-                                    "/gtsandbox model set " + desc.modelId()))
-                            .withHoverEvent(new HoverEvent(
-                                    HoverEvent.Action.SHOW_TEXT,
-                                    Component.translatable(
-                                            "gtsandbox.command.model.apply_hover",
-                                            displayName, rigSummary))));
+            // 若该扩展包额外注册了角色模型，缩进附带展示其外置模型入口（绝不显示内置模型）
+            if (active && !addonModels.isEmpty()) {
+                for (AddonModelDefinition modelDef : addonModels) {
+                    Component modelName = Component.literal(modelDef.displayName());
+                    MutableComponent modelLine = Component.literal("    §8└ §7")
+                            .append(modelName)
+                            .append(Component.literal(" §8(" + modelDef.modelId() + ") "));
 
-            MutableComponent inspectBtn = Component.literal(" ")
-                    .append(Component.translatable("gtsandbox.command.model.inspect_btn"))
-                    .withStyle(style -> style
-                            .withColor(ChatFormatting.YELLOW)
-                            .withClickEvent(new ClickEvent(
-                                    ClickEvent.Action.RUN_COMMAND,
-                                    "/gtaddons inspect " + desc.modelId()))
-                            .withHoverEvent(new HoverEvent(
-                                    HoverEvent.Action.SHOW_TEXT,
-                                    Component.translatable("gtsandbox.command.model.inspect_hover"))));
+                    MutableComponent applyBtn = Component.translatable("gtsandbox.command.model.apply_btn")
+                            .withStyle(style -> style
+                                    .withColor(ChatFormatting.GREEN)
+                                    .withClickEvent(new ClickEvent(
+                                            ClickEvent.Action.RUN_COMMAND,
+                                            "/gtsandbox model set " + modelDef.modelId()))
+                                    .withHoverEvent(new HoverEvent(
+                                            HoverEvent.Action.SHOW_TEXT,
+                                            Component.translatable(
+                                                    "gtsandbox.command.model.apply_hover",
+                                                    modelName,
+                                                    Component.literal(modelDef.rigSummary())))));
 
-            source.sendSuccess(() -> line.append(applyBtn).append(inspectBtn), false);
+                    MutableComponent inspectBtn = Component.literal(" ")
+                            .append(Component.translatable("gtsandbox.command.model.inspect_btn"))
+                            .withStyle(style -> style
+                                    .withColor(ChatFormatting.YELLOW)
+                                    .withClickEvent(new ClickEvent(
+                                            ClickEvent.Action.RUN_COMMAND,
+                                            "/gtaddons inspect " + modelDef.modelId()))
+                                    .withHoverEvent(new HoverEvent(
+                                            HoverEvent.Action.SHOW_TEXT,
+                                            Component.translatable("gtsandbox.command.model.inspect_hover"))));
+
+                    source.sendSuccess(() -> modelLine.append(applyBtn).append(inspectBtn), false);
+                }
+            }
         }
         return 1;
     }

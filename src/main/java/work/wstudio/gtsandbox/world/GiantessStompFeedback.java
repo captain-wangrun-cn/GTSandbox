@@ -199,7 +199,7 @@ public final class GiantessStompFeedback {
         }
 
         GiantessDestructionEngine.enqueueDirectedFootStomp(
-                level, footPos, footYawDeg, clampedScale, heavyCrush, isWater, profile
+                level, giantess, footPos, footYawDeg, clampedScale, heavyCrush, isWater, profile
         );
 
         float forceMul = (heavyCrush ? 1.85F : 1.55F) * Mth.clamp(kineticRatio * 0.58F + 0.35F, 0.85F, 2.00F);

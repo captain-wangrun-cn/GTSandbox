@@ -226,6 +226,23 @@ public final class GtsandboxAddonRegistry {
         return List.copyOf(this.localAddons.values());
     }
 
+    /**
+     * 获取指定扩展包注册的全部外置模型定义（不包含内置模型）。
+     */
+    public List<AddonModelDefinition> getModelsForAddon(@Nullable String addonId) {
+        if (addonId == null || addonId.isBlank()) {
+            return List.of();
+        }
+        String normalized = normalizeId(addonId);
+        List<AddonModelDefinition> result = new ArrayList<>();
+        for (AddonModelDefinition def : this.localModels.values()) {
+            if (normalized.equals(def.addonId())) {
+                result.add(def);
+            }
+        }
+        return List.copyOf(result);
+    }
+
     @Nullable
     public LocalAddonRecord getLocalAddon(@Nullable String addonId) {
         if (addonId == null || addonId.isBlank()) {
