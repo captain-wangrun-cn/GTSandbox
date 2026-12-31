@@ -3,7 +3,6 @@ package work.wstudio.gtsandbox.client.api;
 import com.mojang.logging.LogUtils;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
-import net.minecraftforge.common.MinecraftForge;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
@@ -67,9 +66,10 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
             return;
         }
         this.eventsDispatched = true;
-        MinecraftForge.EVENT_BUS.post(new GtsandboxClientAddonEvents.RegisterClientModelSpecsEvent(
-                this.addonSpecProvider));
-        MinecraftForge.EVENT_BUS.post(new GtsandboxClientAddonEvents.RegisterClientModelRenderersEvent(this));
+        GtsandboxAddonRegistry.postRegistrationEvent(
+                new GtsandboxClientAddonEvents.RegisterClientModelSpecsEvent(this.addonSpecProvider));
+        GtsandboxAddonRegistry.postRegistrationEvent(
+                new GtsandboxClientAddonEvents.RegisterClientModelRenderersEvent(this));
         LOGGER.info("[GTSandbox][AddonRender] 客户端扩展渲染事件派发完成: 规格模型={}, 自定义后端={}",
                 this.addonSpecProvider.getRegisteredCount(), this.customProviders.size());
     }

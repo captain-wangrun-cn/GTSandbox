@@ -3,7 +3,10 @@ package work.wstudio.gtsandbox.api;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.eventbus.ListenerList;
 import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.EventListenerHelper;
+import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueSet;
 import work.wstudio.gtsandbox.api.model.AddonModelDefinition;
@@ -34,32 +37,64 @@ public final class GtsandboxAddonEvents {
     }
 
     /**
-     * 扩展包元信息注册事件：所有需要参与双端校验与自动同步的附属 Mod 均应首先注册。
+     * 扩展包元信息注册事件：所有需要参与双端校验的附属 Mod 均应首先注册。
      */
     public static final class RegisterAddonsEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        @Nullable
         private final GtsandboxAddonRegistry registry;
 
-        RegisterAddonsEvent(GtsandboxAddonRegistry registry) {
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public RegisterAddonsEvent() {
+            this(null);
+        }
+
+        RegisterAddonsEvent(@Nullable GtsandboxAddonRegistry registry) {
             this.registry = registry;
         }
 
         public void register(GtsandboxAddonMeta meta) {
-            this.registry.registerAddonMeta(meta);
+            if (this.registry != null) {
+                this.registry.registerAddonMeta(meta);
+            }
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 
     /**
-     * 角色模型元数据注册事件（双端安全；客户端渲染绑请监听 {@code GtsandboxClientAddonEvents}）。
+     * 角色模型元数据注册事件（双端安全；客户端渲染绑定请监听 {@code GtsandboxClientAddonEvents}）。
      */
     public static final class RegisterModelsEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        @Nullable
         private final GtsandboxAddonRegistry registry;
 
-        RegisterModelsEvent(GtsandboxAddonRegistry registry) {
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public RegisterModelsEvent() {
+            this(null);
+        }
+
+        RegisterModelsEvent(@Nullable GtsandboxAddonRegistry registry) {
             this.registry = registry;
         }
 
         public void register(AddonModelDefinition definition) {
-            this.registry.registerModel(definition);
+            if (this.registry != null) {
+                this.registry.registerModel(definition);
+            }
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 
@@ -67,14 +102,30 @@ public final class GtsandboxAddonEvents {
      * 巨大娘音效集注册事件。
      */
     public static final class RegisterSoundSetsEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        @Nullable
         private final GtsandboxAddonRegistry registry;
 
-        RegisterSoundSetsEvent(GtsandboxAddonRegistry registry) {
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public RegisterSoundSetsEvent() {
+            this(null);
+        }
+
+        RegisterSoundSetsEvent(@Nullable GtsandboxAddonRegistry registry) {
             this.registry = registry;
         }
 
         public void register(GiantessSoundSet soundSet) {
-            this.registry.registerSoundSet(soundSet);
+            if (this.registry != null) {
+                this.registry.registerSoundSet(soundSet);
+            }
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 
@@ -82,14 +133,30 @@ public final class GtsandboxAddonEvents {
      * 巨大娘台词与语音集注册事件。
      */
     public static final class RegisterDialogueSetsEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        @Nullable
         private final GtsandboxAddonRegistry registry;
 
-        RegisterDialogueSetsEvent(GtsandboxAddonRegistry registry) {
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public RegisterDialogueSetsEvent() {
+            this(null);
+        }
+
+        RegisterDialogueSetsEvent(@Nullable GtsandboxAddonRegistry registry) {
             this.registry = registry;
         }
 
         public void register(GiantessDialogueSet dialogueSet) {
-            this.registry.registerDialogueSet(dialogueSet);
+            if (this.registry != null) {
+                this.registry.registerDialogueSet(dialogueSet);
+            }
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 

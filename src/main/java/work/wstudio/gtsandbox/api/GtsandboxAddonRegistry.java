@@ -2,6 +2,9 @@ package work.wstudio.gtsandbox.api;
 
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.IEventListener;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -11,6 +14,7 @@ import work.wstudio.gtsandbox.api.sound.GiantessSoundSet;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -73,10 +77,10 @@ public final class GtsandboxAddonRegistry {
         }
         this.bootstrapped = true;
 
-        MinecraftForge.EVENT_BUS.post(new GtsandboxAddonEvents.RegisterAddonsEvent(this));
-        MinecraftForge.EVENT_BUS.post(new GtsandboxAddonEvents.RegisterSoundSetsEvent(this));
-        MinecraftForge.EVENT_BUS.post(new GtsandboxAddonEvents.RegisterDialogueSetsEvent(this));
-        MinecraftForge.EVENT_BUS.post(new GtsandboxAddonEvents.RegisterModelsEvent(this));
+        postRegistrationEvent(new GtsandboxAddonEvents.RegisterAddonsEvent(this));
+        postRegistrationEvent(new GtsandboxAddonEvents.RegisterSoundSetsEvent(this));
+        postRegistrationEvent(new GtsandboxAddonEvents.RegisterDialogueSetsEvent(this));
+        postRegistrationEvent(new GtsandboxAddonEvents.RegisterModelsEvent(this));
 
         this.syncActiveModelsToCatalog();
         LOGGER.info("[GTSandbox][Addon] 扩展包初始化完成: 扩展包={}, 模型={}, 音效集={}, 台词集={}",
@@ -84,6 +88,38 @@ public final class GtsandboxAddonRegistry {
                 this.localModels.size(),
                 this.localSoundSets.size(),
                 this.localDialogueSets.size());
+    }
+
+    /**
+     * 派发 GTSandbox 扩展包注册事件。
+     * <p>Forge 1.20.1 在 {@code FMLCommonSetupEvent} / {@code FMLClientSetupEvent} 阶段尚未调用
+     * {@code MinecraftForge.EVENT_BUS.start()}（总线处于 {@code shutdown} 状态，直接 {@code post()} 会静默丢弃）。
+     * 此处仅针对 GTSandbox 自身注册事件直接调用已挂载监听器，避免提前开启全局总线影响其他模组。</p>
+     */
+    public static void postRegistrationEvent(Event event) {
+        try {
+            Class<?> busClass = MinecraftForge.EVENT_BUS.getClass();
+            Field shutdownField = busClass.getDeclaredField("shutdown");
+            shutdownField.setAccessible(true);
+            if (!shutdownField.getBoolean(MinecraftForge.EVENT_BUS)) {
+                MinecraftForge.EVENT_BUS.post(event);
+                return;
+            }
+            Field busIdField = busClass.getDeclaredField("busID");
+            busIdField.setAccessible(true);
+            int forgeBusId = busIdField.getInt(MinecraftForge.EVENT_BUS);
+            IEventListener[] listeners = event.getListenerList().getListeners(forgeBusId);
+            for (IEventListener listener : listeners) {
+                if (listener == null || listener.getClass() == EventPriority.class) {
+                    continue;
+                }
+                listener.invoke(event);
+            }
+        } catch (ReflectiveOperationException ex) {
+            LOGGER.error("[GTSandbox][Addon] 启动阶段派发注册事件 {} 失败，回退常规 post",
+                    event.getClass().getSimpleName(), ex);
+            MinecraftForge.EVENT_BUS.post(event);
+        }
     }
 
     void registerAddonMeta(GtsandboxAddonMeta meta) {

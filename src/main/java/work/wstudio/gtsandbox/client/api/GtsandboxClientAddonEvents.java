@@ -1,7 +1,9 @@
 package work.wstudio.gtsandbox.client.api;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.eventbus.ListenerList;
 import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.EventListenerHelper;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
@@ -53,14 +55,30 @@ public final class GtsandboxClientAddonEvents {
      * 简易模式：注册基于标准 {@link ResourceLocation} 的 GeckoLib 模型规格。
      */
     public static final class RegisterClientModelSpecsEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        @Nullable
         private final AddonModelRenderProvider provider;
 
-        RegisterClientModelSpecsEvent(AddonModelRenderProvider provider) {
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public RegisterClientModelSpecsEvent() {
+            this(null);
+        }
+
+        RegisterClientModelSpecsEvent(@Nullable AddonModelRenderProvider provider) {
             this.provider = provider;
         }
 
         public void register(ClientModelSpec spec) {
-            this.provider.registerSpec(spec);
+            if (this.provider != null) {
+                this.provider.registerSpec(spec);
+            }
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 
@@ -68,14 +86,30 @@ public final class GtsandboxClientAddonEvents {
      * 高级模式：注册自定义 {@link GiantessRenderProvider} 渲染后端。
      */
     public static final class RegisterClientModelRenderersEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        @Nullable
         private final GiantessRenderRegistry registry;
 
-        RegisterClientModelRenderersEvent(GiantessRenderRegistry registry) {
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public RegisterClientModelRenderersEvent() {
+            this(null);
+        }
+
+        RegisterClientModelRenderersEvent(@Nullable GiantessRenderRegistry registry) {
             this.registry = registry;
         }
 
         public void register(GiantessRenderProvider provider) {
-            this.registry.registerCustomProvider(provider);
+            if (this.registry != null) {
+                this.registry.registerCustomProvider(provider);
+            }
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 }
