@@ -71,6 +71,9 @@ public final class GiantessDirectedAttackController {
             @Nullable Vec3 impactPos,
             boolean impactIsPalm,
             boolean impactIsHeavyCrush,
+            double impactSpeed,
+            int impactHitIndex,
+            float impactPitchFactor,
             @Nullable Entity impactTargetEntity,
             boolean finished,
             Vec3 finalLeftFootWorld,
@@ -455,6 +458,8 @@ public final class GiantessDirectedAttackController {
         float armSpread;
         boolean fastSlam = false;
         @Nullable Vec3 impactPos = null;
+        double impactSpeed = 0.0D;
+        int impactHitIndex = Math.max(0, this.completedHits);
         boolean finished = false;
 
         // 支撑脚向对侧微移承重
@@ -494,6 +499,9 @@ public final class GiantessDirectedAttackController {
                 double groundY = GiantessMacroLocomotion.sampleFootSurfaceY(
                         level, strikeLandWorld.x, strikeLandWorld.z, this.activeStrikePos.y + 2.0D, scale);
                 impactPos = new Vec3(strikeLandWorld.x, groundY, strikeLandWorld.z);
+                // 由悬停蓄力抬脚高度与下砸时长估算落脚撞击末速（三次方加速曲线末端瞬时速度 ≈ 3 * 平均速度）
+                double dropDistWorld = Math.max(0.5D, strikeHoverPx.subtract(strikeLandPx).length() * unit);
+                impactSpeed = Mth.clamp((dropDistWorld / Math.max(1, slamDur)) * 1.85D, 1.35D, 8.5D);
                 if (this.useLeftFoot) {
                     this.leftFootAnchorWorld = impactPos;
                 } else {
@@ -613,7 +621,8 @@ public final class GiantessDirectedAttackController {
                 finished ? 0.0F : 0.95F, watchPitch, 0.0F,
                 lFootGroundW, rFootGroundW, lFootSwingPitch, rFootSwingPitch,
                 fastSlam,
-                impactPos, false, this.mode == MODE_STOMP_MULTI, tracked,
+                impactPos, false, this.mode == MODE_STOMP_MULTI,
+                impactSpeed, impactHitIndex, 0.0F, tracked,
                 finished, finalLeft, finalRight
         );
     }
@@ -667,6 +676,7 @@ public final class GiantessDirectedAttackController {
         double palmLerp;
         boolean fastSlam = false;
         @Nullable Vec3 impactPos = null;
+        double impactSpeed = 0.0D;
         boolean finished = false;
 
         if (this.phase == PHASE_WINDUP) {
@@ -706,6 +716,8 @@ public final class GiantessDirectedAttackController {
 
             if (this.phaseTicks >= slamDur) {
                 impactPos = strikeWorld;
+                double swingDistWorld = Math.max(0.5D, windupPeakWorld.distanceTo(strikeWorld));
+                impactSpeed = Mth.clamp((swingDistWorld / Math.max(1, slamDur)) * 1.55D, 1.25D, 7.8D);
                 this.completedHits++;
                 this.enterPhase(PHASE_HOLD);
             }
@@ -791,7 +803,8 @@ public final class GiantessDirectedAttackController {
                 finished ? 0.0F : 0.95F, watchPitch, 0.0F,
                 1.0F, 1.0F, 0.0F, 0.0F,
                 fastSlam,
-                impactPos, true, true, tracked,
+                impactPos, true, true,
+                impactSpeed, 0, lowNeed, tracked,
                 finished, finalLeft, finalRight
         );
     }

@@ -91,27 +91,54 @@ public final class GiantessStompFeedback {
             boolean isStrideRun,
             boolean isWater
     ) {
+        emitFootImpact(level, giantess, footPos, scale, isJog, isStrideRun, isWater, 0.0D, 0.0D);
+    }
+
+    /**
+     * 巨足踩实地面或踏入水体瞬间调用（携带真实水平速度与下落速度以精确驱动动能与硬度判定）。
+     */
+    public static void emitFootImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float scale,
+            boolean isJog,
+            boolean isStrideRun,
+            boolean isWater,
+            double horizSpeed,
+            double downSpeed
+    ) {
         if (level == null || footPos == null) {
             return;
         }
         float clampedScale = Math.max(1.0F, scale);
         float footR = Mth.clamp(clampedScale * 0.14F, 0.35F, 14.0F);
+        StompImpactPhysics.ImpactProfile profile = StompImpactPhysics.forFootstep(
+                clampedScale, isJog, isStrideRun, horizSpeed, downSpeed, isWater
+        );
+        float hardnessFactor = isWater ? 0.80F : StompImpactPhysics.sampleSurfaceHardnessFactor(level, footPos);
+        double baseRefEnergy = Math.max(0.4D, 1.60D * Math.pow(Math.max(0.15D, clampedScale / 10.0D), 0.72D));
+        float kineticRatio = (float) Mth.clamp(profile.kineticEnergy() / baseRefEnergy, 0.55D, 2.40D);
 
         if (enableParticles) {
             spawnImpactParticles(level, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
         }
 
         if (enableCameraShake) {
-            broadcastCameraShake(level, footPos, clampedScale, isJog, isStrideRun);
+            broadcastCameraShake(level, footPos, clampedScale, isJog, isStrideRun,
+                    Mth.clamp(kineticRatio * hardnessFactor, 0.65F, 2.35F));
         }
 
-        // 统一委托给分帧预算破坏与真实脚掌 OBB 轮廓脚印引擎（兼顾 5x~500x 零 TPS 爆炸，严格遵循建筑保护与分级开关）
+        // 统一委托给分帧预算破坏与真实脚掌 OBB 轮廓脚印引擎（依据真实动能与方块硬度逐层衰减）
         GiantessDestructionEngine.enqueueFootprintDestruction(
-                level, giantess, footPos, clampedScale, isJog, isStrideRun, isWater
+                level, giantess, footPos, clampedScale, isJog, isStrideRun, isWater, profile
         );
 
-        // 按踩踏伤害总开关与 5 类目标开关结算脚底伤害
-        StompDamageRules.applyFootStompDamage(level, giantess, footPos, clampedScale, footR, isJog, isStrideRun, isWater);
+        // 按踩踏伤害总开关、动能系数与 5 类目标开关结算脚底伤害
+        StompDamageRules.applyFootStompDamage(
+                level, giantess, footPos, clampedScale, footR, isJog, isStrideRun, isWater,
+                Mth.clamp(kineticRatio * 0.90D + (hardnessFactor - 1.0F) * 0.35D, 0.60D, 2.40D)
+        );
     }
 
     /**
@@ -128,29 +155,56 @@ public final class GiantessStompFeedback {
             boolean isWater,
             @Nullable Entity priorityTarget
     ) {
+        emitDirectedStompImpact(level, giantess, footPos, footYawDeg, scale, heavyCrush, 0.0D, 0, isWater, priorityTarget);
+    }
+
+    /**
+     * 玩家下达「指哪踩哪 / 连续踩扁」重踏落地瞬间调用（携带真实落脚末速与连击序号以计算动能与硬度疲劳衰减）。
+     */
+    public static void emitDirectedStompImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean heavyCrush,
+            double slamSpeed,
+            int hitIndex,
+            boolean isWater,
+            @Nullable Entity priorityTarget
+    ) {
         if (level == null || footPos == null) {
             return;
         }
         float clampedScale = Math.max(1.0F, scale);
         float footR = Mth.clamp(clampedScale * 0.16F, 0.55F, 18.0F);
+        StompImpactPhysics.ImpactProfile profile = StompImpactPhysics.forDirectedStomp(
+                clampedScale, heavyCrush, slamSpeed, hitIndex, isWater
+        );
+        float hardnessFactor = isWater ? 0.82F : StompImpactPhysics.sampleSurfaceHardnessFactor(level, footPos);
+        double baseRefEnergy = Math.max(0.4D, 1.60D * Math.pow(Math.max(0.15D, clampedScale / 10.0D), 0.72D));
+        float kineticRatio = (float) Mth.clamp(profile.kineticEnergy() / baseRefEnergy, 1.05D, 2.85D);
 
         if (enableParticles) {
             spawnImpactParticles(level, footPos, clampedScale, footR, true, true, isWater);
         }
 
         if (enableCameraShake) {
-            float radius = Mth.clamp(32.0F + clampedScale * 5.2F, 36.0F, 1450.0F) * (heavyCrush ? 1.25F : 1.12F);
-            float intensity = Mth.clamp(0.34F + clampedScale * 0.048F, 0.40F, 4.4F) * (heavyCrush ? 1.22F : 1.08F);
+            float radius = Mth.clamp(32.0F + clampedScale * 5.2F, 36.0F, 1450.0F)
+                    * Mth.clamp(0.88F + kineticRatio * 0.22F * hardnessFactor, 1.00F, 1.65F);
+            float intensity = Mth.clamp(0.34F + clampedScale * 0.048F, 0.40F, 4.4F)
+                    * Mth.clamp(0.80F + kineticRatio * 0.25F * hardnessFactor, 0.95F, 1.70F);
             broadcastCustomCameraShake(level, footPos, intensity, radius, heavyCrush ? 18 : 14);
         }
 
         GiantessDestructionEngine.enqueueDirectedFootStomp(
-                level, footPos, footYawDeg, clampedScale, heavyCrush, isWater
+                level, footPos, footYawDeg, clampedScale, heavyCrush, isWater, profile
         );
 
+        float forceMul = (heavyCrush ? 1.85F : 1.55F) * Mth.clamp(kineticRatio * 0.58F + 0.35F, 0.85F, 2.00F);
         StompDamageRules.applyDirectedImpactDamage(
                 level, giantess, footPos, clampedScale, footR * 1.18F,
-                heavyCrush ? 2.15F : 1.80F, isWater, priorityTarget
+                forceMul, isWater, priorityTarget
         );
     }
 
@@ -166,27 +220,52 @@ public final class GiantessStompFeedback {
             boolean isWater,
             @Nullable Entity priorityTarget
     ) {
+        emitDirectedPalmSlamImpact(level, giantess, palmPos, scale, 0.0D, 0.65F, isWater, priorityTarget);
+    }
+
+    /**
+     * 玩家下达「俯身手掌拍砸」命中瞬间调用（携带真实挥拍末速与俯身质量系数）。
+     */
+    public static void emitDirectedPalmSlamImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 palmPos,
+            float scale,
+            double slamSpeed,
+            float pitchFactor,
+            boolean isWater,
+            @Nullable Entity priorityTarget
+    ) {
         if (level == null || palmPos == null) {
             return;
         }
         float clampedScale = Math.max(1.0F, scale);
         float slamRadius = Mth.clamp(clampedScale * 0.22F, 1.35F, 26.0F);
+        StompImpactPhysics.ImpactProfile profile = StompImpactPhysics.forPalmSlam(
+                clampedScale, slamSpeed, pitchFactor, isWater
+        );
+        float hardnessFactor = isWater ? 0.82F : StompImpactPhysics.sampleSurfaceHardnessFactor(level, palmPos);
+        double baseRefEnergy = Math.max(0.4D, 1.60D * Math.pow(Math.max(0.15D, clampedScale / 10.0D), 0.72D));
+        float kineticRatio = (float) Mth.clamp(profile.kineticEnergy() / baseRefEnergy, 0.90D, 2.50D);
 
         if (enableParticles) {
             spawnImpactParticles(level, palmPos, clampedScale, Math.min(slamRadius, 18.0F), true, true, isWater);
         }
 
         if (enableCameraShake) {
-            float radius = Mth.clamp(30.0F + clampedScale * 4.8F, 32.0F, 1350.0F);
-            float intensity = Mth.clamp(0.30F + clampedScale * 0.042F, 0.35F, 4.0F);
+            float radius = Mth.clamp(30.0F + clampedScale * 4.8F, 32.0F, 1350.0F)
+                    * Mth.clamp(0.85F + kineticRatio * 0.20F * hardnessFactor, 0.95F, 1.55F);
+            float intensity = Mth.clamp(0.30F + clampedScale * 0.042F, 0.35F, 4.0F)
+                    * Mth.clamp(0.78F + kineticRatio * 0.22F * hardnessFactor, 0.90F, 1.55F);
             broadcastCustomCameraShake(level, palmPos, intensity, radius, 15);
         }
 
-        GiantessDestructionEngine.enqueueDirectedPalmSlam(level, palmPos, slamRadius, clampedScale, isWater);
+        GiantessDestructionEngine.enqueueDirectedPalmSlam(level, palmPos, slamRadius, clampedScale, isWater, profile);
 
+        float forceMul = 1.65F * Mth.clamp(kineticRatio * 0.55F + 0.35F, 0.85F, 1.85F);
         StompDamageRules.applyDirectedImpactDamage(
                 level, giantess, palmPos, clampedScale, Math.min(slamRadius * 1.15F, 24.0F),
-                1.95F, isWater, priorityTarget
+                forceMul, isWater, priorityTarget
         );
     }
 
@@ -201,38 +280,62 @@ public final class GiantessStompFeedback {
             float fallDistance,
             boolean isWater
     ) {
+        emitHeavyLandingImpact(level, giantess, impactPos, scale, fallDistance, 0.0D, isWater);
+    }
+
+    /**
+     * 高空坠落重击砸地瞬间调用（携带坠落高度与撞击瞬间垂直速度以精准估算势能转动能）。
+     */
+    public static void emitHeavyLandingImpact(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 impactPos,
+            float scale,
+            float fallDistance,
+            double impactSpeedY,
+            boolean isWater
+    ) {
         if (level == null || impactPos == null) {
             return;
         }
         float clampedScale = Math.max(1.0F, scale);
-        float fallRatio = Mth.clamp(fallDistance / Math.max(6.0F, clampedScale * 0.65F), 0.35F, 2.2F);
-        boolean heavy = fallDistance >= Math.max(6.0F, clampedScale * 0.42F);
-        float impactR = Mth.clamp(clampedScale * (0.20F + Math.min(0.22F, fallRatio * 0.14F)), 1.0F, 48.0F);
+        StompImpactPhysics.ImpactProfile profile = StompImpactPhysics.forHeavyLanding(
+                clampedScale, fallDistance, impactSpeedY, isWater
+        );
+        float hardnessFactor = isWater ? 0.78F : StompImpactPhysics.sampleSurfaceHardnessFactor(level, impactPos);
+        double baseRefEnergy = Math.max(0.4D, 1.60D * Math.pow(Math.max(0.15D, clampedScale / 10.0D), 0.72D));
+        float kineticRatio = (float) Mth.clamp(profile.kineticEnergy() / baseRefEnergy, 0.85D, 4.20D);
+        float fallRatio = Mth.clamp(fallDistance / Math.max(6.0F, clampedScale * 0.65F), 0.35F, 2.8F);
+        boolean heavy = fallDistance >= Math.max(6.0F, clampedScale * 0.42F) || kineticRatio >= 1.9F;
+        float impactR = Mth.clamp(clampedScale * (0.20F + Math.min(0.32F, fallRatio * 0.14F + (kineticRatio - 1.0F) * 0.06F)), 1.0F, 52.0F);
 
         if (enableParticles) {
             spawnImpactParticles(level, impactPos, clampedScale, Math.min(impactR, 18.0F), true, heavy, isWater);
         }
 
         if (enableCameraShake) {
-            float radius = Mth.clamp(28.0F + clampedScale * 4.8F, 30.0F, 1400.0F) * (heavy ? 1.35F : 1.10F);
-            float intensity = Mth.clamp((0.30F + clampedScale * 0.042F) * (0.95F + fallRatio * 0.45F), 0.35F, 4.2F);
-            int durationTicks = heavy ? 18 : 13;
+            float radius = Mth.clamp(28.0F + clampedScale * 4.8F, 30.0F, 1400.0F)
+                    * Mth.clamp(0.90F + kineticRatio * 0.24F * hardnessFactor, 1.00F, 1.85F);
+            float intensity = Mth.clamp(0.30F + clampedScale * 0.042F, 0.35F, 4.2F)
+                    * Mth.clamp(0.85F + kineticRatio * 0.32F * hardnessFactor, 0.95F, 2.15F);
+            int durationTicks = heavy ? Mth.clamp(16 + Math.round(kineticRatio * 2.5F), 16, 26) : 13;
             broadcastCustomCameraShake(level, impactPos, intensity, radius, durationTicks);
         }
 
         if (!isWater) {
             if (GiantessDestructionEngine.enableFullBodyDestruction) {
-                GiantessDestructionEngine.enqueueLocalizedImpact(level, impactPos, impactR, clampedScale, heavy);
+                GiantessDestructionEngine.enqueueLocalizedImpact(level, impactPos, impactR, clampedScale, heavy, profile);
             }
         } else if (GiantessDestructionEngine.destructionLevel == GiantessDestructionEngine.DestructionLevel.CATACLYSM
                 && clampedScale >= 18.0F) {
             GiantessDestructionEngine.enqueueFootprintDestruction(
-                    level, giantess, impactPos, clampedScale, true, heavy, true
+                    level, giantess, impactPos, clampedScale, true, heavy, true, profile
             );
         }
 
         StompDamageRules.applyFootStompDamage(
-                level, giantess, impactPos, clampedScale, Math.min(impactR, 22.0F), true, heavy, isWater
+                level, giantess, impactPos, clampedScale, Math.min(impactR, 22.0F), true, heavy, isWater,
+                Mth.clamp(kineticRatio * 0.95D, 0.85D, 3.40D)
         );
     }
 
@@ -503,12 +606,15 @@ public final class GiantessStompFeedback {
             Vec3 footPos,
             float scale,
             boolean isJog,
-            boolean isStrideRun
+            boolean isStrideRun,
+            float energyHardnessMul
     ) {
         float radius = Mth.clamp(22.0F + scale * 3.8F, 24.0F, 1200.0F)
-                * (isStrideRun ? 1.45F : isJog ? 1.12F : 1.0F);
+                * (isStrideRun ? 1.45F : isJog ? 1.12F : 1.0F)
+                * Mth.clamp(0.75F + energyHardnessMul * 0.25F, 0.80F, 1.55F);
         float intensity = Mth.clamp(0.18F + scale * 0.032F, 0.22F, 3.2F)
-                * (isStrideRun ? 1.55F : isJog ? 1.15F : 0.85F);
+                * (isStrideRun ? 1.55F : isJog ? 1.15F : 0.85F)
+                * Mth.clamp(energyHardnessMul, 0.70F, 1.75F);
         int durationTicks = isStrideRun ? 14 : 10;
         broadcastCustomCameraShake(level, footPos, intensity, radius, durationTicks);
     }

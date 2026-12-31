@@ -510,16 +510,55 @@ public final class GiantessDestructionEngine {
             boolean isStrideRun,
             boolean isWater
     ) {
+        StompImpactPhysics.ImpactProfile profile = StompImpactPhysics.forFootstep(
+                scale, isJog, isStrideRun, 0.0D, 0.0D, isWater
+        );
+        enqueueFootprintDestruction(level, footPos, footYawDeg, scale, isJog, isStrideRun, isWater, profile);
+    }
+
+    /**
+     * 巨足踩实地面瞬间调用（附带真实动能快照 {@link StompImpactPhysics.ImpactProfile}）。
+     */
+    public static void enqueueFootprintDestruction(
+            ServerLevel level,
+            @Nullable GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float scale,
+            boolean isJog,
+            boolean isStrideRun,
+            boolean isWater,
+            StompImpactPhysics.ImpactProfile profile
+    ) {
+        float footYawDeg = resolveFootYawDeg(giantess, footPos);
+        enqueueFootprintDestruction(level, footPos, footYawDeg, scale, isJog, isStrideRun, isWater, profile);
+    }
+
+    /**
+     * 巨足踩实地面瞬间调用（附带明确脚掌朝向与真实动能快照）。
+     */
+    public static void enqueueFootprintDestruction(
+            ServerLevel level,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean isJog,
+            boolean isStrideRun,
+            boolean isWater,
+            StompImpactPhysics.ImpactProfile profile
+    ) {
+        StompImpactPhysics.ImpactProfile resolved = profile != null
+                ? profile
+                : StompImpactPhysics.forFootstep(scale, isJog, isStrideRun, 0.0D, 0.0D, isWater);
         enqueueFootprintDestructionInternal(
                 level, footPos, footYawDeg, scale, isJog, isStrideRun, isWater,
-                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0
+                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0, resolved
         );
     }
 
     /**
      * 玩家明确下令「指哪踩哪 / 连续踩扁」脚掌重踏落地瞬间调用：
      * - 当 {@link #directedStompFollowGlobal} 为 {@code true} 时，严格沿用全局破坏等级与建筑保护；
-     * - 当 {@link #directedStompFollowGlobal} 为 {@code false} 时，强制启用拆迁/天崩破坏并解除建筑保护（仍绝对保护基岩等不可破坏块）。
+     * - 当 {@link #directedStompFollowGlobal} 为 {@code false} 时，强制启用拆迁/天崩破坏并解除建筑保护（仍受真实动能与方块硬度约束）。
      */
     public static void enqueueDirectedFootStomp(
             ServerLevel level,
@@ -529,13 +568,34 @@ public final class GiantessDestructionEngine {
             boolean heavyCrush,
             boolean isWater
     ) {
+        enqueueDirectedFootStomp(
+                level, footPos, footYawDeg, scale, heavyCrush, isWater,
+                StompImpactPhysics.forDirectedStomp(scale, heavyCrush, 0.0D, 0, isWater)
+        );
+    }
+
+    /**
+     * 玩家明确下令「指哪踩哪 / 连续踩扁」脚掌重踏落地瞬间调用（附带真实撞击速度与连踩疲劳快照）。
+     */
+    public static void enqueueDirectedFootStomp(
+            ServerLevel level,
+            Vec3 footPos,
+            float footYawDeg,
+            float scale,
+            boolean heavyCrush,
+            boolean isWater,
+            StompImpactPhysics.ImpactProfile profile
+    ) {
         if (level == null || footPos == null) {
             return;
         }
+        StompImpactPhysics.ImpactProfile resolved = profile != null
+                ? profile
+                : StompImpactPhysics.forDirectedStomp(scale, heavyCrush, 0.0D, 0, isWater);
         if (directedStompFollowGlobal) {
             enqueueFootprintDestructionInternal(
                     level, footPos, footYawDeg, scale, true, true, isWater,
-                    destructionLevel, GiantessStompFeedback.protectBuildings, false, 0
+                    destructionLevel, GiantessStompFeedback.protectBuildings, false, 0, resolved
             );
             return;
         }
@@ -544,7 +604,7 @@ public final class GiantessDestructionEngine {
                 : DestructionLevel.COLLAPSE;
         enqueueFootprintDestructionInternal(
                 level, footPos, footYawDeg, scale, true, true, isWater,
-                forcedMode, false, true, heavyCrush ? 2 : 1
+                forcedMode, false, true, heavyCrush ? 1 : 0, resolved
         );
     }
 
@@ -559,9 +619,29 @@ public final class GiantessDestructionEngine {
             float scale,
             boolean isWater
     ) {
+        enqueueDirectedPalmSlam(
+                level, palmPos, radius, scale, isWater,
+                StompImpactPhysics.forPalmSlam(scale, 0.0D, 0.65F, isWater)
+        );
+    }
+
+    /**
+     * 玩家明确下令「俯身手掌拍砸」命中瞬间调用（附带挥拍动能快照）。
+     */
+    public static void enqueueDirectedPalmSlam(
+            ServerLevel level,
+            Vec3 palmPos,
+            float radius,
+            float scale,
+            boolean isWater,
+            StompImpactPhysics.ImpactProfile profile
+    ) {
         if (level == null || palmPos == null || radius <= 0.1F) {
             return;
         }
+        StompImpactPhysics.ImpactProfile resolved = profile != null
+                ? profile
+                : StompImpactPhysics.forPalmSlam(scale, 0.0D, 0.65F, isWater);
         boolean followGlobal = directedStompFollowGlobal;
         DestructionLevel mode = followGlobal
                 ? destructionLevel
@@ -578,13 +658,13 @@ public final class GiantessDestructionEngine {
             return;
         }
 
-        // 1. 先规划以掌心为中心的 3D 球形结构砸碎（适合砸塌高墙、屋顶、树冠与岩石凸起）
+        // 1. 先规划以掌心为中心的 3D 球形结构砸碎（依据真实动能与方块硬度判定击碎或压裂）
         if (mode.isAtLeast(DestructionLevel.FOOTPRINT)) {
-            planDirected3DSmash(level, palmPos, radius, scale, mode, protect, forceOverride);
+            planDirected3DSmash(level, palmPos, radius, scale, mode, protect, forceOverride, resolved);
         }
 
         // 2. 同步规划贴地冲击坑与放射裂纹
-        enqueueLocalizedImpactInternal(level, palmPos, radius, scale, true, mode, protect, forceOverride, 1);
+        enqueueLocalizedImpactInternal(level, palmPos, radius, scale, true, mode, protect, forceOverride, 0, resolved);
     }
 
     private static void planDirected3DSmash(
@@ -594,7 +674,8 @@ public final class GiantessDestructionEngine {
             float scale,
             DestructionLevel mode,
             boolean protect,
-            boolean forceOverride
+            boolean forceOverride,
+            StompImpactPhysics.ImpactProfile profile
     ) {
         double clampedR = Mth.clamp(radius, 1.2F, 28.0F);
         int rCeil = Mth.ceil(clampedR);
@@ -615,6 +696,7 @@ public final class GiantessDestructionEngine {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         RandomSource rng = level.random;
         long seed = computeSpatialSeed(center.x, center.z, radius * 29.0F);
+        double baseEnergy = profile.effectiveEnergyDensity(mode);
 
         for (int dx = -rCeil; dx <= rCeil && planned.size() < maxOps; dx += step) {
             for (int dz = -rCeil; dz <= rCeil && planned.size() < maxOps; dz += step) {
@@ -647,13 +729,25 @@ public final class GiantessDestructionEngine {
                         continue;
                     }
 
-                    boolean canBreak = isSoftCrushable(state, protect)
-                            || state.is(BlockTags.LEAVES)
-                            || (mode.isAtLeast(DestructionLevel.COLLAPSE)
-                                    && (state.is(BlockTags.LOGS)
-                                            || canCarveMaterial(state, scale, true, mode, protect)
-                                            || (!protect && !state.is(Blocks.OBSIDIAN) && !state.is(Blocks.CRYING_OBSIDIAN))));
+                    // 依据掌心径向衰减的局部动能与方块真实硬度/抗爆性判定：击碎 → 压裂 → 无损阻挡
+                    double radialFalloff = 1.0D - Math.sqrt(distSq / rSq) * 0.48D;
+                    double localEnergy = baseEnergy * radialFalloff;
+                    StompImpactPhysics.BlockResistance res =
+                            StompImpactPhysics.evaluateBlock(level, cursor, state, profile);
+                    boolean softOrLeaf = isSoftCrushable(state, protect) || state.is(BlockTags.LEAVES);
+                    boolean canBreak = softOrLeaf || res.canBreak(localEnergy, profile, mode);
+
                     if (!canBreak) {
+                        // 动能不足以击碎时，检查是否达到压裂门槛（如石砖震裂、石头碎为圆石）
+                        if (res.canCrack(localEnergy, profile, mode)) {
+                            BlockState cracked = StompImpactPhysics.chooseCrackedState(level, cursor, state, rng);
+                            if (cracked != null && !cracked.equals(state)) {
+                                tryAddOp(planned, seenPos, new BlockOp(
+                                        cursor.immutable(), cracked, OpType.REPLACE,
+                                        tieDist(distSq, wy), (rng.nextInt(4) == 0), false, null, null
+                                ), maxOps);
+                            }
+                        }
                         continue;
                     }
 
@@ -701,7 +795,8 @@ public final class GiantessDestructionEngine {
             DestructionLevel mode,
             boolean protect,
             boolean forceOverride,
-            int extraDepthBoost
+            int extraDepthBoost,
+            StompImpactPhysics.ImpactProfile profile
     ) {
         if (level == null || footPos == null || mode == DestructionLevel.OFF) {
             return;
@@ -734,7 +829,7 @@ public final class GiantessDestructionEngine {
                 halfW, halfL, rimWidth
         );
 
-        int maxDepth = Math.min(10, computeMaxCarveDepth(clampedScale, mode, isJog, isStrideRun) + extraDepthBoost);
+        int maxDepth = Math.min(10, StompImpactPhysics.computeMaxCarveDepth(profile, mode) + extraDepthBoost);
         int fissureBudget = (mode == DestructionLevel.CATACLYSM && clampedScale >= 12.0F)
                 ? CATACLYSM_FISSURE_BUDGET
                 : 0;
@@ -816,7 +911,7 @@ public final class GiantessDestructionEngine {
                 planColumn(
                         level, wx, wz, footFloorY, scanUp, scanDown, minSafeY, maxWorldY,
                         sdf, rimWidth, halfW, maxDepth, clampedScale, isStrideRun, mode, protect,
-                        giantTerracedMode, distSq, seed, mainBudget,
+                        giantTerracedMode, distSq, seed, mainBudget, profile,
                         planned, seenPos, debrisCandidates, counters
                 );
             }
@@ -826,7 +921,7 @@ public final class GiantessDestructionEngine {
         if (fissureBudget > 0 && planned.size() < MAX_OPS_PER_FOOTPRINT) {
             planCataclysmFissures(
                     level, frame, footFloorY, minSafeY, maxWorldY, clampedScale,
-                    protect, seed, MAX_OPS_PER_FOOTPRINT, planned, seenPos, debrisCandidates
+                    protect, seed, MAX_OPS_PER_FOOTPRINT, profile, planned, seenPos, debrisCandidates
             );
             spawnCataclysmPlume(level, footPos, clampedScale, false);
         }
@@ -860,9 +955,29 @@ public final class GiantessDestructionEngine {
             float scale,
             boolean heavy
     ) {
+        StompImpactPhysics.ImpactProfile profile = heavy
+                ? StompImpactPhysics.forHeavyLanding(scale, Math.max(4.0F, scale * 0.55F), 0.0D, false)
+                : StompImpactPhysics.forFootstep(scale, false, false, 0.0D, 0.0D, false);
+        enqueueLocalizedImpact(level, center, radius, scale, heavy, profile);
+    }
+
+    /**
+     * 局部强力冲击破坏入口（附带真实动能快照 {@link StompImpactPhysics.ImpactProfile}）。
+     */
+    public static void enqueueLocalizedImpact(
+            ServerLevel level,
+            Vec3 center,
+            float radius,
+            float scale,
+            boolean heavy,
+            StompImpactPhysics.ImpactProfile profile
+    ) {
+        StompImpactPhysics.ImpactProfile resolved = profile != null
+                ? profile
+                : StompImpactPhysics.forHeavyLanding(scale, heavy ? Math.max(4.0F, scale * 0.55F) : 2.0F, 0.0D, false);
         enqueueLocalizedImpactInternal(
                 level, center, radius, scale, heavy,
-                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0
+                destructionLevel, GiantessStompFeedback.protectBuildings, false, 0, resolved
         );
     }
 
@@ -875,7 +990,8 @@ public final class GiantessDestructionEngine {
             DestructionLevel mode,
             boolean protect,
             boolean forceOverride,
-            int extraDepthBoost
+            int extraDepthBoost,
+            StompImpactPhysics.ImpactProfile profile
     ) {
         if (level == null || center == null || radius <= 0.1F || mode == DestructionLevel.OFF) {
             return;
@@ -886,10 +1002,7 @@ public final class GiantessDestructionEngine {
                 ? Mth.clamp(clampedRadius * 0.28D, 0.90D, 5.5D)
                 : 0.20D;
 
-        int maxDepth = Math.min(10, computeMaxCarveDepth(clampedScale, mode, heavy, heavy) + extraDepthBoost);
-        if (!heavy) {
-            maxDepth = Math.max(0, maxDepth - 1);
-        }
+        int maxDepth = Math.min(12, StompImpactPhysics.computeMaxCarveDepth(profile, mode) + extraDepthBoost);
 
         int fissureBudget = (mode == DestructionLevel.CATACLYSM && heavy && clampedScale >= 14.0F)
                 ? Math.min(480, CATACLYSM_FISSURE_BUDGET)
@@ -948,7 +1061,7 @@ public final class GiantessDestructionEngine {
                 planColumn(
                         level, wx, wz, centerFloorY, scanUp, scanDown, minSafeY, maxWorldY,
                         sdf, rimWidth, clampedRadius, maxDepth, clampedScale, heavy, mode, protect,
-                        terraced, dx * dx + dz * dz, seed, mainBudget,
+                        terraced, dx * dx + dz * dz, seed, mainBudget, profile,
                         planned, seenPos, debrisCandidates, counters
                 );
             }
@@ -962,7 +1075,7 @@ public final class GiantessDestructionEngine {
             );
             planCataclysmFissures(
                     level, radialFrame, centerFloorY, minSafeY, maxWorldY, clampedScale,
-                    protect, seed, MAX_OPS_PER_FOOTPRINT, planned, seenPos, debrisCandidates
+                    protect, seed, MAX_OPS_PER_FOOTPRINT, profile, planned, seenPos, debrisCandidates
             );
         }
 
@@ -1049,7 +1162,7 @@ public final class GiantessDestructionEngine {
                     ? supportFloorY + 1
                     : supportFloorY;
             planSingleObbSweep(
-                    level, box, scale, mode, protect, climbing, standing, highMomentum,
+                    level, box, scale, mode, protect, climbing, standing, highMomentum, motion,
                     boxFloorY, minSafeY, maxWorldY, entityCenter, sweepDir, remainingProbeBudget,
                     planned, seenPos, debrisCandidates, debrisDirections, counters
             );
@@ -1138,11 +1251,15 @@ public final class GiantessDestructionEngine {
         int minZ = Mth.floor(minBoxZ - rimWidth);
         int maxZ = Mth.ceil(maxBoxZ + rimWidth);
 
-        // 姿态落座深度比奔跑脚印更克制（约 55%~70%，悬崖边最多仅压 1 层），防止坐进深坑卡住
-        int rawDepth = computeMaxCarveDepth(scale, mode, false, false);
+        // 姿态落座基于静态受压动能模型（悬崖边与趴卧/蜷睡更克制），只压实松软地表而不伤硬岩
+        boolean isWater = giantess.isInWater();
+        StompImpactPhysics.ImpactProfile settleProfile = StompImpactPhysics.forPostureSettle(
+                scale, cliffEdgeSitting, isWater
+        );
+        int rawDepth = StompImpactPhysics.computeMaxCarveDepth(settleProfile, mode);
         int maxDepth = cliffEdgeSitting
                 ? Math.min(1, rawDepth)
-                : Mth.clamp((int) Math.round(rawDepth * 0.65D), 0, 4);
+                : Mth.clamp(rawDepth, 0, 4);
         if (posture == GiantessDummyEntity.POSTURE_LYING || posture == GiantessDummyEntity.POSTURE_CURL_SLEEP) {
             maxDepth = Math.min(maxDepth, 3);
         }
@@ -1195,7 +1312,7 @@ public final class GiantessDestructionEngine {
                 planColumn(
                         level, wx, wz, baseFloorY, scanUp, scanDown, minSafeY, maxWorldY,
                         sdf, rimWidth, effectiveHalfW, maxDepth, scale, false, mode, protect,
-                        terraced, distSq, seed, MAX_OPS_PER_POSTURE_SETTLE,
+                        terraced, distSq, seed, MAX_OPS_PER_POSTURE_SETTLE, settleProfile,
                         planned, seenPos, debrisCandidates, counters
                 );
             }
@@ -1239,6 +1356,8 @@ public final class GiantessDestructionEngine {
         int maxRockChips = (mode == DestructionLevel.CATACLYSM) ? 5 : 3;
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        StompImpactPhysics.ImpactProfile gripProfile = StompImpactPhysics.forClimbGrip(clampedScale);
+        double gripEnergy = gripProfile.effectiveEnergyDensity(mode);
         double radiusSq = radius * radius;
         for (int dx = -rCeil; dx <= rCeil && planned.size() < MAX_OPS_PER_CLIMB_GRIP; dx++) {
             for (int dy = -1; dy <= rCeil && planned.size() < MAX_OPS_PER_CLIMB_GRIP; dy++) {
@@ -1286,10 +1405,15 @@ public final class GiantessDestructionEngine {
                         continue;
                     }
 
-                    // 3. COLLAPSE+：在手掌上方/外侧少量剥落表层脆岩/土块（绝不挖掉 dy <= 0 的抓握承托块！）
+                    // 3. COLLAPSE+：在手掌上方/外侧少量剥落表层脆岩/土块（受动能与硬度约束，绝不挖掉 dy <= 0 的抓握承托块！）
                     if (mode.isAtLeast(DestructionLevel.COLLAPSE) && dy >= 1 && rockChips < maxRockChips
                             && (isMalleableTerrain(state) || isNaturalRock(state))
                             && rng.nextFloat() < 0.32F) {
+                        StompImpactPhysics.BlockResistance gripRes =
+                                StompImpactPhysics.evaluateBlock(level, cursor, state, gripProfile);
+                        if (!gripRes.canBreak(gripEnergy, gripProfile, mode)) {
+                            continue;
+                        }
                         BlockPos imm = cursor.immutable();
                         if (protect && hasProtectedAboveDependency(level, imm)) {
                             continue;
@@ -1353,6 +1477,7 @@ public final class GiantessDestructionEngine {
             boolean climbing,
             boolean standing,
             boolean highMomentum,
+            double boxSpeed,
             int floorGuardY,
             int minSafeY,
             int maxWorldY,
@@ -1390,7 +1515,11 @@ public final class GiantessDestructionEngine {
         int phaseX = (int) Math.floorMod(sampleCycle, step);
         int phaseZ = (int) Math.floorMod(sampleCycle / step, step);
         int phaseY = (int) Math.floorMod(sampleCycle / ((long) step * step), step);
-        double pad = 0.22D;
+        // 按 OBB 局部区域质量与实际帧间位移线速度计算该肢体本次扫掠动能
+        StompImpactPhysics.ImpactProfile boxProfile = StompImpactPhysics.forBodySweepBox(
+                scale, box.region, Math.max(0.05D, boxSpeed), highMomentum
+        );
+        double boxEnergy = boxProfile.effectiveEnergyDensity(mode);
         RandomSource rng = level.random;
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
@@ -1412,9 +1541,9 @@ public final class GiantessDestructionEngine {
                     remainingProbeBudget[0]--;
                     // 精确 3D 旋转 OBB 局部坐标包含检测
                     Vec3 local = box.worldToLocal(new Vec3(wx + 0.5D, wy + 0.5D, wz + 0.5D));
-                    if (Math.abs(local.x) > box.hx + pad
-                            || Math.abs(local.y) > box.hy + pad
-                            || Math.abs(local.z) > box.hz + pad) {
+                    if (Math.abs(local.x) > box.hx + 0.22D
+                            || Math.abs(local.y) > box.hy + 0.22D
+                            || Math.abs(local.z) > box.hz + 0.22D) {
                         continue;
                     }
 
@@ -1499,17 +1628,19 @@ public final class GiantessDestructionEngine {
                         continue;
                     }
 
-                    boolean canBreak = canCarveMaterial(state, scale, highMomentum, mode, protect);
-                    if (!canBreak && !protect && GiantessStompFeedback.isProtectedBuildingBlock(state)) {
-                        canBreak = !state.is(Blocks.OBSIDIAN) && !state.is(Blocks.CRYING_OBSIDIAN);
-                    }
+                    StompImpactPhysics.BlockResistance sweepRes =
+                            StompImpactPhysics.evaluateBlock(level, cursor, state, boxProfile);
+                    boolean canBreak = sweepRes.canBreak(boxEnergy, boxProfile, mode);
                     if (!canBreak) {
-                        continue;
-                    }
-
-                    // 非 CATACLYSM 档位下，自然硬岩仅由大体型或冲刺撞击粉碎，保持物理层次感
-                    if (mode == DestructionLevel.COLLAPSE && isNaturalRock(state)
-                            && scale < 16.0F && !highMomentum) {
+                        if (sweepRes.canCrack(boxEnergy, boxProfile, mode)) {
+                            BlockState cracked = StompImpactPhysics.chooseCrackedState(level, cursor, state, rng);
+                            if (cracked != null && !cracked.equals(state)) {
+                                tryAddOp(planned, seenPos, new BlockOp(
+                                        cursor.immutable(), cracked, OpType.REPLACE,
+                                        tieDist(distSq, wy), (rng.nextInt(4) == 0), false, null, null
+                                ), MAX_OPS_PER_BODY_SWEEP);
+                            }
+                        }
                         continue;
                     }
 
@@ -1836,6 +1967,7 @@ public final class GiantessDestructionEngine {
             double distSq,
             long seed,
             int budgetLimit,
+            StompImpactPhysics.ImpactProfile profile,
             List<BlockOp> planned,
             Set<Long> seenPos,
             List<Integer> debrisCandidates,
@@ -1912,7 +2044,7 @@ public final class GiantessDestructionEngine {
         if (sdf >= 0.0D) {
             planRimUpheaval(
                     level, surfacePos, surfaceState, sdf, rimWidth, baseFloorY, scale,
-                    mode, protect, distSq, seed, budgetLimit, planned, seenPos
+                    mode, protect, distSq, seed, budgetLimit, profile, planned, seenPos
             );
             return;
         }
@@ -1926,19 +2058,23 @@ public final class GiantessDestructionEngine {
         if (isProtected && mode.isAtLeast(DestructionLevel.COLLAPSE)) {
             planBuildingCollapse(
                     level, surfacePos, scale, baseFloorY, minSafeY, maxWorldY, distSq,
-                    budgetLimit, planned, seenPos, debrisCandidates, counters
+                    budgetLimit, profile, mode, planned, seenPos, debrisCandidates, counters
             );
             return;
         }
 
-        // 4. 计算本列目标压陷深度（由足底 SDF 驱动：足跟与前掌更深，足弓自然较浅）
+        // 4. 计算本列目标压陷深度与穿透能量（由足底 SDF 驱动：足跟与前掌更深，足弓自然较浅）
+        double depthNorm = Mth.clamp(-sdf / Math.max(0.6D, halfW * 0.82D), 0.0D, 1.0D);
+        double sdfProfile = Math.pow(depthNorm, 0.65D);
+        double columnEnergy = profile.effectiveEnergyDensity(mode) * (0.45D + 0.85D * sdfProfile);
         int colDepth = computeColumnDepth(sdf, halfW, maxDepth, giantTerracedMode, wx, wz, seed);
 
-        // 5. 天崩地裂档山体削坡：当山坡高于脚底基准面时自顶向下削切悬垂坡体
+        // 5. 天崩地裂档山体削坡：自顶向下逐层消耗能量，遇超硬岩体或能量耗尽时压裂后停止
         int shaveStartY = surfacePos.getY();
         if (mode == DestructionLevel.CATACLYSM && shaveStartY > baseFloorY + 1
                 && counters.shaveOps < MAX_SHAVE_OPS_PER_FOOTPRINT) {
-            int maxShaveLayers = Math.min(6, shaveStartY - baseFloorY);
+            int maxShaveLayers = Math.min(8, shaveStartY - baseFloorY);
+            double remainingShaveEnergy = profile.effectiveEnergyDensity(mode) * (1.15D + 0.65D * sdfProfile);
             for (int i = 0; i < maxShaveLayers && planned.size() < budgetLimit
                     && counters.shaveOps < MAX_SHAVE_OPS_PER_FOOTPRINT; i++) {
                 int y = shaveStartY - i;
@@ -1954,7 +2090,23 @@ public final class GiantessDestructionEngine {
                 if (protect && isProtectedWithContext(level, cursor, layerState)) {
                     break;
                 }
-                boolean isLast = (i == maxShaveLayers - 1);
+                StompImpactPhysics.BlockResistance layerRes =
+                        StompImpactPhysics.evaluateBlock(level, cursor, layerState, profile);
+                if (!layerRes.canBreak(remainingShaveEnergy, profile, mode)) {
+                    if (layerRes.canCrack(remainingShaveEnergy, profile, mode)) {
+                        BlockState cracked = StompImpactPhysics.chooseCrackedState(level, cursor, layerState, rng);
+                        if (cracked != null && !cracked.equals(layerState)) {
+                            tryAddOp(planned, seenPos, new BlockOp(
+                                    cursor.immutable(), cracked, OpType.REPLACE,
+                                    tieDist(distSq, y), (i == 0 && rng.nextInt(3) == 0), false, null, null
+                            ), budgetLimit);
+                            counters.shaveOps++;
+                        }
+                    }
+                    break;
+                }
+                remainingShaveEnergy -= layerRes.breakEnergyCost() * 0.65D;
+                boolean isLast = (i == maxShaveLayers - 1) || (remainingShaveEnergy <= 0.15D);
                 BlockPos imm = cursor.immutable();
                 BlockState next = isLast ? chooseCrushedFloorState(layerState, mode, rng) : Blocks.AIR.defaultBlockState();
                 OpType type = isLast ? OpType.REPLACE : OpType.BREAK;
@@ -1969,19 +2121,29 @@ public final class GiantessDestructionEngine {
                         debrisCandidates.add(idx);
                     }
                 }
+                if (isLast) {
+                    break;
+                }
             }
             return;
         }
 
-        // 6. 常规地表压实与逐层凿坑
+        // 6. 常规地表压实与基于动能/硬度的逐层能量衰减凿坑
         if (colDepth <= 0) {
-            // 极浅边缘或小体型：将草地/泥土压实为土径或砂土，岩石轻度裂化为砂砾
-            BlockState compacted = chooseCompactedSurface(level, surfacePos, surfaceState, mode, rng);
-            if (compacted != null && !compacted.equals(surfaceState)) {
-                tryAddOp(planned, seenPos, new BlockOp(
-                        surfacePos, compacted, OpType.REPLACE, tieDist(distSq, surfacePos.getY()),
-                        (rng.nextInt(4) == 0), false, null, null
-                ), budgetLimit);
+            // 极浅边缘或低动能：仅当能量达到表层压裂门槛时将草皮压成土径/石头压裂成圆石砂砾
+            StompImpactPhysics.BlockResistance topRes =
+                    StompImpactPhysics.evaluateBlock(level, surfacePos, surfaceState, profile);
+            if (topRes.canCrack(columnEnergy, profile, mode)) {
+                BlockState cracked = StompImpactPhysics.chooseCrackedState(level, surfacePos, surfaceState, rng);
+                if (cracked == null) {
+                    cracked = chooseCompactedSurface(level, surfacePos, surfaceState, mode, rng);
+                }
+                if (cracked != null && !cracked.equals(surfaceState)) {
+                    tryAddOp(planned, seenPos, new BlockOp(
+                            surfacePos, cracked, OpType.REPLACE, tieDist(distSq, surfacePos.getY()),
+                            (rng.nextInt(4) == 0), false, null, null
+                    ), budgetLimit);
+                }
             }
             return;
         }
@@ -2002,6 +2164,7 @@ public final class GiantessDestructionEngine {
         }
 
         int carved = 0;
+        double remainingEnergy = columnEnergy;
         for (int layer = 0; layer < colDepth && planned.size() < budgetLimit; layer++) {
             int y = surfacePos.getY() - layer;
             if (y < minSafeY) {
@@ -2016,21 +2179,31 @@ public final class GiantessDestructionEngine {
             if (protect && isProtectedWithContext(level, cursor, curState)) {
                 break;
             }
-            if (!canCarveMaterial(curState, scale, isStrideRun, mode, protect)) {
-                // 遇到较硬天然岩石：FOOTPRINT 浅压或小体型时将其碎化为砂砾而不强挖穿
-                if (isNaturalRock(curState) && mode == DestructionLevel.FOOTPRINT && rng.nextFloat() < 0.55F) {
-                    tryAddOp(planned, seenPos, new BlockOp(
-                            cursor.immutable(), Blocks.GRAVEL.defaultBlockState(), OpType.REPLACE,
-                            tieDist(distSq, y), (rng.nextInt(4) == 0), false, null, null
-                    ), budgetLimit);
+
+            // 按方块真实硬度/抗爆性与剩余穿透能量分级处理：击碎 → 压裂停住 → 无损弹开
+            StompImpactPhysics.BlockResistance curRes =
+                    StompImpactPhysics.evaluateBlock(level, cursor, curState, profile);
+            // FOOTPRINT 档对人工建筑默认保护已拦截，此处进一步约束硬岩穿透成本
+            boolean canBreakLayer = curRes.canBreak(remainingEnergy, profile, mode);
+            if (!canBreakLayer) {
+                if (curRes.canCrack(remainingEnergy, profile, mode)) {
+                    BlockState cracked = StompImpactPhysics.chooseCrackedState(level, cursor, curState, rng);
+                    if (cracked != null && !cracked.equals(curState)) {
+                        tryAddOp(planned, seenPos, new BlockOp(
+                                cursor.immutable(), cracked, OpType.REPLACE,
+                                tieDist(distSq, y), (rng.nextInt(4) == 0), false, null, null
+                        ), budgetLimit);
+                        carved++;
+                    }
                 }
                 break;
             }
 
-            boolean isFloorLayer = (layer == colDepth - 1);
+            remainingEnergy -= curRes.breakEnergyCost();
+            boolean isFloorLayer = (layer == colDepth - 1) || (remainingEnergy < 0.25D);
             BlockPos imm = cursor.immutable();
             // 坑底保留一层碾碎后的质感过渡层（砂土/砂砾/泥巴）让脚印极富立体层次
-            if (isFloorLayer && mode.isAtLeast(DestructionLevel.FOOTPRINT) && rng.nextFloat() < 0.38F) {
+            if (isFloorLayer && mode.isAtLeast(DestructionLevel.FOOTPRINT) && rng.nextFloat() < 0.42F) {
                 BlockState lined = chooseCrushedFloorState(curState, mode, rng);
                 tryAddOp(planned, seenPos, new BlockOp(
                         imm, lined, OpType.REPLACE, tieDist(distSq, y),
@@ -2050,16 +2223,26 @@ public final class GiantessDestructionEngine {
                 }
             }
             carved++;
+            if (remainingEnergy <= 0.10D) {
+                break;
+            }
         }
 
-        // 若完全没有凿开且处于草皮，仍压出浅痕避免硬切空白
+        // 若完全没有凿开且处于可压裂表层，仍压出浅痕避免硬切空白
         if (carved == 0) {
-            BlockState compacted = chooseCompactedSurface(level, surfacePos, surfaceState, mode, rng);
-            if (compacted != null && !compacted.equals(surfaceState)) {
-                tryAddOp(planned, seenPos, new BlockOp(
-                        surfacePos, compacted, OpType.REPLACE, tieDist(distSq, surfacePos.getY()),
-                        false, false, null, null
-                ), budgetLimit);
+            StompImpactPhysics.BlockResistance topRes =
+                    StompImpactPhysics.evaluateBlock(level, surfacePos, surfaceState, profile);
+            if (topRes.canCrack(columnEnergy, profile, mode)) {
+                BlockState compacted = StompImpactPhysics.chooseCrackedState(level, surfacePos, surfaceState, rng);
+                if (compacted == null) {
+                    compacted = chooseCompactedSurface(level, surfacePos, surfaceState, mode, rng);
+                }
+                if (compacted != null && !compacted.equals(surfaceState)) {
+                    tryAddOp(planned, seenPos, new BlockOp(
+                            surfacePos, compacted, OpType.REPLACE, tieDist(distSq, surfacePos.getY()),
+                            false, false, null, null
+                    ), budgetLimit);
+                }
             }
         }
     }
@@ -2080,6 +2263,7 @@ public final class GiantessDestructionEngine {
             double distSq,
             long seed,
             int budgetLimit,
+            StompImpactPhysics.ImpactProfile profile,
             List<BlockOp> planned,
             Set<Long> seenPos
     ) {
@@ -2104,14 +2288,15 @@ public final class GiantessDestructionEngine {
             return;
         }
 
-        // 隆起概率在靠近足缘约 30% 宽度处达到峰值，向外平滑衰减
+        // 隆起概率在靠近足缘约 30% 宽度处达到峰值，向外平滑衰减；并随动能密度适度增强挤出幅度
         double norm = Mth.clamp(sdf / Math.max(0.1D, rimWidth), 0.0D, 1.0D);
-        double profile = Math.sin(Math.min(1.0D, norm * 1.15D) * Math.PI);
+        double rimCurve = Math.sin(Math.min(1.0D, norm * 1.15D) * Math.PI);
         if (norm < 0.28D) {
-            profile = Math.max(profile, 0.78D);
+            rimCurve = Math.max(rimCurve, 0.78D);
         }
+        double energyBoost = Mth.clamp((profile.effectiveEnergyDensity(mode) - 0.8D) * 0.04D, -0.06D, 0.16D);
         double noise = coherentNoise(surfacePos.getX() * 0.42D, surfacePos.getZ() * 0.42D, seed + 91L);
-        double threshold = (mode == DestructionLevel.CATACLYSM ? 0.34D : 0.42D) + (1.0D - profile) * 0.42D;
+        double threshold = (mode == DestructionLevel.CATACLYSM ? 0.34D : 0.42D) + (1.0D - rimCurve) * 0.42D - energyBoost;
         if (noise < threshold) {
             return;
         }
@@ -2136,6 +2321,7 @@ public final class GiantessDestructionEngine {
             boolean protect,
             long seed,
             int totalBudgetLimit,
+            StompImpactPhysics.ImpactProfile profile,
             List<BlockOp> planned,
             Set<Long> seenPos,
             List<Integer> debrisCandidates
@@ -2211,18 +2397,24 @@ public final class GiantessDestructionEngine {
                                     || (protect && isProtectedWithContext(level, top, topState))) {
                                 continue;
                             }
-                            if (isMalleableTerrain(topState) || isNaturalRock(topState)) {
-                                BlockState cracked = isNaturalRock(topState)
-                                        ? Blocks.GRAVEL.defaultBlockState()
-                                        : Blocks.COARSE_DIRT.defaultBlockState();
-                                tryAddOp(planned, seenPos, new BlockOp(
-                                        top, cracked, OpType.REPLACE, tieDist(distSq, top.getY()),
-                                        false, false, null, null
-                                ), totalBudgetLimit);
+                            double crackEnergy = profile.effectiveEnergyDensity(DestructionLevel.CATACLYSM)
+                                    * (1.0D - progress * 0.55D);
+                            StompImpactPhysics.BlockResistance topRes =
+                                    StompImpactPhysics.evaluateBlock(level, top, topState, profile);
+                            if (topRes.canCrack(crackEnergy, profile, DestructionLevel.CATACLYSM)) {
+                                BlockState cracked = StompImpactPhysics.chooseCrackedState(level, top, topState, rng);
+                                if (cracked != null && !cracked.equals(topState)) {
+                                    tryAddOp(planned, seenPos, new BlockOp(
+                                            top, cracked, OpType.REPLACE, tieDist(distSq, top.getY()),
+                                            false, false, null, null
+                                    ), totalBudgetLimit);
+                                }
                             }
                             continue;
                         }
 
+                        double rayEnergy = profile.effectiveEnergyDensity(DestructionLevel.CATACLYSM)
+                                * (1.10D - progress * 0.55D);
                         for (int d = 0; d < crackDepth && planned.size() < totalBudgetLimit; d++) {
                             int y = top.getY() - d;
                             if (y < minSafeY) {
@@ -2237,6 +2429,21 @@ public final class GiantessDestructionEngine {
                             if (protect && isProtectedWithContext(level, crackPos, state)) {
                                 break;
                             }
+                            StompImpactPhysics.BlockResistance crackRes =
+                                    StompImpactPhysics.evaluateBlock(level, crackPos, state, profile);
+                            if (!crackRes.canBreak(rayEnergy, profile, DestructionLevel.CATACLYSM)) {
+                                if (crackRes.canCrack(rayEnergy, profile, DestructionLevel.CATACLYSM)) {
+                                    BlockState cracked = StompImpactPhysics.chooseCrackedState(level, crackPos, state, rng);
+                                    if (cracked != null && !cracked.equals(state)) {
+                                        tryAddOp(planned, seenPos, new BlockOp(
+                                                crackPos, cracked, OpType.REPLACE, tieDist(distSq, y),
+                                                false, false, null, null
+                                        ), totalBudgetLimit);
+                                    }
+                                }
+                                break;
+                            }
+                            rayEnergy -= crackRes.breakEnergyCost() * 0.75D;
                             boolean worthy = (d == 0 && isDebrisWorthy(state));
                             int idx = planned.size();
                             if (tryAddOp(planned, seenPos, new BlockOp(
@@ -2329,6 +2536,8 @@ public final class GiantessDestructionEngine {
             int maxWorldY,
             double distSq,
             int budgetLimit,
+            StompImpactPhysics.ImpactProfile profile,
+            DestructionLevel mode,
             List<BlockOp> planned,
             Set<Long> seenPos,
             List<Integer> debrisCandidates,
@@ -2340,8 +2549,9 @@ public final class GiantessDestructionEngine {
         int upHeight = Mth.clamp(Math.round(4.0F + scale * 0.22F), 4, 14);
         int maxColOps = 6;
         int added = 0;
+        double remainingEnergy = profile.effectiveEnergyDensity(mode) * 1.15D;
 
-        // 从命中建筑表层向下碾碎并同步拆解上方承重墙体（兼容地面与高屋顶/高墙命中）
+        // 从命中建筑表层向下碾碎并同步拆解上方承重墙体（依据真实方块硬度与抗爆性扣减能量，避免轻踩拆毁黑曜石/下界合金）
         int startY = Math.max(minSafeY, Math.min(baseFloorY, basePos.getY() - 1));
         int endY = Math.min(maxWorldY, Math.max(baseFloorY, basePos.getY()) + upHeight);
         for (int y = startY; y <= endY && added < maxColOps
@@ -2354,6 +2564,21 @@ public final class GiantessDestructionEngine {
             if (state.isAir() || !state.getFluidState().isEmpty() || isIndestructible(level, p, state)) {
                 continue;
             }
+            StompImpactPhysics.BlockResistance res =
+                    StompImpactPhysics.evaluateBlock(level, p, state, profile);
+            if (!res.canBreak(remainingEnergy, profile, mode)) {
+                if (res.canCrack(remainingEnergy, profile, mode)) {
+                    BlockState cracked = StompImpactPhysics.chooseCrackedState(level, p, state, level.random);
+                    if (cracked != null && !cracked.equals(state)) {
+                        tryAddOp(planned, seenPos, new BlockOp(
+                                p, cracked, OpType.REPLACE, tieDist(distSq, y), (added == 0), false, null, null
+                        ), budgetLimit);
+                        counters.collapseOps++;
+                    }
+                }
+                continue;
+            }
+            remainingEnergy -= res.breakEnergyCost() * 0.50D;
             boolean worthy = isDebrisWorthy(state);
             int idx = planned.size();
             if (tryAddOp(planned, seenPos, new BlockOp(
@@ -2365,6 +2590,9 @@ public final class GiantessDestructionEngine {
                 if (worthy) {
                     debrisCandidates.add(idx);
                 }
+            }
+            if (remainingEnergy <= 0.15D) {
+                break;
             }
         }
     }
@@ -2443,40 +2671,6 @@ public final class GiantessDestructionEngine {
         double bridgeHalfW = Mth.lerp(t, heelR, ballR) * (1.0D - archPinch);
         double dBridge = Math.abs(u) - bridgeHalfW;
         return Math.min(Math.min(dHeel, dBall), dBridge);
-    }
-
-    /**
-     * 根据体型倍率、步态与破坏等级计算脚掌中心最大压陷深度（格）。
-     * 示例：15x 约 1 格，50x 约 2~3 格，200x~500x 约 4~8 格。
-     */
-    private static int computeMaxCarveDepth(
-            float scale,
-            DestructionLevel mode,
-            boolean isJog,
-            boolean isStrideRun
-    ) {
-        if (mode == DestructionLevel.OFF || mode == DestructionLevel.SOFT) {
-            return 0;
-        }
-        double raw = Math.log1p(Math.max(0.0D, scale - 5.0D) * 0.14D) * 1.35D;
-        double paceMul = isStrideRun ? 1.28D : (isJog ? 1.10D : 0.92D);
-        double modeMul = switch (mode) {
-            case FOOTPRINT -> 1.00D;
-            case COLLAPSE -> 1.22D;
-            case CATACLYSM -> 1.45D;
-            default -> 0.0D;
-        };
-        int cap = switch (mode) {
-            case FOOTPRINT -> 6;
-            case COLLAPSE -> 7;
-            case CATACLYSM -> 8;
-            default -> 0;
-        };
-        int depth = (int) Math.round(raw * paceMul * modeMul);
-        if (mode.isAtLeast(DestructionLevel.COLLAPSE) && scale >= 6.0F) {
-            depth = Math.max(1, depth);
-        }
-        return Mth.clamp(depth, 0, cap);
     }
 
     private static int computeColumnDepth(
@@ -2613,22 +2807,7 @@ public final class GiantessDestructionEngine {
 
     /** 无论是否开启建筑保护均绝对禁止破坏的系统/基岩类方块。 */
     private static boolean isIndestructible(ServerLevel level, BlockPos pos, BlockState state) {
-        if (state.is(Blocks.BEDROCK)
-                || state.is(Blocks.BARRIER)
-                || state.is(Blocks.END_PORTAL_FRAME)
-                || state.is(Blocks.REINFORCED_DEEPSLATE)
-                || state.is(Blocks.COMMAND_BLOCK)
-                || state.is(Blocks.CHAIN_COMMAND_BLOCK)
-                || state.is(Blocks.REPEATING_COMMAND_BLOCK)
-                || state.is(Blocks.STRUCTURE_BLOCK)
-                || state.is(Blocks.JIGSAW)
-                || state.is(Blocks.LIGHT)
-                || state.is(BlockTags.WITHER_IMMUNE)
-                || state.is(BlockTags.DRAGON_IMMUNE)
-                || state.is(BlockTags.PORTALS)) {
-            return true;
-        }
-        return state.getDestroySpeed(level, pos) < 0.0F;
+        return StompImpactPhysics.isIndestructibleBlock(level, pos, state);
     }
 
     private static boolean isProtectedWithContext(ServerLevel level, BlockPos pos, BlockState state) {
@@ -2795,34 +2974,6 @@ public final class GiantessDestructionEngine {
                 || state.is(Blocks.PACKED_ICE)
                 || state.is(Blocks.BLUE_ICE)
                 || state.is(Blocks.FROSTED_ICE);
-    }
-
-    private static boolean canCarveMaterial(
-            BlockState state,
-            float scale,
-            boolean isStrideRun,
-            DestructionLevel mode,
-            boolean protect
-    ) {
-        if (isMalleableTerrain(state)) {
-            return true;
-        }
-        if (isNaturalIce(state)) {
-            return scale >= 8.0F || mode.isAtLeast(DestructionLevel.COLLAPSE);
-        }
-        if (isNaturalRock(state)) {
-            if (mode.isAtLeast(DestructionLevel.COLLAPSE)) {
-                return true;
-            }
-            return scale >= 24.0F || (isStrideRun && scale >= 16.0F);
-        }
-        if (state.is(BlockTags.LOGS)) {
-            return mode.isAtLeast(DestructionLevel.COLLAPSE);
-        }
-        if (!protect && mode.isAtLeast(DestructionLevel.COLLAPSE)) {
-            return !state.is(Blocks.OBSIDIAN) && !state.is(Blocks.CRYING_OBSIDIAN);
-        }
-        return false;
     }
 
     private static boolean canPlaceRimInto(BlockState state, boolean protect) {

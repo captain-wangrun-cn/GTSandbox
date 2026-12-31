@@ -263,6 +263,23 @@ public final class StompDamageRules {
             boolean isStrideRun,
             boolean isWater
     ) {
+        applyFootStompDamage(level, giantess, footPos, scale, footR, isJog, isStrideRun, isWater, 1.0D);
+    }
+
+    /**
+     * 巨足踩实瞬间按体积质量（scale³）、真实脚掌 OBB 接触面积与真实动能系数结算伤害与轻微径向推离。
+     */
+    public static void applyFootStompDamage(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float scale,
+            float footR,
+            boolean isJog,
+            boolean isStrideRun,
+            boolean isWater,
+            double kineticBoost
+    ) {
         if (!enableStompDamage || damageMultiplier <= 0.001F || !hasAnyCategoryEnabled()
                 || giantess == null || !giantess.isAlive()) {
             return;
@@ -288,8 +305,9 @@ public final class StompDamageRules {
         double paceForce = isStrideRun ? 1.85D : (isJog ? 1.32D : 1.0D);
         double fallSpeed = Math.abs(Math.min(0.0D, giantess.getDeltaMovement().y));
         double fallBoost = 1.0D + Mth.clamp(fallSpeed * 1.4D, 0.0D, 1.2D);
+        double clampedKinetic = Mth.clamp(kineticBoost, 0.45D, 3.6D);
         double waterDamp = isWater ? 0.50D : 1.0D;
-        double impactForceMul = paceForce * fallBoost * waterDamp;
+        double impactForceMul = paceForce * fallBoost * clampedKinetic * waterDamp;
 
         double footArea = Math.max(0.04D, 4.0D * footprint.hx * footprint.hz);
         double footAreaNorm = Math.max(0.04D, footArea / REF_FOOT_AREA);

@@ -763,7 +763,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                     if (landed && this.fallDistance > 3.0F) {
                         float landingFall = this.fallDistance;
                         this.causeFallDamage(landingFall, 1.0F, this.level().damageSources().fall());
-                        this.onHeavyGroundLanding(landingFall);
+                        this.onHeavyGroundLanding(landingFall, Math.abs(vy));
                         this.fallDistance = 0.0F;
                     }
                 } else {
@@ -3127,6 +3127,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      * 高空坠落重击着地时由运动引擎统一调用：触发大范围冲击波、强镜头震感、落地重响与砸坑破坏。
      */
     public void onHeavyGroundLanding(float fallDistance) {
+        this.onHeavyGroundLanding(fallDistance, Math.abs(Math.min(0.0D, this.getDeltaMovement().y)));
+    }
+
+    /**
+     * 高空坠落重击着地时调用（携带撞击瞬间真实垂直速度以精确计算势能转动能）。
+     */
+    public void onHeavyGroundLanding(float fallDistance, double impactSpeedY) {
         if (!(this.level() instanceof ServerLevel serverLevel)) {
             return;
         }
@@ -3139,7 +3146,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, impactPos.x, impactPos.z, impactPos.y);
         boolean isWater = waterDepth >= 0.8D;
 
-        GiantessStompFeedback.emitHeavyLandingImpact(serverLevel, this, impactPos, scale, fallDistance, isWater);
+        GiantessStompFeedback.emitHeavyLandingImpact(
+                serverLevel, this, impactPos, scale, fallDistance, impactSpeedY, isWater
+        );
 
         if (this.footstepSoundScale <= 0.001F) {
             return;
@@ -3488,8 +3497,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         double waterDepth = GiantessMacroLocomotion.sampleWaterDepth(serverLevel, footPos.x, footPos.z, footPos.y);
         boolean isWater = waterDepth >= 0.5D;
 
-        // 触发方向 1：远距冲击尘土/水花粒子环、低频相机微震与可开关建筑安全踩踏压痕（不受静音影响）
-        GiantessStompFeedback.emitFootImpact(serverLevel, this, footPos, scale, jogRun, strideRun, isWater);
+        // 触发方向 1：远距冲击尘土/水花粒子环、低频相机微震与基于动能/硬度的分帧脚印破坏
+        Vec3 vel = this.getDeltaMovement();
+        GiantessStompFeedback.emitFootImpact(
+                serverLevel, this, footPos, scale, jogRun, strideRun, isWater,
+                vel.horizontalDistance(), Math.abs(Math.min(0.0D, vel.y))
+        );
 
         if (this.footstepSoundScale <= 0.001F) {
             return;
@@ -3549,12 +3562,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         if (pose.impactIsPalm()) {
             GiantessStompFeedback.emitDirectedPalmSlamImpact(
-                    serverLevel, this, impactPos, scale, isWater, pose.impactTargetEntity()
+                    serverLevel, this, impactPos, scale,
+                    pose.impactSpeed(), pose.impactPitchFactor(),
+                    isWater, pose.impactTargetEntity()
             );
         } else {
             float footYaw = GiantessDestructionEngine.resolveFootYawDeg(this, impactPos);
             GiantessStompFeedback.emitDirectedStompImpact(
                     serverLevel, this, impactPos, footYaw, scale, pose.impactIsHeavyCrush(),
+                    pose.impactSpeed(), pose.impactHitIndex(),
                     isWater, pose.impactTargetEntity()
             );
         }
