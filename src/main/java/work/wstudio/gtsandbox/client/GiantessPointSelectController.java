@@ -272,7 +272,7 @@ public final class GiantessPointSelectController {
      */
     @SubscribeEvent
     public static void onMouseScroll(InputEvent.MouseScrollingEvent event) {
-        if (!selecting || !selectMode.isDirectedAttack()) {
+        if (!selecting) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -281,6 +281,19 @@ public final class GiantessPointSelectController {
         }
         double scrollDelta = event.getScrollDelta();
         if (Math.abs(scrollDelta) < 1.0E-4D) {
+            return;
+        }
+        // 被抓起/捧持时在「放下选点」中滚动滚轮，可直接切换为「抛出瞄准」
+        if (selectMode == SelectMode.PLACE && isPlayerBeingGrabbed(mc) && targetUuid != null) {
+            event.setCanceled(true);
+            UUID switchUuid = targetUuid;
+            cancelSelection();
+            ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SRadialCommandPacket(
+                    switchUuid, ModNetwork.ACTION_PREPARE_THROW, 0.0F));
+            mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.60F, 1.30F);
+            return;
+        }
+        if (!selectMode.isDirectedAttack()) {
             return;
         }
         event.setCanceled(true);
@@ -641,8 +654,8 @@ public final class GiantessPointSelectController {
         if (GiantessHoldAimController.isInAimMode()) {
             return;
         }
-        // 已被捧持期间仅放行「放到」选点卡片，避免遮盖双手捧持 HUD
-        if (isPlayerBeingGrabbed(mc) && !(selecting && selectMode == SelectMode.PLACE)) {
+        // 已被捧持期间，只要处于选点模式（放到/走到/奔袭/重踏/连踩/掌拍）就展示对应提示卡，其余时间让位给双手捧持 HUD
+        if (isPlayerBeingGrabbed(mc) && !selecting) {
             return;
         }
 
@@ -708,6 +721,10 @@ public final class GiantessPointSelectController {
                 rows.add(new KeyHintRow(
                         SilverKeyIcons.mouseScroll(),
                         SilverKeyIcons.translatable("gtsandbox.hud.select.rotate", ChatFormatting.WHITE)));
+            } else if (selectMode == SelectMode.PLACE && isPlayerBeingGrabbed(mc)) {
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.mouseScroll(),
+                        SilverKeyIcons.translatable("gtsandbox.hud.select.switch_throw", ChatFormatting.WHITE)));
             }
             rows.add(new KeyHintRow(
                     SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),

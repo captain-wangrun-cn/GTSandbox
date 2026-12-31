@@ -17,6 +17,7 @@ import software.bernie.geckolib.renderer.GeoEntityRenderer;
 import work.wstudio.gtsandbox.client.GiantessHoldAimController;
 import work.wstudio.gtsandbox.client.model.GiantessDummyModel;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
+import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessBoneSlot;
 import work.wstudio.gtsandbox.model.ModelAlignmentMetrics;
@@ -146,13 +147,19 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
             return;
         }
 
-        SkeletonRigProfile rig = dummyModel.getRigProfile(animatable);
-        this.fadeRightPrimaryBoneName = rig.hasRightArmLower()
-                ? rig.getBoneName(GiantessBoneSlot.RIGHT_ARM_LOWER)
-                : rig.getBoneName(GiantessBoneSlot.RIGHT_ARM_UPPER);
-        this.fadeRightSecondaryBoneName = rig.getBoneName(GiantessBoneSlot.RIGHT_GRAB_ANCHOR);
+        boolean palmSlamHold = grabState == GiantessDummyEntity.GRAB_HOLDING
+                && animatable.getDirectedAttackMode() == GiantessDirectedAttackController.MODE_PALM_SLAM;
 
-        this.fadeLeftHand = grabState == GiantessDummyEntity.GRAB_HOLDING
+        SkeletonRigProfile rig = dummyModel.getRigProfile(animatable);
+        if (!palmSlamHold) {
+            this.fadeRightPrimaryBoneName = rig.hasRightArmLower()
+                    ? rig.getBoneName(GiantessBoneSlot.RIGHT_ARM_LOWER)
+                    : rig.getBoneName(GiantessBoneSlot.RIGHT_ARM_UPPER);
+            this.fadeRightSecondaryBoneName = rig.getBoneName(GiantessBoneSlot.RIGHT_GRAB_ANCHOR);
+        }
+
+        this.fadeLeftHand = palmSlamHold
+                || (grabState == GiantessDummyEntity.GRAB_HOLDING && !animatable.isGrabSingleHand())
                 || grabState == GiantessDummyEntity.GRAB_PLACING
                 || grabState == GiantessDummyEntity.GRAB_WALK_AND_PLACE;
         if (this.fadeLeftHand) {

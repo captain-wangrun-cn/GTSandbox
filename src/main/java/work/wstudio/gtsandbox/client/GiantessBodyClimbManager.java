@@ -45,17 +45,20 @@ import java.util.List;
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GiantessBodyClimbManager {
 
-    private static final double LATCH_DETECT_DIST = 0.52D;
-    private static final double KEEP_CLIMB_DIST = 1.18D;
+    private static final double LATCH_DETECT_DIST = 0.92D;      // 起攀与提示探测距离（玩家半宽 0.30，外留 ~0.62 格缓冲防抖）
+    private static final double KEEP_CLIMB_DIST = 1.75D;        // 攀爬中保持吸附距离（容忍凸出腰带/裙摆/动作位移）
+    private static final double FALLBACK_CLIMB_DIST = 2.05D;    // 绕棱兜底探测距离
     private static final double SURFACE_STANDOFF = 0.40D;
-    private static final double LATCH_FACING_DOT = 0.40D;       // 面向表面最小点积（约 ±66°）
-    private static final long DOUBLE_SPACE_WINDOW_MS = 420L;    // 双击空格开始攀爬时间窗
+    private static final double LATCH_FACING_DOT = 0.20D;       // 面向表面最小点积（约 ±78°，斜看更好触发提示）
+    private static final long DOUBLE_SPACE_WINDOW_MS = 480L;    // 双击空格开始攀爬时间窗
+    private static final int MAX_LOST_SURFACE_TICKS = 4;        // 短暂脱离 OBB 缝隙的容错帧数（避免瞬间断攀）
 
     private static boolean climbing = false;
     private static int climbedGiantessId = -1;
     @Nullable
     private static String climbedPartId = null;
     private static int relatchCooldown = 0;
+    private static int lostSurfaceTicks = 0;
     private static int syncTickCounter = 0;
     private static float climbPhase = 0.0F;
     private static float lastSoundPhase = 0.0F;
@@ -83,6 +86,7 @@ public final class GiantessBodyClimbManager {
         climbedGiantessId = -1;
         climbedPartId = null;
         relatchCooldown = 0;
+        lostSurfaceTicks = 0;
         prevShiftDown = false;
         prevJumpDown = false;
         lastJumpTapMs = 0L;
@@ -257,14 +261,14 @@ public final class GiantessBodyClimbManager {
                 }
                 // 起攀检测时忽略朝上平缓顶面（用于正常站立行走，不误触发攀爬）；
                 // 活跃攀爬期间允许经过斜顶面/边棱过渡，避免到达棱边时瞬间失锁脱落抽搐！
-                if (!allowStandableFaces && c.normal().y >= 0.62D) {
+                if (!allowStandableFaces && c.normal().y >= 0.72D) {
                     continue;
                 }
                 // 已经攀附在某部位上时给予轻微滞回偏好，避免在相邻 OBB 接缝处高频抖跳
-                double bias = (climbedPartId != null && climbedPartId.equals(obb.partId)) ? -0.04D : 0.0D;
-                // 活跃攀爬时若存在明确侧壁，略微优先于平缓顶面，防止刚爬到棱边就提前丢掉侧壁法线
+                double bias = (climbedPartId != null && climbedPartId.equals(obb.partId)) ? -0.08D : 0.0D;
+                // 活跃攀爬时若存在明确侧壁，明显优先于平缓顶面（如腰带/裙摆顶缘），防止刚爬到棱边就丢掉主壁面法线
                 if (allowStandableFaces && c.normal().y >= 0.62D) {
-                    bias += 0.12D;
+                    bias += 0.28D;
                 }
                 if (c.distance() + bias < bestScore) {
                     bestScore = c.distance() + bias;
@@ -288,7 +292,13 @@ public final class GiantessBodyClimbManager {
         prevJumpDown = jumpDown;
 
         Vec3 chestPos = player.position().add(0.0D, player.getBbHeight() * 0.54D, 0.0D);
+        Vec3 lookHoriz = Vec3.directionFromRotation(0.0F, player.getYRot());
         BestObbHit hit = findNearestClimbableSurface(mc, chestPos, null, LATCH_DETECT_DIST, false);
+        if (hit == null) {
+            // 视线前方微探，兼容贴近凸出腰带/裙摆或跳跃瞬间的起攀提示
+            hit = findNearestClimbableSurface(
+                    mc, chestPos.add(lookHoriz.scale(0.32D)), null, LATCH_DETECT_DIST, false);
+        }
         Vec3 intoWall = null;
         boolean facingSurface = false;
         if (hit != null) {
@@ -297,7 +307,6 @@ public final class GiantessBodyClimbManager {
             double horizLen = horizInto.length();
             if (horizLen >= 1.0E-4D) {
                 intoWall = horizInto.scale(1.0D / horizLen);
-                Vec3 lookHoriz = Vec3.directionFromRotation(0.0F, player.getYRot());
                 double facingDot = lookHoriz.x * intoWall.x + lookHoriz.z * intoWall.z;
                 facingSurface = facingDot > LATCH_FACING_DOT;
             }
@@ -335,6 +344,7 @@ public final class GiantessBodyClimbManager {
         climbing = true;
         climbedGiantessId = hit.giantess().getId();
         climbedPartId = hit.box().partId;
+        lostSurfaceTicks = 0;
         climbPhase = 0.0F;
         lastSoundPhase = 0.0F;
         climbSurfaceYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
@@ -382,28 +392,42 @@ public final class GiantessBodyClimbManager {
             }
         }
 
-        // 2. 重新查询最近的可攀爬 OBB 表面（允许经过斜顶面/边棱/挑檐底面平滑过渡，杜绝抵达棱边或裙摆突起时失锁脱落！）
+        // 2. 重新查询最近的可攀爬 OBB 表面（允许经过斜顶面/边棱/挑檐底面平滑过渡，杜绝抵达棱边或裙摆/腰带突起时失锁脱落！）
         Vec3 chestPos = player.position().add(0.0D, player.getBbHeight() * 0.54D, 0.0D);
         Vec3 prevIntoWall = Vec3.directionFromRotation(0.0F, climbSurfaceYaw);
         BestObbHit hit = findNearestClimbableSurface(mc, chestPos, giantess, KEEP_CLIMB_DIST, true);
         if (hit == null) {
-            // 绕过外凸裙摆/衣袖尖缘的一瞬间，胸部可能短暂悬离薄片：向上及向内兜底探测外侧壁面继续吸附，绝不直接掉落！
+            // 绕过外凸裙摆/腰带/衣袖尖缘的一瞬间，胸部可能短暂悬离薄片：多向兜底探测相邻壁面继续吸附，绝不直接掉落！
             hit = findNearestClimbableSurface(mc,
-                    chestPos.add(prevIntoWall.x * 0.52D, 0.58D, prevIntoWall.z * 0.52D),
-                    giantess, 1.38D, true);
+                    chestPos.add(prevIntoWall.x * 0.65D, 0.62D, prevIntoWall.z * 0.65D),
+                    giantess, FALLBACK_CLIMB_DIST, true);
             if (hit == null) {
                 hit = findNearestClimbableSurface(mc,
-                        chestPos.add(0.0D, 0.68D, 0.0D),
-                        giantess, 1.38D, true);
+                        chestPos.add(0.0D, 0.78D, 0.0D),
+                        giantess, FALLBACK_CLIMB_DIST, true);
+            }
+            if (hit == null) {
+                hit = findNearestClimbableSurface(mc,
+                        chestPos.add(prevIntoWall.x * 0.85D, -0.35D, prevIntoWall.z * 0.85D),
+                        giantess, FALLBACK_CLIMB_DIST, true);
             }
         }
         if (hit == null) {
             if (tryAutoMantleTop(mc, player, giantess, prevIntoWall)) {
                 return;
             }
+            lostSurfaceTicks++;
+            if (lostSurfaceTicks <= MAX_LOST_SURFACE_TICKS) {
+                // 宽限数帧等待动作/接缝恢复，防止转身或跨越 OBB 缝隙的一瞬间被立刻甩落
+                player.setDeltaMovement(Vec3.ZERO);
+                player.fallDistance = 0.0F;
+                syncClimbState(player, true);
+                return;
+            }
             stopClimbing(player, 4);
             return;
         }
+        lostSurfaceTicks = 0;
 
         Vec3 wallNormal = hit.contact().normal();
         Vec3 horizNormal = new Vec3(wallNormal.x, 0.0D, wallNormal.z);
@@ -648,6 +672,10 @@ public final class GiantessBodyClimbManager {
                 if (!hasMantleHeadroom(mc, player, boxes, candX, landY, candZ)) {
                     continue;
                 }
+                // 避免在腰带/裙摆/胸口等中途凸缘误判“登顶”而中断攀爬（头部不阻断，确保肩台仍可正常翻上）
+                if (hasContinuationWallAbove(boxes, candX, landY, candZ, dir)) {
+                    continue;
+                }
 
                 bestX = candX;
                 bestY = landY;
@@ -691,6 +719,31 @@ public final class GiantessBodyClimbManager {
             }
         }
         return bestTop;
+    }
+
+    /**
+     * 判断落脚平台正上方内侧是否仍有持续上升的躯干/裙摆壁面（如腰带上方仍是束腰），
+     * 避免中途误判为顶面而强行退出攀爬；排除 HEAD 区域以免影响正常翻上肩台。
+     */
+    private static boolean hasContinuationWallAbove(List<OrientedBox> boxes,
+                                                    double x, double landY, double z, Vec3 dir) {
+        double[] fwdOffsets = {0.16D, 0.44D};
+        double[] yOffsets = {0.65D, 1.35D};
+        for (double fd : fwdOffsets) {
+            for (double yd : yOffsets) {
+                Vec3 probe = new Vec3(x + dir.x * fd, landY + yd, z + dir.z * fd);
+                for (OrientedBox obb : boxes) {
+                    if (obb.region == OrientedBox.BodyRegion.HEAD) {
+                        continue;
+                    }
+                    OrientedBox.SurfaceContact c = obb.queryClosestSurface(probe, 0.22D);
+                    if (c != null && c.normal().y < 0.55D && c.normal().y > -0.45D) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean hasMantleHeadroom(Minecraft mc, LocalPlayer player, List<OrientedBox> boxes,
@@ -798,6 +851,7 @@ public final class GiantessBodyClimbManager {
         climbedGiantessId = -1;
         climbedPartId = null;
         relatchCooldown = cooldownTicks;
+        lostSurfaceTicks = 0;
         prevShiftDown = false;
         resetJumpTapState(player);
         BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F);

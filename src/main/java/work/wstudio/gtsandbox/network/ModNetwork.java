@@ -99,6 +99,8 @@ public final class ModNetwork {
     public static final int ACTION_PALM_SLAM_LOOK = 35;
     public static final int ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL = 36;
     public static final int ACTION_PREPARE_THROW = 37;
+    public static final int ACTION_PICKUP = 38;
+    public static final int ACTION_HOP_DOWN = 39;
 
     private static int nextPacketId = 0;
 
@@ -397,6 +399,7 @@ public final class ModNetwork {
                     ACTION_RELEASE,
                     ACTION_THROW,
                     ACTION_PREPARE_THROW,
+                    ACTION_PICKUP,
                     ACTION_CLIMB,
                     ACTION_SET_PACE,
                     ACTION_RUSH_LOOK,
@@ -672,6 +675,9 @@ public final class ModNetwork {
                     }
                     case ACTION_GRAB -> {
                         target.startGrabbing(player);
+                    }
+                    case ACTION_PICKUP -> {
+                        target.startPickingUp(player);
                     }
                     case ACTION_RELEASE -> {
                         target.startPlacingDown();
@@ -1422,6 +1428,8 @@ public final class ModNetwork {
                         ACTION_RELEASE,
                         ACTION_THROW,
                         ACTION_PREPARE_THROW,
+                        ACTION_PICKUP,
+                        ACTION_HOP_DOWN,
                         ACTION_TOGGLE_FOLLOW,
                         ACTION_STOP,
                         ACTION_CLIMB,
@@ -1445,6 +1453,13 @@ public final class ModNetwork {
                 if (target == null) {
                     player.displayClientMessage(
                             Component.translatable("gtsandbox.message.comm.not_found"), true);
+                    return;
+                }
+
+                if (msg.actionId == ACTION_HOP_DOWN) {
+                    if (target.getGrabbedEntity() == player) {
+                        target.hopDownFromGrab();
+                    }
                     return;
                 }
 
@@ -1492,6 +1507,11 @@ public final class ModNetwork {
                         target.startGrabbing(player);
                         player.displayClientMessage(
                                 Component.translatable("gtsandbox.message.comm.grab", label), true);
+                    }
+                    case ACTION_PICKUP -> {
+                        target.startPickingUp(player);
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.comm.pickup", label), true);
                     }
                     case ACTION_PLACE_SHOULDER -> {
                         target.startPlacingOnShoulder(player);

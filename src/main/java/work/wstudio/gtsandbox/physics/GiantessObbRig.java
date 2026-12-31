@@ -5,6 +5,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessKinematics;
 import work.wstudio.gtsandbox.model.BakedBoneObb;
@@ -238,8 +239,10 @@ public final class GiantessObbRig {
                     entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg());
         }
 
-        // 双手捧持态：基于真实左右前臂/手掌世界坐标追加无缝闭合的水平「双掌托台 OBB」，彻底消除 100x~500x 手缝掉落与穿模！
-        if (entity.getGrabState() == GiantessDummyEntity.GRAB_HOLDING) {
+        // 双手捧持态（且非单手抓起、非右臂掌拍）：基于真实左右前臂/手掌世界坐标追加无缝闭合的水平「双掌托台 OBB」，彻底消除 100x~500x 手缝掉落与穿模！
+        if (entity.getGrabState() == GiantessDummyEntity.GRAB_HOLDING
+                && !entity.isGrabSingleHand()
+                && entity.getDirectedAttackMode() != GiantessDirectedAttackController.MODE_PALM_SLAM) {
             this.appendCuppedPalmPlatform(entity, bodyYaw, unit, p);
         }
 
@@ -428,85 +431,128 @@ public final class GiantessObbRig {
     }
 
     public Vec3 computeRightPalmHoldAnchor(GiantessDummyEntity entity, Vec3 fallbackEndWorld) {
-        if (!this.initialized || this.rightHandBoxes.isEmpty()) {
+        return this.computeSingleHandPalmHoldAnchor(false, entity, fallbackEndWorld);
+    }
+
+    /**
+     * 计算单手（左/右）掌心正上方的精确站立锚点（兼容内置白模、动漫精模与外置 YSM 烘焙多子盒模型）：
+     * - 仅筛选靠近真实手腕/掌心锚点末端的掌部子盒，排除宽袖口与肘部；
+     * - 水平落点稳稳居中在掌面正上方（不再强行外推到边缘 0.42 格悬空贴侧壁！）；
+     * - 垂直高度按真实掌面 OBB 顶面射线对齐，确保不穿模、不悬空、不贴手侧。
+     */
+    public Vec3 computeSingleHandPalmHoldAnchor(boolean isLeft, GiantessDummyEntity entity, Vec3 fallbackEndWorld) {
+        List<OrientedBox> boxes = isLeft ? this.leftHandBoxes : this.rightHandBoxes;
+        if (!this.initialized || boxes.isEmpty()) {
             return fallbackEndWorld;
         }
 
-        float scale = entity.getGiantessScale();
-        // 1. 计算从实体躯干指向右手的水平外伸单位方向（指向指尖前缘）
-        double outX = fallbackEndWorld.x - entity.getX();
-        double outZ = fallbackEndWorld.z - entity.getZ();
+        double unit = entity.getGiantessScale() / 16.0D;
+        GiantessRigProportions p = entity.getRigProportions();
+        boolean isBaked = p.hasBakedObbs();
+        String preset = entity.getModelPreset();
+        boolean isAnime = !isBaked && GiantessDummyEntity.MODEL_ANIME.equals(preset);
+
+        // 1. 筛选真正靠近掌心末端的掌部 OBB（过滤袖口/前臂中段）
+        OrientedBox bestBox = null;
+        double minDist = Double.POSITIVE_INFINITY;
+        for (OrientedBox box : boxes) {
+            double d = box.center.distanceTo(fallbackEndWorld);
+            if (d < minDist) {
+                minDist = d;
+                bestBox = box;
+            }
+        }
+        if (bestBox == null) {
+            return fallbackEndWorld;
+        }
+
+        double palmSpanPx = Math.min(1.85D, Math.max(0.90D, p.armLowerLen() * 0.30D));
+        double keepDistLimit = minDist + Math.max(0.35D, unit * palmSpanPx);
+        List<OrientedBox> palmBoxes = new ArrayList<>(boxes.size());
+        double minBoxY = Double.POSITIVE_INFINITY;
+        double maxBoxY = Double.NEGATIVE_INFINITY;
+        for (OrientedBox box : boxes) {
+            if (isBaked && boxes.size() > 1 && box.center.distanceTo(fallbackEndWorld) > keepDistLimit) {
+                continue;
+            }
+            palmBoxes.add(box);
+            minBoxY = Math.min(minBoxY, box.broadPhase.minY);
+            maxBoxY = Math.max(maxBoxY, box.broadPhase.maxY);
+        }
+        if (palmBoxes.isEmpty()) {
+            palmBoxes.add(bestBox);
+            minBoxY = bestBox.broadPhase.minY;
+            maxBoxY = bestBox.broadPhase.maxY;
+        }
+
+        // 2. 计算掌心中心点（非烘焙模型取 lowerArmBox 末段 48% 中心；烘焙长条子盒沿朝向掌心锚点的主轴取末段中心）
+        Vec3 palmCenter = bestBox.center;
+        if (!isBaked) {
+            palmCenter = bestBox.center.add(bestBox.axisY.scale(-bestBox.hy * 0.52D));
+            if (isAnime) {
+                double sideSign = isLeft ? 1.0D : -1.0D;
+                palmCenter = palmCenter.add(bestBox.axisX.scale(-sideSign * 1.02D * unit));
+            }
+        } else {
+            double minHalf = Math.min(bestBox.hx, Math.min(bestBox.hy, bestBox.hz));
+            double maxHalf = Math.max(bestBox.hx, Math.max(bestBox.hy, bestBox.hz));
+            if (maxHalf > Math.max(0.1D, minHalf * 1.6D)) {
+                Vec3 toAnchor = fallbackEndWorld.subtract(bestBox.center);
+                double dx = toAnchor.dot(bestBox.axisX);
+                double dy = toAnchor.dot(bestBox.axisY);
+                double dz = toAnchor.dot(bestBox.axisZ);
+                double px = Math.abs(dx) * (bestBox.hx / maxHalf);
+                double py = Math.abs(dy) * (bestBox.hy / maxHalf);
+                double pz = Math.abs(dz) * (bestBox.hz / maxHalf);
+                if (px >= py && px >= pz) {
+                    double sign = dx >= 0.0D ? 1.0D : -1.0D;
+                    palmCenter = bestBox.center.add(bestBox.axisX.scale(sign * bestBox.hx * 0.48D));
+                } else if (py >= px && py >= pz) {
+                    double sign = dy >= 0.0D ? 1.0D : -1.0D;
+                    palmCenter = bestBox.center.add(bestBox.axisY.scale(sign * bestBox.hy * 0.48D));
+                } else {
+                    double sign = dz >= 0.0D ? 1.0D : -1.0D;
+                    palmCenter = bestBox.center.add(bestBox.axisZ.scale(sign * bestBox.hz * 0.48D));
+                }
+            }
+        }
+
+        // 3. 沿躯干指向掌心的水平前向移至掌面最前端安全区（保留玩家半宽以上内缩，确保站稳顶面不挂侧壁）
+        double outX = palmCenter.x - entity.getX();
+        double outZ = palmCenter.z - entity.getZ();
         double outLen = Math.hypot(outX, outZ);
         if (outLen < 0.25D) {
             float yawRad = entity.yBodyRot * Mth.DEG_TO_RAD;
             outX = -Mth.sin(yawRad);
             outZ = Mth.cos(yawRad);
-            outLen = 1.0D;
         } else {
             outX /= outLen;
             outZ /= outLen;
         }
+        double centerProj = bestBox.center.x * outX + bestBox.center.z * outZ;
+        double halfExtOut = Math.abs(bestBox.axisX.x * outX + bestBox.axisX.z * outZ) * bestBox.hx
+                + Math.abs(bestBox.axisY.x * outX + bestBox.axisY.z * outZ) * bestBox.hy
+                + Math.abs(bestBox.axisZ.x * outX + bestBox.axisZ.z * outZ) * bestBox.hz;
+        double baseProj = palmCenter.x * outX + palmCenter.z * outZ;
+        double safeInset = Mth.clamp(halfExtOut * 0.28D, 0.34D, 1.15D);
+        double frontTargetProj = (centerProj + halfExtOut) - safeInset;
+        double forwardShift = Math.max(0.0D, frontTargetProj - baseProj);
+        double holdX = palmCenter.x + outX * forwardShift;
+        double holdZ = palmCenter.z + outZ * forwardShift;
 
-        // 2. 在右手 OBB 集合上求解沿 outDirXZ 的最前指尖边沿与总深度
-        double maxFrontProj = Double.NEGATIVE_INFINITY;
-        double minBackProj = Double.POSITIVE_INFINITY;
-        double minBoxY = Double.POSITIVE_INFINITY;
-        double maxBoxY = Double.NEGATIVE_INFINITY;
-        OrientedBox frontMostBox = null;
-
-        for (OrientedBox box : this.rightHandBoxes) {
-            double ext = Math.abs(box.axisX.x * outX + box.axisX.z * outZ) * box.hx
-                    + Math.abs(box.axisY.x * outX + box.axisY.z * outZ) * box.hy
-                    + Math.abs(box.axisZ.x * outX + box.axisZ.z * outZ) * box.hz;
-            double centerProj = box.center.x * outX + box.center.z * outZ;
-            double front = centerProj + ext;
-            double back = centerProj - ext;
-            if (front > maxFrontProj) {
-                maxFrontProj = front;
-                frontMostBox = box;
-            }
-            if (back < minBackProj) {
-                minBackProj = back;
-            }
-            minBoxY = Math.min(minBoxY, box.broadPhase.minY);
-            maxBoxY = Math.max(maxBoxY, box.broadPhase.maxY);
-        }
-
-        if (frontMostBox == null) {
-            return fallbackEndWorld;
-        }
-
-        // 3. 大体型时平滑前移至指尖最前缘（仅内收约半格保证双脚稳踩掌沿而不悬空）
-        double handSpan = Math.max(0.4D, maxFrontProj - minBackProj);
-        double edgeInset = Mth.clamp(Math.min(0.42D, handSpan * 0.16D), 0.14D, 0.42D);
-        double frontEdgeProj = maxFrontProj - edgeInset;
-        double rawEndProj = fallbackEndWorld.x * outX + fallbackEndWorld.z * outZ;
-        double edgeBlend = Mth.clamp((scale - 10.0D) / 18.0D, 0.0D, 1.0D);
-        double targetProj = Mth.lerp(edgeBlend, rawEndProj, Math.max(rawEndProj, frontEdgeProj));
-        // 横向坐标取最前端指尖 OBB 中心与骨骼终点的平滑融合，防止宽袖/宽手掌偏心
-        double sideX = -outZ;
-        double sideZ = outX;
-        double rawSide = fallbackEndWorld.x * sideX + fallbackEndWorld.z * sideZ;
-        double tipSide = frontMostBox.center.x * sideX + frontMostBox.center.z * sideZ;
-        double targetSide = Mth.lerp(edgeBlend * 0.65D, rawSide, tipSide);
-
-        double holdX = outX * targetProj + sideX * targetSide;
-        double holdZ = outZ * targetProj + sideZ * targetSide;
-
-        // 4. 在 (holdX, holdZ) 处精确垂直向下射线求取右手 OBB 真实最高表面 Y
+        // 4. 在靠前掌面位置垂直向下射线求取真实最高支撑顶面 Y
         double bestTopY = Double.NEGATIVE_INFINITY;
-        for (OrientedBox box : this.rightHandBoxes) {
-            double hitY = box.queryTopSurfaceY(holdX, holdZ, minBoxY - 2.0D, maxBoxY + 2.0D, 0.45D);
+        for (OrientedBox box : palmBoxes) {
+            double hitY = box.queryTopSurfaceY(holdX, holdZ, minBoxY - 2.0D, maxBoxY + 2.0D, 0.35D);
             if (!Double.isNaN(hitY) && hitY > bestTopY) {
                 bestTopY = hitY;
             }
         }
         if (bestTopY == Double.NEGATIVE_INFINITY) {
-            // 极端斜角回退：取最前端指尖 OBB 在世界 +Y 方向的支撑顶面高度
-            double upExt = Math.abs(frontMostBox.axisX.y) * frontMostBox.hx
-                    + Math.abs(frontMostBox.axisY.y) * frontMostBox.hy
-                    + Math.abs(frontMostBox.axisZ.y) * frontMostBox.hz;
-            bestTopY = frontMostBox.center.y + upExt;
+            double upExt = Math.abs(bestBox.axisX.y) * bestBox.hx
+                    + Math.abs(bestBox.axisY.y) * bestBox.hy
+                    + Math.abs(bestBox.axisZ.y) * bestBox.hz;
+            bestTopY = palmCenter.y + upExt;
         }
 
         return new Vec3(holdX, bestTopY + 0.04D, holdZ);

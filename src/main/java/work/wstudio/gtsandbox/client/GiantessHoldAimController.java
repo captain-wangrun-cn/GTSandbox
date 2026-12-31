@@ -58,6 +58,7 @@ import java.util.List;
 public final class GiantessHoldAimController {
 
     private static final long DOUBLE_CLICK_WINDOW_MS = 520L;   // 双击右键呼出轮盘时间窗
+    private static final long DOUBLE_SHIFT_WINDOW_MS = 450L;   // 双击 Shift 轻盈跳下时间窗
     private static final float MIN_POWER_MULTIPLIER = 0.50F;     // 最小抛掷力度 50%
     private static final float MAX_POWER_MULTIPLIER = 2.00F;     // 最大抛掷力度 200%
     private static final float POWER_STEP = 0.05F;               // 滚轮单格调节步长
@@ -69,6 +70,8 @@ public final class GiantessHoldAimController {
     private static boolean requireLeftRelease = false;
     private static float throwPowerMultiplier = 1.00F;
     private static long lastRightClickMs = 0L;
+    private static boolean prevShiftDown = false;
+    private static long lastShiftTapMs = 0L;
 
     private GiantessHoldAimController() {
     }
@@ -85,6 +88,8 @@ public final class GiantessHoldAimController {
         requireLeftRelease = false;
         throwPowerMultiplier = 1.00F;
         lastRightClickMs = 0L;
+        prevShiftDown = false;
+        lastShiftTapMs = 0L;
     }
 
     @SubscribeEvent
@@ -161,7 +166,7 @@ public final class GiantessHoldAimController {
             return;
         }
 
-        // 2. 双手捧持态：未手持控制器时，双击右键呼出白色极简互动轮盘
+        // 2. 抓起/捧持态：未手持控制器时，双击右键呼出白色极简互动轮盘
         if (grabState == GiantessDummyEntity.GRAB_HOLDING
                 && event.isUseItem()
                 && event.getHand() == InteractionHand.MAIN_HAND
@@ -238,6 +243,29 @@ public final class GiantessHoldAimController {
             return;
         }
         GiantessDummyEntity grabber = findGrabbingGiantess(mc);
+        // 双击 Shift 轻盈跳下（覆盖双手捧持、单手抓起与待抛瞄准态）
+        boolean shiftDown = mc.options.keyShift.isDown();
+        if (grabber != null
+                && (grabber.getGrabState() == GiantessDummyEntity.GRAB_HOLDING
+                || grabber.getGrabState() == GiantessDummyEntity.GRAB_THROW_AIM)
+                && mc.screen == null) {
+            if (shiftDown && !prevShiftDown) {
+                long now = System.currentTimeMillis();
+                if (now - lastShiftTapMs <= DOUBLE_SHIFT_WINDOW_MS) {
+                    lastShiftTapMs = 0L;
+                    ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SRadialCommandPacket(
+                            grabber.getUUID(), ModNetwork.ACTION_HOP_DOWN, 0.0F));
+                    mc.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.55F, 0.92F);
+                } else {
+                    lastShiftTapMs = now;
+                }
+            }
+            prevShiftDown = shiftDown;
+        } else {
+            prevShiftDown = shiftDown;
+            lastShiftTapMs = 0L;
+        }
+
         boolean shouldAim = grabber != null
                 && grabber.getGrabState() == GiantessDummyEntity.GRAB_THROW_AIM
                 && mc.screen == null
@@ -331,15 +359,26 @@ public final class GiantessHoldAimController {
             rows.add(new KeyHintRow(
                     SilverKeyIcons.pair(useKey, SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE)),
                     SilverKeyIcons.translatable("gtsandbox.hud.hold.cancel_put_down", ChatFormatting.GRAY)));
+            rows.add(new KeyHintRow(
+                    SilverKeyIcons.doubleTap(shiftKey),
+                    SilverKeyIcons.translatable("gtsandbox.hud.hold.jump_down", ChatFormatting.WHITE)));
         } else if (grabState == GiantessDummyEntity.GRAB_HOLDING) {
-            title = I18n.get("gtsandbox.hud.hold.holding_title");
+            boolean singleHand = grabber.isGrabSingleHand();
+            title = I18n.get(singleHand
+                    ? "gtsandbox.hud.hold.holding_single_title"
+                    : "gtsandbox.hud.hold.holding_title");
+            if (!singleHand && grabber.isHoldingPlayerFreeWalkPlatform(mc.player)) {
+                rows.add(new KeyHintRow(
+                        SilverKeyIcons.translatable("gtsandbox.hud.hold.palm_walk_label", ChatFormatting.GRAY),
+                        SilverKeyIcons.translatable("gtsandbox.hud.hold.palm_walk", ChatFormatting.WHITE)));
+            }
             if (!isHoldingController(mc.player)) {
                 rows.add(new KeyHintRow(
                         SilverKeyIcons.doubleTap(useKey),
                         SilverKeyIcons.translatable("gtsandbox.hud.hold.open_radial", ChatFormatting.WHITE)));
             }
             rows.add(new KeyHintRow(
-                    shiftKey,
+                    SilverKeyIcons.doubleTap(shiftKey),
                     SilverKeyIcons.translatable("gtsandbox.hud.hold.jump_down", ChatFormatting.WHITE)));
             if (isHoldingController(mc.player)) {
                 rows.add(new KeyHintRow(

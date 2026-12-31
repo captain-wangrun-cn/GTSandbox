@@ -313,40 +313,80 @@ public class GiantessRadialMenuScreen extends Screen {
     }
 
     private List<RadialItem> buildInteractItems() {
-        return List.of(
-                new RadialItem(
-                        I18n.get("gtsandbox.gui.radial.interact.grab"),
-                        I18n.get("gtsandbox.gui.radial.interact.grab.desc"),
-                        UiIcons.INTERACT,
-                        false,
-                        false,
-                        () -> sendActionAndClose(ModNetwork.ACTION_GRAB, 0.0F)
-                ),
-                new RadialItem(
-                        I18n.get("gtsandbox.gui.radial.interact.place"),
-                        I18n.get("gtsandbox.gui.radial.interact.place.desc"),
-                        UiIcons.RELEASE,
-                        false,
-                        false,
-                        () -> startPointSelect(GiantessPointSelectController.SelectMode.PLACE)
-                ),
-                new RadialItem(
-                        I18n.get("gtsandbox.gui.radial.interact.throw"),
-                        I18n.get("gtsandbox.gui.radial.interact.throw.desc"),
-                        UiIcons.THROW,
-                        false,
-                        false,
-                        () -> sendActionAndClose(ModNetwork.ACTION_PREPARE_THROW, 0.0F)
-                ),
-                new RadialItem(
-                        I18n.get("gtsandbox.gui.radial.interact.shoulder"),
-                        I18n.get("gtsandbox.gui.radial.interact.shoulder.desc"),
-                        UiIcons.SHOULDER,
-                        false,
-                        false,
-                        () -> sendActionAndClose(ModNetwork.ACTION_PLACE_SHOULDER, 0.0F)
-                )
+        GiantessDummyEntity target = findTargetGiantess();
+        Minecraft mc = Minecraft.getInstance();
+        boolean isHoldingLocalPlayer = target != null
+                && mc.player != null
+                && target.getGrabbedEntity() == mc.player
+                && target.getGrabState() != GiantessDummyEntity.GRAB_IDLE;
+
+        RadialItem shoulderItem = new RadialItem(
+                I18n.get("gtsandbox.gui.radial.interact.shoulder"),
+                I18n.get("gtsandbox.gui.radial.interact.shoulder.desc"),
+                UiIcons.SHOULDER,
+                false,
+                false,
+                () -> sendActionAndClose(ModNetwork.ACTION_PLACE_SHOULDER, 0.0F)
         );
+
+        // 未抓起时保留「捧起」，并将「放到 / 丢到」合并为「抓起」；抓起后再按正常流程选择「放到 / 丢到」
+        if (!isHoldingLocalPlayer) {
+            return List.of(
+                    new RadialItem(
+                            I18n.get("gtsandbox.gui.radial.interact.grab"),
+                            I18n.get("gtsandbox.gui.radial.interact.grab.desc"),
+                            UiIcons.INTERACT,
+                            false,
+                            false,
+                            () -> sendActionAndClose(ModNetwork.ACTION_GRAB, 0.0F)
+                    ),
+                    new RadialItem(
+                            I18n.get("gtsandbox.gui.radial.interact.pickup"),
+                            I18n.get("gtsandbox.gui.radial.interact.pickup.desc"),
+                            UiIcons.INTERACT,
+                            false,
+                            false,
+                            () -> sendActionAndClose(ModNetwork.ACTION_PICKUP, 0.0F)
+                    ),
+                    shoulderItem
+            );
+        }
+
+        RadialItem placeItem = new RadialItem(
+                I18n.get("gtsandbox.gui.radial.interact.place"),
+                I18n.get("gtsandbox.gui.radial.interact.place.desc"),
+                UiIcons.RELEASE,
+                false,
+                false,
+                () -> startPointSelect(GiantessPointSelectController.SelectMode.PLACE)
+        );
+        RadialItem throwItem = new RadialItem(
+                I18n.get("gtsandbox.gui.radial.interact.throw"),
+                I18n.get("gtsandbox.gui.radial.interact.throw.desc"),
+                UiIcons.THROW,
+                false,
+                false,
+                () -> sendActionAndClose(ModNetwork.ACTION_PREPARE_THROW, 0.0F)
+        );
+
+        // 双手捧起态：额外提供「改为单手抓」入口，切换后可方便放下或抛出
+        if (!target.isGrabSingleHand()) {
+            return List.of(
+                    new RadialItem(
+                            I18n.get("gtsandbox.gui.radial.interact.switch_single"),
+                            I18n.get("gtsandbox.gui.radial.interact.switch_single.desc"),
+                            UiIcons.INTERACT,
+                            false,
+                            false,
+                            () -> sendActionAndClose(ModNetwork.ACTION_PICKUP, 0.0F)
+                    ),
+                    placeItem,
+                    throwItem,
+                    shoulderItem
+            );
+        }
+
+        return List.of(placeItem, throwItem, shoulderItem);
     }
 
     private List<RadialItem> buildMoveItems() {

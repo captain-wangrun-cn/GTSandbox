@@ -17,6 +17,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
@@ -161,6 +162,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_GRAB_SUB_PHASE =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> DATA_GRAB_SINGLE_HAND =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Float> DATA_PLACE_GUIDE_X =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_PLACE_GUIDE_Y =
@@ -301,6 +304,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private int grabLeftPlatformTicks = 0;
     private int grabPlatformTicks = 0;
     private boolean pendingHoldingPlatformSnap = false;
+    private boolean wasGrabHoldPinned = false;
+    private static final int GRAB_RESTORE_MAX_WAIT_TICKS = 2400; // 存档重载后等待玩家重连恢复抓握上限（120 秒）
+    @Nullable
+    private UUID pendingRestoreGrabUuid = null;
+    @Nullable
+    private String pendingRestoreGrabName = null;
+    private boolean pendingRestoreSingleHand = false;
+    private float pendingRestoreLockedYaw = 0.0F;
+    private int pendingRestoreGrabTicks = 0;
     private float lockedGrabBodyYaw = 0.0F;
     private int pendingGrabFollowup = PENDING_NONE;
     private boolean grabUseSingleRightHand = false;
@@ -496,6 +508,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_FOOTSTEP_SOUND_SCALE, DEFAULT_FOOTSTEP_SOUND_SCALE);
         this.entityData.define(DATA_GRAB_STATE, GRAB_IDLE);
         this.entityData.define(DATA_GRAB_SUB_PHASE, 0);
+        this.entityData.define(DATA_GRAB_SINGLE_HAND, false);
         this.entityData.define(DATA_PLACE_GUIDE_X, Float.NaN);
         this.entityData.define(DATA_PLACE_GUIDE_Y, Float.NaN);
         this.entityData.define(DATA_PLACE_GUIDE_Z, Float.NaN);
@@ -589,6 +602,37 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             tag.putDouble("CommandGotoZ", this.commandGotoTarget.z);
             tag.putBoolean("CommandGotoIsRush", this.oneShotRushActive);
         }
+        int saveGrabState = this.getGrabState();
+        Entity saveGrabbed = this.getGrabbedEntity();
+        boolean activelyHolding = saveGrabState == GRAB_HOLDING
+                || saveGrabState == GRAB_THROW_AIM
+                || saveGrabState == GRAB_PLACING
+                || saveGrabState == GRAB_PLACING_SHOULDER
+                || saveGrabState == GRAB_WALK_AND_PLACE
+                || (saveGrabState == GRAB_WINDUP_THROW && this.grabSubPhase == 0);
+        if (activelyHolding && saveGrabbed != null && saveGrabbed.isAlive()) {
+            tag.putBoolean("GrabHoldSaved", true);
+            tag.putUUID("GrabbedEntityUUID", saveGrabbed.getUUID());
+            boolean singleHand = this.isGrabSingleHand()
+                    || saveGrabState == GRAB_THROW_AIM
+                    || saveGrabState == GRAB_WINDUP_THROW;
+            tag.putBoolean("GrabSingleHand", singleHand);
+            tag.putFloat("GrabLockedYaw", this.lockedGrabBodyYaw);
+            if (saveGrabbed instanceof Player savePlayer) {
+                tag.putString("GrabbedPlayerName", savePlayer.getGameProfile().getName());
+            }
+        } else if (this.pendingRestoreGrabTicks > 0
+                && (this.pendingRestoreGrabUuid != null || this.pendingRestoreGrabName != null)) {
+            tag.putBoolean("GrabHoldSaved", true);
+            if (this.pendingRestoreGrabUuid != null) {
+                tag.putUUID("GrabbedEntityUUID", this.pendingRestoreGrabUuid);
+            }
+            tag.putBoolean("GrabSingleHand", this.pendingRestoreSingleHand);
+            tag.putFloat("GrabLockedYaw", this.pendingRestoreLockedYaw);
+            if (this.pendingRestoreGrabName != null && !this.pendingRestoreGrabName.isBlank()) {
+                tag.putString("GrabbedPlayerName", this.pendingRestoreGrabName);
+            }
+        }
     }
 
     @Override
@@ -640,6 +684,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.syncGotoTargetData(this.commandGotoTarget, this.oneShotRushActive);
         } else {
             this.clearCommandGotoTarget();
+        }
+        if (tag.getBoolean("GrabHoldSaved")) {
+            this.pendingRestoreGrabUuid = tag.hasUUID("GrabbedEntityUUID")
+                    ? tag.getUUID("GrabbedEntityUUID") : null;
+            String savedGrabName = tag.contains("GrabbedPlayerName", Tag.TAG_STRING)
+                    ? tag.getString("GrabbedPlayerName") : "";
+            this.pendingRestoreGrabName = savedGrabName.isBlank() ? null : savedGrabName;
+            this.pendingRestoreSingleHand = tag.getBoolean("GrabSingleHand");
+            this.pendingRestoreLockedYaw = tag.contains("GrabLockedYaw")
+                    ? tag.getFloat("GrabLockedYaw") : this.yBodyRot;
+            this.pendingRestoreGrabTicks = GRAB_RESTORE_MAX_WAIT_TICKS;
+        } else {
+            this.clearPendingGrabRestore();
         }
     }
 
@@ -917,6 +974,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.refreshDimensions();
         }
         if (clamped != POSTURE_STANDING) {
+            if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+                this.preserveHoldOrCancelUnheld();
+            }
             this.stopCurrentPathAndActions();
             if (this.climbController.isClimbing()) {
                 this.finishMantleClimb();
@@ -926,6 +986,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.bodySweepForceTicks = 18;
             }
         } else if (prev != POSTURE_STANDING && !this.level().isClientSide) {
+            if (this.getGrabState() != GRAB_IDLE) {
+                this.preserveHoldOrCancelUnheld();
+            }
             this.entityData.set(DATA_EYES_CLOSED, false);
             this.postureController.reset();
             this.gaitController.riseFromPosture(this);
@@ -1082,6 +1145,52 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
     }
 
+    public boolean isGrabSingleHand() {
+        return this.entityData.get(DATA_GRAB_SINGLE_HAND);
+    }
+
+    private void setGrabSingleHand(boolean singleHand) {
+        if (!this.level().isClientSide) {
+            this.entityData.set(DATA_GRAB_SINGLE_HAND, singleHand);
+        }
+    }
+
+    /**
+     * 判断当前是否正处于「捧持状态下执行高动态全身动作」或「单手抓起」期间（踩踏/连踩/掌拍/趴卧/蜷缩）。
+     * 这些阶段双手会剧烈起伏或仅单手握持，双端统一切换为稳固托持以杜绝意外掉落，
+     * 动作结束后（双手捧持态）自动平滑交还自由走动掌台。
+     */
+    public boolean isGrabHoldPinnedByAction() {
+        if (this.getGrabState() != GRAB_HOLDING || this.getGrabbedEntity() == null) {
+            return false;
+        }
+        if (this.isGrabSingleHand()) {
+            return true;
+        }
+        int attackMode = this.getDirectedAttackMode();
+        if (attackMode == GiantessDirectedAttackController.MODE_PALM_SLAM
+                || attackMode == GiantessDirectedAttackController.MODE_STOMP_SINGLE
+                || attackMode == GiantessDirectedAttackController.MODE_STOMP_MULTI) {
+            return true;
+        }
+        int posture = this.getPosture();
+        return posture == POSTURE_LYING || posture == POSTURE_CURL_SLEEP;
+    }
+
+    /**
+     * 捧持状态下执行移动/跟随他人/定点攻击指令时，允许身体与头部正常转向目标。
+     */
+    private boolean isFreeToTurnWhileHolding() {
+        if (this.directedAttackController.isActive() || this.commandGotoTarget != null) {
+            return true;
+        }
+        if (this.isFollowingPlayer()) {
+            Player followTarget = this.getFollowPlayer();
+            return followTarget != null && followTarget != this.getGrabbedEntity();
+        }
+        return false;
+    }
+
     /**
      * 判断指定实体当前是否正处于双手合拢闭合后的「自由走动平台段」。
      */
@@ -1089,7 +1198,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         return entity != null
                 && this.getGrabState() == GRAB_HOLDING
                 && this.getGrabSubPhase() == 1
-                && this.getGrabbedEntity() == entity;
+                && this.getGrabbedEntity() == entity
+                && !this.isGrabHoldPinnedByAction();
     }
 
     public int getClimbState() {
@@ -1282,6 +1392,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.getPosture() != POSTURE_STANDING) {
             this.setPosture(POSTURE_STANDING);
         }
+        if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+            this.preserveHoldOrCancelUnheld();
+        }
         this.followPlayerUuid = player.getUUID();
         this.followPlayerName = player.getGameProfile().getName();
         this.syncFollowingData();
@@ -1292,6 +1405,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void setCommandGotoTarget(Vec3 target) {
         if (this.getPosture() != POSTURE_STANDING) {
             this.setPosture(POSTURE_STANDING);
+        }
+        if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+            this.preserveHoldOrCancelUnheld();
         }
         this.cancelDirectedAttack();
         this.oneShotRushActive = false;
@@ -1309,6 +1425,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public void setCommandRushTarget(Vec3 target) {
         if (this.getPosture() != POSTURE_STANDING) {
             this.setPosture(POSTURE_STANDING);
+        }
+        if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+            this.preserveHoldOrCancelUnheld();
         }
         this.cancelDirectedAttack();
         this.oneShotRushActive = true;
@@ -1342,7 +1461,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.finishMantleClimb();
         }
         if (this.getGrabState() != GRAB_IDLE) {
-            this.releaseImmediately(false);
+            this.preserveHoldOrCancelUnheld();
         }
         this.clearCommandGotoTarget();
         this.wanderJogging = false;
@@ -1468,6 +1587,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public void stopMovement() {
         this.clearFollowTarget();
+        if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+            this.preserveHoldOrCancelUnheld();
+        }
         this.stopCurrentPathAndActions();
         GiantessRegistrySavedData.recordIfServer(this);
     }
@@ -1508,6 +1630,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      * 安全传送至指定世界坐标（自动贴地、清空攀爬状态并重置双脚落点，保留既有跟随状态）。
      */
     public void teleportSafelyTo(double x, double y, double z) {
+        if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+            this.releaseForActionInterrupt(true);
+        }
         this.stopCurrentPathAndActions();
         if (this.climbController.isClimbing()) {
             this.finishMantleClimb();
@@ -1533,7 +1658,10 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     public boolean tryStartMantleClimb(float preferredYaw, boolean manualTrigger) {
-        if (this.level().isClientSide || this.climbController.isClimbing() || this.getGrabState() != GRAB_IDLE) {
+        if (this.level().isClientSide || this.climbController.isClimbing()) {
+            return false;
+        }
+        if (!manualTrigger && this.getGrabState() != GRAB_IDLE) {
             return false;
         }
         boolean started = this.climbController.tryStartClimb(
@@ -1542,6 +1670,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.gaitController.getRightFootWorldPos());
         if (!started) {
             return false;
+        }
+        if (this.getGrabState() != GRAB_IDLE) {
+            this.releaseForActionInterrupt(false);
         }
         this.entityData.set(DATA_CLIMB_STATE, this.climbController.getStage());
         this.setDeltaMovement(Vec3.ZERO);
@@ -1608,6 +1739,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         this.pendingGrabFollowup = PENDING_NONE;
         this.grabUseSingleRightHand = false;
+        this.setGrabSingleHand(false);
         this.grabIsBodyPlacement = false;
         this.grabTargetBodyPartId = null;
         this.grabTargetBodyLocalOffset = null;
@@ -1631,6 +1763,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.grabLeftPlatformTicks = 0;
         this.grabPlatformTicks = 0;
         this.pendingHoldingPlatformSnap = false;
+        this.wasGrabHoldPinned = false;
     }
 
     public void startGrabbing(Entity target) {
@@ -1640,9 +1773,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         int curState = this.getGrabState();
         if (curState != GRAB_IDLE && this.getGrabbedEntity() == target) {
             if (curState == GRAB_HOLDING) {
-                if (this.getGrabSubPhase() == 0) {
-                    this.pendingGrabFollowup = PENDING_NONE;
-                    this.grabUseSingleRightHand = false;
+                this.pendingGrabFollowup = PENDING_NONE;
+                this.grabUseSingleRightHand = false;
+                if (this.isGrabSingleHand()) {
+                    this.setGrabSingleHand(false);
+                    this.wasGrabHoldPinned = this.isGrabHoldPinnedByAction();
+                    this.pendingHoldingPlatformSnap = !this.wasGrabHoldPinned;
                 }
                 return;
             }
@@ -1655,8 +1791,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (curState == GRAB_REACHING) {
                 this.pendingGrabFollowup = PENDING_NONE;
                 this.grabUseSingleRightHand = false;
+                this.setGrabSingleHand(false);
                 return;
             }
+        } else if (curState != GRAB_IDLE) {
+            // 切换抓取新目标前，先安全放下当前手里的旧实体（避免丢失免摔护盾与撤掌豁免）
+            this.releaseForActionInterrupt(false);
         }
         if (this.getPosture() != POSTURE_STANDING) {
             this.setPosture(POSTURE_STANDING);
@@ -1674,6 +1814,38 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 ? this.rightGrabAnchorWorld
                 : GiantessKinematics.modelPxToWorld(this, -5.5D, 12.0D, 0.0D);
         this.setDeltaMovement(0.0D, this.getDeltaMovement().y, 0.0D);
+    }
+
+    /**
+     * 单手（右手）「抓起」：与双手「捧起」区分，仅用右手伸出抓握并托持目标，
+     * 抓起后可按正常流程在轮盘中选择「放到」或「丢到」。
+     */
+    public void startPickingUp(Entity target) {
+        if (this.level().isClientSide || target == null || !target.isAlive()) {
+            return;
+        }
+        int curState = this.getGrabState();
+        if (curState != GRAB_IDLE && this.getGrabbedEntity() == target) {
+            this.pendingGrabFollowup = PENDING_NONE;
+            this.grabUseSingleRightHand = true;
+            this.setGrabSingleHand(true);
+            if (curState == GRAB_HOLDING) {
+                this.wasGrabHoldPinned = true;
+                this.pendingHoldingPlatformSnap = false;
+            } else if (curState != GRAB_REACHING) {
+                this.resetGrabTransientFields();
+                this.grabUseSingleRightHand = true;
+                this.setGrabSingleHand(true);
+                this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
+                this.setGrabSubPhase(1);
+                this.wasGrabHoldPinned = true;
+            }
+            return;
+        }
+        this.startGrabbing(target);
+        this.pendingGrabFollowup = PENDING_NONE;
+        this.grabUseSingleRightHand = true;
+        this.setGrabSingleHand(true);
     }
 
     /**
@@ -1769,6 +1941,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (curState == GRAB_HOLDING && grabbed != null && (target == null || grabbed == target)) {
             this.pendingGrabFollowup = PENDING_NONE;
             this.grabUseSingleRightHand = true;
+            this.setGrabSingleHand(true);
             this.grabIsBodyPlacement = false;
             this.grabTargetBodyPartId = null;
             this.grabTargetBodyLocalOffset = null;
@@ -1860,6 +2033,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.clearCommandGotoTarget();
         this.pendingGrabFollowup = PENDING_NONE;
         this.grabUseSingleRightHand = false;
+        this.setGrabSingleHand(false);
         this.grabIsBodyPlacement = false;
         this.grabTargetBodyPartId = null;
         this.grabTargetBodyLocalOffset = null;
@@ -2038,12 +2212,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (this.level().isClientSide) {
             return;
         }
+        if (!withThrow) {
+            this.releaseForActionInterrupt(false);
+            return;
+        }
         Entity grabbed = this.getGrabbedEntity();
-        boolean wasOnHoldingPlatform = this.isHoldingPlayerFreeWalkPlatform(grabbed);
         this.resetGrabTransientFields();
         this.entityData.set(DATA_GRABBED_ID, -1);
         this.entityData.set(DATA_GRAB_STATE, GRAB_IDLE);
-        if (grabbed != null && withThrow) {
+        if (grabbed != null) {
             Vec3 look = Vec3.directionFromRotation(0.0F, this.yBodyRot).normalize();
             Vec3 launchAnchor = this.rightPalmHoldAnchorWorld.lengthSqr() > 0.01D
                     ? this.rightPalmHoldAnchorWorld
@@ -2055,19 +2232,130 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             GiantessPhysicsEvents.BallisticProfile profile =
                     GiantessPhysicsEvents.computeBallisticProfile(this.getGiantessScale(), 1.0F);
             this.launchEntityWithThrowGrace(grabbed, launchPos, launchVel, profile, null);
-        } else if (grabbed != null) {
-            if (this.level() instanceof ServerLevel sl && !sl.noCollision(grabbed, grabbed.getBoundingBox())) {
-                Vec3 safePos = resolveSafePlacementPos(sl, grabbed.position(), grabbed);
-                this.finishGentlePlacement(grabbed, safePos, false);
+        }
+    }
+
+    /**
+     * 切换至移动/跟随/踩踏/掌拍/生活姿态/停下等动作时，保留当前抓握捧持状态：
+     * - 若正捧着/托着实体（含待抛、走去放下、放肩、蓄力未脱手），平滑回切至 {@code GRAB_HOLDING} 继续稳捧；
+     * - 若尚未抓到（{@code GRAB_REACHING}）或已抛飞进入收尾（{@code GRAB_WINDUP_THROW subPhase=1}），则干净取消。
+     */
+    private void preserveHoldOrCancelUnheld() {
+        if (this.level().isClientSide) {
+            return;
+        }
+        int curState = this.getGrabState();
+        if (curState == GRAB_IDLE) {
+            return;
+        }
+        Entity grabbed = this.getGrabbedEntity();
+        boolean activelyHeld = curState == GRAB_HOLDING
+                || curState == GRAB_THROW_AIM
+                || curState == GRAB_PLACING
+                || curState == GRAB_PLACING_SHOULDER
+                || curState == GRAB_WALK_AND_PLACE
+                || (curState == GRAB_WINDUP_THROW && this.grabSubPhase == 0);
+        if (!activelyHeld || grabbed == null || !grabbed.isAlive()) {
+            this.releaseForActionInterrupt(false);
+            return;
+        }
+        if (curState == GRAB_HOLDING) {
+            this.pendingGrabFollowup = PENDING_NONE;
+            return;
+        }
+        boolean keepSingleHand = curState == GRAB_THROW_AIM
+                || (curState == GRAB_WINDUP_THROW && this.grabSubPhase == 0)
+                || this.isGrabSingleHand();
+        this.resetGrabTransientFields();
+        this.grabTorsoPitchDeg = 0.0F;
+        this.grabTorsoRollDeg = 0.0F;
+        this.grabPelvisSquatPx = 0.0F;
+        this.smoothedIkTargetWorld = null;
+        this.grabUseSingleRightHand = keepSingleHand;
+        this.setGrabSingleHand(keepSingleHand);
+        this.lockedGrabBodyYaw = this.yBodyRot;
+        this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
+        this.setGrabSubPhase(1);
+        this.grabPlatformTicks = 0;
+        this.grabLeftPlatformTicks = 0;
+        boolean pinnedNow = this.isGrabHoldPinnedByAction();
+        this.pendingHoldingPlatformSnap = !pinnedNow;
+        this.wasGrabHoldPinned = pinnedNow;
+    }
+
+    /**
+     * 动作被打断或切换为其他行为（如手动攀爬/传送/死亡/移除/换抓新目标）时，
+     * 统一安全释放当前抓取/捧持目标，使其自然从手掌落下且不穿模、不被挥臂击飞或摔死。
+     *
+     * @param fullBodyGrace true 时授予全身 OBB 短暂撤离豁免（适用于掌拍/坐卧/传送/死亡等躯干剧烈侵入掌部空间的切换）
+     */
+    private void releaseForActionInterrupt(boolean fullBodyGrace) {
+        if (this.level().isClientSide) {
+            return;
+        }
+        int prevState = this.getGrabState();
+        if (prevState == GRAB_IDLE) {
+            return;
+        }
+        Entity grabbed = this.getGrabbedEntity();
+        boolean wasFreeWalkPlatform = prevState == GRAB_HOLDING && this.grabSubPhase == 1;
+        boolean wasHeldInHands = prevState == GRAB_HOLDING
+                || prevState == GRAB_PLACING
+                || prevState == GRAB_PLACING_SHOULDER
+                || prevState == GRAB_WALK_AND_PLACE
+                || prevState == GRAB_THROW_AIM
+                || (prevState == GRAB_WINDUP_THROW && this.grabSubPhase == 0);
+
+        this.resetGrabTransientFields();
+        this.grabTorsoPitchDeg = 0.0F;
+        this.grabTorsoRollDeg = 0.0F;
+        this.grabPelvisSquatPx = 0.0F;
+        this.smoothedIkTargetWorld = null;
+        this.entityData.set(DATA_GRABBED_ID, -1);
+        this.entityData.set(DATA_GRAB_STATE, GRAB_IDLE);
+
+        // 伸手未触及、或抛投收尾阶段（目标已脱手飞出）均无需再干预目标物理
+        if (!wasHeldInHands || grabbed == null || !grabbed.isAlive()) {
+            return;
+        }
+
+        if (this.level() instanceof ServerLevel sl && !sl.noCollision(grabbed, grabbed.getBoundingBox())) {
+            Vec3 safePos = resolveSafePlacementPos(sl, grabbed.position(), grabbed);
+            this.finishGentlePlacement(grabbed, safePos, false);
+            return;
+        }
+
+        // 正常悬空脱手：激活全程免摔护盾 + 双端同步撤掌/撤身 OBB 豁免，让玩家顺畅自然落回地面
+        this.activateGentleLandingShield(grabbed);
+        this.grantArmWithdrawalGrace(grabbed, this.computeWithdrawalGraceTicks(fullBodyGrace), fullBodyGrace);
+        if (!wasFreeWalkPlatform) {
+            grabbed.setDeltaMovement(Vec3.ZERO);
+            grabbed.setOnGround(false);
+            grabbed.hurtMarked = true;
+        }
+    }
+
+    /**
+     * 玩家双击 Shift 主动从捧持 / 单手抓起 / 待抛瞄准态轻盈跳下（由客户端双击检测触发）。
+     */
+    public void hopDownFromGrab() {
+        if (this.level().isClientSide) {
+            return;
+        }
+        int state = this.getGrabState();
+        Entity grabbed = this.getGrabbedEntity();
+        if (grabbed == null || (state != GRAB_HOLDING && state != GRAB_THROW_AIM)) {
+            return;
+        }
+        if (state == GRAB_HOLDING) {
+            boolean palmSlamActive = this.getDirectedAttackMode() == GiantessDirectedAttackController.MODE_PALM_SLAM;
+            if (this.isGrabHoldPinnedByAction()) {
+                this.releaseForActionInterrupt(palmSlamActive || this.getPosture() != POSTURE_STANDING);
             } else {
-                this.activateGentleLandingShield(grabbed);
-                if (wasOnHoldingPlatform) {
-                    this.grantArmWithdrawalGrace(grabbed, SHIFT_DROP_ARM_GRACE_TICKS, false);
-                } else {
-                    grabbed.setDeltaMovement(Vec3.ZERO);
-                    grabbed.hurtMarked = true;
-                }
+                this.releaseFromHoldingPlatform(grabbed, true, false);
             }
+        } else {
+            this.releaseForActionInterrupt(false);
         }
     }
 
@@ -2084,17 +2372,41 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         this.activateGentleLandingShield(grabbed);
         if (withArmGrace) {
-            this.grantArmWithdrawalGrace(grabbed, SHIFT_DROP_ARM_GRACE_TICKS, false);
+            this.grantArmWithdrawalGrace(grabbed, this.computeWithdrawalGraceTicks(false), false);
         }
     }
 
+    private int computeGentleLandingSafeTicks() {
+        float scale = this.getGiantessScale();
+        // 按体型等比延长免摔护盾窗口（10x -> 160 tick，500x -> ~385 tick），防止超巨型松手高空坠落提前失效
+        return Mth.clamp(
+                Math.round(Math.max(GENTLE_LANDING_SAFE_TICKS, 110.0F + scale * 0.55F)),
+                GENTLE_LANDING_SAFE_TICKS,
+                400);
+    }
+
+    private int computeWithdrawalGraceTicks(boolean fullBody) {
+        float scale = this.getGiantessScale();
+        if (fullBody) {
+            return Mth.clamp(
+                    Math.round(FULL_BODY_PLACE_GRACE_TICKS + scale * 0.08F),
+                    FULL_BODY_PLACE_GRACE_TICKS,
+                    90);
+        }
+        return Mth.clamp(
+                Math.round(SHIFT_DROP_ARM_GRACE_TICKS + scale * 0.06F),
+                SHIFT_DROP_ARM_GRACE_TICKS,
+                55);
+    }
+
     private void activateGentleLandingShield(Entity entity) {
+        int safeTicks = this.computeGentleLandingSafeTicks();
         entity.fallDistance = 0.0F;
         entity.resetFallDistance();
         this.gentleLandingSafeUuid = entity.getUUID();
-        this.gentleLandingSafeTicks = GENTLE_LANDING_SAFE_TICKS;
+        this.gentleLandingSafeTicks = safeTicks;
         this.gentleLandingGroundedTicks = 0;
-        GiantessPhysicsEvents.grantGentleFallShield(entity, GENTLE_LANDING_SAFE_TICKS);
+        GiantessPhysicsEvents.grantGentleFallShield(entity, safeTicks);
     }
 
     private void grantArmWithdrawalGrace(Entity entity, int durationTicks, boolean fullBody) {
@@ -2335,7 +2647,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         // 避免 100x~500x 俯身起立时头/躯干/腿/巨掌 OBB 把地面玩家顶飞或扫飞摔死！
         // 放到她自己身体部位（头顶/肩膀等）时不开启豁免，确保玩家稳踩在她身上。
         if (!isBodyPlacement) {
-            this.grantArmWithdrawalGrace(grabbed, FULL_BODY_PLACE_GRACE_TICKS, true);
+            this.grantArmWithdrawalGrace(grabbed, this.computeWithdrawalGraceTicks(true), true);
         }
 
         if (this.level() instanceof ServerLevel sl && grabbed instanceof ServerPlayer sp) {
@@ -2562,6 +2874,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             if (this.commandIdleHoldTicks > 0 && this.commandGotoTarget == null) {
                 this.commandIdleHoldTicks--;
             }
+            this.tryRestorePendingGrabServer();
             this.tickClimbAndGaitServer();
             this.tickGrabSystemServer();
             this.applyVisionLookControlServer();
@@ -2621,7 +2934,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
      */
     private float computeRawTargetBodyYaw() {
         int grabState = this.getGrabState();
-        if (grabState == GRAB_HOLDING || grabState == GRAB_THROW_AIM
+        if ((grabState == GRAB_HOLDING && !this.isFreeToTurnWhileHolding())
+                || grabState == GRAB_THROW_AIM
                 || grabState == GRAB_PLACING || grabState == GRAB_PLACING_SHOULDER) {
             return this.lockedGrabBodyYaw;
         }
@@ -2695,7 +3009,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             maxHeadPitchDeg *= 0.30F;
         }
 
-        if (grabState == GRAB_HOLDING || grabState == GRAB_THROW_AIM
+        if ((grabState == GRAB_HOLDING && !this.isFreeToTurnWhileHolding())
+                || grabState == GRAB_THROW_AIM
                 || grabState == GRAB_PLACING || grabState == GRAB_PLACING_SHOULDER
                 || (grabState == GRAB_WALK_AND_PLACE && this.grabSubPhase == 1)) {
             targetBodyYaw = this.lockedGrabBodyYaw;
@@ -3670,17 +3985,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             }
         }
 
-        // 正在定点打击（尤其是俯身掌拍）期间，右臂 IK 由定点破坏控制器独占，不提前覆盖清零
-        if (this.directedAttackController.isOverridingPose()
-                && this.directedAttackController.getMode() == GiantessDirectedAttackController.MODE_PALM_SLAM) {
-            return;
-        }
-        // 正在双手撑地攀爬脱困时，右臂 IK 由攀爬状态机独占，不提前覆盖清零
-        if (this.getClimbState() != CLIMB_NONE) {
-            return;
-        }
-
-        // 温柔放下保护期：持续保护至真正落在【真实世界实心方块（非巨娘 OBB）】上连续 5 tick 或最长 160 ticks（8 秒）
+        // 温柔放下保护期：持续保护至真正落在【真实世界实心方块（非巨娘 OBB）】上连续 5 tick 或最长安全时长
+        // 置于掌拍与攀爬早退之前，确保放下后立刻切入掌拍/攀爬时依然持续监测落地并及时清除护盾
         if (this.gentleLandingSafeTicks > 0 && this.gentleLandingSafeUuid != null) {
             this.gentleLandingSafeTicks--;
             if (this.level() instanceof ServerLevel sl) {
@@ -3709,6 +4015,19 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.gentleLandingSafeUuid = null;
                 this.gentleLandingGroundedTicks = 0;
             }
+        }
+
+        // 正在双手撑地攀爬脱困时，双臂 IK 由攀爬状态机独占，不提前覆盖清零
+        if (this.getClimbState() != CLIMB_NONE) {
+            return;
+        }
+
+        // 俯身掌拍期间右臂 IK 由定点破坏控制器独占；若正捧着目标，则继续驱动左臂稳托目标不掉落
+        boolean palmSlamActive = this.directedAttackController.isActive()
+                && this.directedAttackController.getMode() == GiantessDirectedAttackController.MODE_PALM_SLAM;
+        boolean palmSlamOverriding = this.directedAttackController.isOverridingPose() && palmSlamActive;
+        if (palmSlamOverriding && this.getGrabState() != GRAB_HOLDING) {
+            return;
         }
 
         int state = this.getGrabState();
@@ -3939,7 +4258,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                         this.entityData.set(DATA_GRAB_STATE, GRAB_THROW_AIM);
                     }
                     default -> {
-                        this.grabUseSingleRightHand = false;
+                        this.setGrabSingleHand(this.grabUseSingleRightHand);
                         this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
                     }
                 }
@@ -3954,73 +4273,138 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return;
             }
         } else if (state == GRAB_HOLDING && grabbed != null) {
-            // ==================== 2. 双手紧紧并拢水平托举成闭合固体大平台（过渡段 -> 自由走动段） ====================
-            this.yBodyRot = this.lockedGrabBodyYaw;
-            this.setYRot(this.lockedGrabBodyYaw);
-            this.yHeadRot = this.lockedGrabBodyYaw;
+            // ==================== 2. 双手紧紧并拢水平托举成闭合固体大平台（过渡段 -> 自由走动段；掌拍时左臂单手稳托） ====================
+            boolean freeToTurn = this.isFreeToTurnWhileHolding();
+            boolean attackActive = this.directedAttackController.isActive();
+            if (freeToTurn) {
+                this.lockedGrabBodyYaw = this.yBodyRot;
+            } else {
+                this.yBodyRot = this.lockedGrabBodyYaw;
+                this.setYRot(this.lockedGrabBodyYaw);
+            }
             float lift = GiantessMotion.ease(this.grabStateTicks, 0, GRAB_HOLD_LIFT_MIN_TICKS);
-            float inspect = GiantessMotion.beat(this.grabPlatformTicks % 138, 6, 30, 50, 86);
-            this.setXRot(Mth.lerp(lift, 48.0F, 22.0F) + 9.0F * inspect);
-            this.yHeadRot += inspect * 8.0F;
+            if (!attackActive && this.getPosture() != POSTURE_CURL_SLEEP) {
+                float inspect = GiantessMotion.beat(this.grabPlatformTicks % 138, 6, 30, 50, 86);
+                this.setXRot(Mth.lerp(lift, 48.0F, 22.0F) + 9.0F * inspect);
+                this.yHeadRot = this.lockedGrabBodyYaw + inspect * 8.0F;
+            }
 
             GiantessRigProportions holdRig = this.getRigProportions();
-            Vec3[] palmTargetsPx = this.computeCuppedHoldTargetsPx(holdRig, basePelvisPx);
-            desiredWorld = GiantessKinematics.modelPxToWorld(this, palmTargetsPx[0]);
-            desiredLeftWorld = GiantessKinematics.modelPxToWorld(this, palmTargetsPx[1]);
-            driveLeftArmWithIk = true;
-            if (this.grabSubPhase == 0) {
-                // 合掌后先收向身前，后托至观察高度；转为可行走掌台后不再附加起伏。
-                double gather = 1.0D - lift;
-                Vec3 offset = new Vec3(0, -holdRig.armLowerLen() * 0.56D * gather * scale / 16.0D, 0);
-                desiredWorld = desiredWorld.add(offset);
-                desiredLeftWorld = desiredLeftWorld.add(offset);
+            boolean singleRightHand = !palmSlamActive && this.isGrabSingleHand();
+            driveLeftArmWithIk = !singleRightHand;
+            double minHoldWorldY = this.getY() + Math.max(1.0D, scale * 0.14D);
+
+            if (palmSlamActive) {
+                // 俯身掌拍模式：右臂腾出执行蓄力拍砸，左臂在胸前左侧保持水平 upright 稳托玩家不穿地不掉落
+                driveRightArmWithIk = false;
+                double sideDistPx = Math.max(holdRig.shoulderX() + 1.8D, holdRig.totalArmLen() * 0.52D);
+                double fwdDistPx = Math.max(4.5D, holdRig.totalArmLen() * 0.44D);
+                double holdYPx = Math.max(
+                        Math.max(4.0D, holdRig.armLowerHalfD() + 2.0D),
+                        holdRig.shoulderY() - holdRig.armUpperLen() * 0.65D + basePelvisPx);
+                desiredLeftWorld = GiantessKinematics.modelPxToWorld(this, sideDistPx, holdYPx, -fwdDistPx);
+                if (desiredLeftWorld.y < minHoldWorldY) {
+                    desiredLeftWorld = new Vec3(desiredLeftWorld.x, minHoldWorldY, desiredLeftWorld.z);
+                }
+                leftIkLerpAlpha = 0.34D;
+            } else if (singleRightHand) {
+                // 单手（右手）抓起模式：左臂自然垂放，右手稳稳将目标抓举在胸前右侧
+                double sideDistPx = Math.max(holdRig.shoulderX() * 0.88D, 4.4D);
+                double fwdDistPx = Math.max(6.4D, holdRig.totalArmLen() * 0.66D);
+                double holdYPx = Math.max(
+                        Math.max(4.0D, holdRig.armLowerHalfD() + 2.0D),
+                        holdRig.shoulderY() - holdRig.armUpperLen() * 0.55D + basePelvisPx);
+                desiredWorld = GiantessKinematics.modelPxToWorld(this, -sideDistPx, holdYPx, -fwdDistPx);
+                if (desiredWorld.y < minHoldWorldY) {
+                    desiredWorld = new Vec3(desiredWorld.x, minHoldWorldY, desiredWorld.z);
+                }
+                ikLerpAlpha = Mth.lerp(lift, 0.20D, 0.32D);
+            } else {
+                Vec3[] palmTargetsPx = this.computeCuppedHoldTargetsPx(holdRig, basePelvisPx);
+                desiredWorld = GiantessKinematics.modelPxToWorld(this, palmTargetsPx[0]);
+                desiredLeftWorld = GiantessKinematics.modelPxToWorld(this, palmTargetsPx[1]);
+                if (this.grabSubPhase == 0) {
+                    // 合掌后先收向身前，后托至观察高度；转为可行走掌台后不再附加起伏。
+                    double gather = 1.0D - lift;
+                    Vec3 offset = new Vec3(0, -holdRig.armLowerLen() * 0.56D * gather * scale / 16.0D, 0);
+                    desiredWorld = desiredWorld.add(offset);
+                    desiredLeftWorld = desiredLeftWorld.add(offset);
+                }
+                // 趴卧/蜷缩/大幅前倾踩踏时保底抬高掌心，避免将捧着的玩家压入地面方块
+                if (desiredWorld.y < minHoldWorldY) {
+                    desiredWorld = new Vec3(desiredWorld.x, minHoldWorldY, desiredWorld.z);
+                }
+                if (desiredLeftWorld.y < minHoldWorldY) {
+                    desiredLeftWorld = new Vec3(desiredLeftWorld.x, minHoldWorldY, desiredLeftWorld.z);
+                }
+                ikLerpAlpha = Mth.lerp(lift, 0.18D, 0.32D);
+                leftIkLerpAlpha = ikLerpAlpha;
             }
-            ikLerpAlpha = Mth.lerp(lift, 0.18D, 0.32D);
-            leftIkLerpAlpha = ikLerpAlpha;
 
             if (this.grabSubPhase == 0) {
                 // 举起过渡段：等双臂抬平合拢到胸前后切入自由走动平台段，并于本 tick OBB 重建完成后对齐新掌台中心
-                Vec3 goalMidWorld = desiredWorld.add(desiredLeftWorld).scale(0.5D);
-                double handMidDist = this.rightGrabAnchorWorld.add(this.leftGrabAnchorWorld)
-                        .scale(0.5D).distanceTo(goalMidWorld);
-                boolean armsSettled = handMidDist <= Math.max(0.85D, scale * 0.08D);
-                if (this.grabStateTicks >= GRAB_HOLD_LIFT_MIN_TICKS
-                        && (armsSettled || this.grabStateTicks >= GRAB_HOLD_LIFT_MAX_TICKS)) {
-                    this.setGrabSubPhase(1);
+                if (palmSlamActive || singleRightHand) {
+                    if (this.grabStateTicks >= GRAB_HOLD_LIFT_MIN_TICKS) {
+                        this.setGrabSubPhase(1);
+                        this.grabLeftPlatformTicks = 0;
+                        this.grabPlatformTicks = 0;
+                        this.wasGrabHoldPinned = true;
+                    }
+                } else {
+                    Vec3 goalMidWorld = desiredWorld.add(desiredLeftWorld).scale(0.5D);
+                    double handMidDist = this.rightGrabAnchorWorld.add(this.leftGrabAnchorWorld)
+                            .scale(0.5D).distanceTo(goalMidWorld);
+                    boolean armsSettled = handMidDist <= Math.max(0.85D, scale * 0.08D);
+                    if (this.grabStateTicks >= GRAB_HOLD_LIFT_MIN_TICKS
+                            && (armsSettled || this.grabStateTicks >= GRAB_HOLD_LIFT_MAX_TICKS)) {
+                        this.setGrabSubPhase(1);
+                        this.grabLeftPlatformTicks = 0;
+                        this.grabPlatformTicks = 0;
+                        this.wasGrabHoldPinned = this.isGrabHoldPinnedByAction();
+                        this.pendingHoldingPlatformSnap = !this.wasGrabHoldPinned;
+                    }
+                }
+            } else {
+                boolean pinnedByAction = this.isGrabHoldPinnedByAction();
+                if (this.wasGrabHoldPinned && !pinnedByAction) {
+                    // 高动态动作（踩踏/连踩/掌拍/趴卧/蜷缩）刚结束：平滑无缝交还双手自由走动平台并置位到掌心正中
                     this.grabLeftPlatformTicks = 0;
                     this.grabPlatformTicks = 0;
                     this.pendingHoldingPlatformSnap = true;
                 }
-            } else {
-                // 自由走动平台段：前 4 tick 给双端同步留出缓冲，仅在真正走出掌台边缘并明显下落时释放
-                this.grabPlatformTicks++;
-                if (this.grabPlatformTicks > 4) {
-                    OrientedBox platform = this.obbRig.findCuppedPalmPlatform();
-                    if (platform != null) {
-                        Vec3 localPt = platform.worldToLocal(grabbed.position());
-                        double edgeMarginXZ = Mth.clamp(scale * 0.08D, 1.4D, 3.5D);
-                        boolean outsideXZ = Math.abs(localPt.x) > platform.hx + edgeMarginXZ
-                                || Math.abs(localPt.z) > platform.hz + edgeMarginXZ;
-                        boolean farOutsideXZ = Math.abs(localPt.x) > platform.hx + edgeMarginXZ * 2.5D
-                                || Math.abs(localPt.z) > platform.hz + edgeMarginXZ * 2.5D;
-                        double dropBelowTop = (platform.center.y + platform.hy) - grabbed.getY();
-                        double maxDropBeforeRelease = Mth.clamp(scale * 0.055D, 2.2D, 6.5D);
+                this.wasGrabHoldPinned = pinnedByAction;
 
-                        if (outsideXZ && dropBelowTop > 0.65D) {
-                            this.grabLeftPlatformTicks++;
-                        } else {
-                            this.grabLeftPlatformTicks = 0;
-                        }
-                        if (farOutsideXZ || dropBelowTop > maxDropBeforeRelease || this.grabLeftPlatformTicks >= 6) {
-                            this.releaseFromHoldingPlatform(grabbed, false, true);
-                            return;
+                // 自由走动平台段：高动态动作期间跳过边缘误判脱手；行进/转身/坐姿期间放宽服务端延迟容差
+                if (!pinnedByAction) {
+                    this.grabPlatformTicks++;
+                    if (this.grabPlatformTicks > 4) {
+                        OrientedBox platform = this.obbRig.findCuppedPalmPlatform();
+                        if (platform != null) {
+                            Vec3 localPt = platform.worldToLocal(grabbed.position());
+                            boolean lagAction = freeToTurn || this.getPosture() != POSTURE_STANDING;
+                            double edgeMarginXZ = Mth.clamp(scale * 0.08D, 1.4D, 3.5D);
+                            double releaseScale = lagAction ? 3.5D : 2.5D;
+                            boolean outsideXZ = Math.abs(localPt.x) > platform.hx + edgeMarginXZ
+                                    || Math.abs(localPt.z) > platform.hz + edgeMarginXZ;
+                            boolean farOutsideXZ = Math.abs(localPt.x) > platform.hx + edgeMarginXZ * releaseScale
+                                    || Math.abs(localPt.z) > platform.hz + edgeMarginXZ * releaseScale;
+                            double dropBelowTop = (platform.center.y + platform.hy) - grabbed.getY();
+                            double maxDropBeforeRelease = Mth.clamp(scale * 0.055D, 2.2D, 6.5D)
+                                    * (lagAction ? 2.2D : 1.0D);
+                            int leaveTickLimit = lagAction ? 16 : 6;
+
+                            if (outsideXZ && dropBelowTop > 0.65D) {
+                                this.grabLeftPlatformTicks++;
+                            } else {
+                                this.grabLeftPlatformTicks = 0;
+                            }
+                            if (farOutsideXZ || dropBelowTop > maxDropBeforeRelease
+                                    || this.grabLeftPlatformTicks >= leaveTickLimit) {
+                                this.releaseFromHoldingPlatform(grabbed, false, true);
+                                return;
+                            }
                         }
                     }
-                }
-
-                if (grabbed instanceof Player player && player.isShiftKeyDown() && this.grabStateTicks > 20) {
-                    this.releaseFromHoldingPlatform(grabbed, true, false);
-                    return;
                 }
             }
         } else if (state == GRAB_THROW_AIM && grabbed != null) {
@@ -4041,11 +4425,6 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             desiredWorld = GiantessKinematics.modelPxToWorld(this, palmPx);
             driveLeftArmWithIk = false;
             ikLerpAlpha = 0.24D;
-
-            if (grabbed instanceof Player player && player.isShiftKeyDown() && this.grabStateTicks > 12) {
-                this.releaseImmediately(false);
-                return;
-            }
         } else if (state == GRAB_WALK_AND_PLACE && grabbed != null && this.grabDestinationWorld != null) {
             // ==================== 3. 双手捧着走到最优站位 -> 自适应深屈膝俯身精准温柔放下（1.5x~500x） ====================
             Vec3 dest = this.grabDestinationWorld;
@@ -4519,7 +4898,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.desiredRightArmIkX = ik.upperRotXDeg();
             this.desiredRightArmIkY = ik.upperRotYDeg();
             this.desiredRightArmIkLowX = ik.lowerRotXDeg();
-        } else if (state != GRAB_WINDUP_THROW) {
+        } else if (state != GRAB_WINDUP_THROW && !palmSlamOverriding) {
             this.desiredRightArmIkWeight = Mth.lerp(0.25F, this.desiredRightArmIkWeight, 0.0F);
             if (this.desiredRightArmIkWeight < 0.01F) {
                 this.desiredRightArmIkWeight = 0.0F;
@@ -4865,25 +5244,12 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     private Vec3 computeLeftPalmHoldAnchor(Vec3 fallbackEndWorld) {
-        if (!this.obbRig.isInitialized()) {
-            return fallbackEndWorld;
-        }
-        OrientedBox leftLow = this.obbRig.findCurrBox("arm_l_low");
-        if (leftLow != null) {
-            double topY = leftLow.queryTopSurfaceY(
-                    fallbackEndWorld.x, fallbackEndWorld.z,
-                    leftLow.broadPhase.minY - 2.0D, leftLow.broadPhase.maxY + 2.0D, 0.45D);
-            if (Double.isNaN(topY)) {
-                topY = leftLow.center.y + verticalHalfExt(leftLow);
-            }
-            return new Vec3(fallbackEndWorld.x, topY + 0.04D, fallbackEndWorld.z);
-        }
-        return fallbackEndWorld.add(0.0D, 0.04D, 0.0D);
+        return this.obbRig.computeSingleHandPalmHoldAnchor(true, this, fallbackEndWorld);
     }
 
     private void syncGrabbedEntityPosition() {
         int state = this.getGrabState();
-        if (state == GRAB_HOLDING && this.getGrabSubPhase() == 1) {
+        if (state == GRAB_HOLDING && this.getGrabSubPhase() == 1 && !this.isGrabHoldPinnedByAction()) {
             // 自由走动平台段：不再每 tick 强行钉死玩家，由 cupped_palm_platform OBB 碰撞与 Delta Sync 随动承载
             return;
         }
@@ -4905,6 +5271,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 && Float.isFinite(gx) && Float.isFinite(gy) && Float.isFinite(gz);
         if (hasPlaceGuide) {
             holdAnchor = new Vec3(gx, gy, gz);
+        } else if (state == GRAB_HOLDING
+                && this.getDirectedAttackMode() == GiantessDirectedAttackController.MODE_PALM_SLAM) {
+            holdAnchor = this.leftPalmHoldAnchorWorld.lengthSqr() > 0.01D
+                    ? this.leftPalmHoldAnchorWorld
+                    : this.leftGrabAnchorWorld.add(0.0D, 0.05D, 0.0D);
+        } else if (state == GRAB_HOLDING && this.isGrabSingleHand()) {
+            holdAnchor = this.rightPalmHoldAnchorWorld.lengthSqr() > 0.01D
+                    ? this.rightPalmHoldAnchorWorld
+                    : this.rightGrabAnchorWorld.add(0.0D, 0.05D, 0.0D);
         } else if (state == GRAB_HOLDING || state == GRAB_WALK_AND_PLACE || state == GRAB_PLACING) {
             holdAnchor = this.twoHandHoldAnchorWorld.lengthSqr() > 0.01D
                     ? this.twoHandHoldAnchorWorld
@@ -4968,7 +5343,100 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     }
 
     @Override
+    public void die(DamageSource cause) {
+        if (!this.level().isClientSide && this.getGrabState() != GRAB_IDLE) {
+            this.releaseForActionInterrupt(true);
+        }
+        super.die(cause);
+    }
+
+    private void clearPendingGrabRestore() {
+        this.pendingRestoreGrabUuid = null;
+        this.pendingRestoreGrabName = null;
+        this.pendingRestoreSingleHand = false;
+        this.pendingRestoreLockedYaw = 0.0F;
+        this.pendingRestoreGrabTicks = 0;
+    }
+
+    /**
+     * 存档重载后等待原被抓/捧持实体重新就绪（尤其是玩家重新登录），
+     * 找到后立即恢复抓握/捧持并授予免摔护盾，防止重进世界直接高空坠落。
+     */
+    private void tryRestorePendingGrabServer() {
+        if (this.pendingRestoreGrabTicks <= 0
+                || (this.pendingRestoreGrabUuid == null && this.pendingRestoreGrabName == null)) {
+            return;
+        }
+        if (this.getGrabState() != GRAB_IDLE) {
+            this.clearPendingGrabRestore();
+            return;
+        }
+        this.pendingRestoreGrabTicks--;
+
+        Entity found = null;
+        if (this.level() instanceof ServerLevel sl) {
+            if (this.pendingRestoreGrabUuid != null) {
+                found = sl.getEntity(this.pendingRestoreGrabUuid);
+            }
+            if (found == null && this.pendingRestoreGrabName != null) {
+                for (Player candidate : sl.players()) {
+                    if (this.pendingRestoreGrabName.equalsIgnoreCase(candidate.getGameProfile().getName())) {
+                        found = candidate;
+                        break;
+                    }
+                }
+            }
+            // 兼容纯单人离线开发环境重启后随机用户名导致的 UUID 变化
+            if (found == null
+                    && this.pendingRestoreGrabName != null
+                    && sl.getServer().isSingleplayer()
+                    && !sl.getServer().isPublished()
+                    && sl.players().size() == 1) {
+                found = sl.players().get(0);
+            }
+        }
+        if (found == null || !found.isAlive()) {
+            if (this.pendingRestoreGrabTicks <= 0) {
+                this.clearPendingGrabRestore();
+            }
+            return;
+        }
+
+        boolean singleHand = this.pendingRestoreSingleHand;
+        float lockedYaw = this.pendingRestoreLockedYaw;
+        this.clearPendingGrabRestore();
+        this.resetGrabTransientFields();
+        this.grabUseSingleRightHand = singleHand;
+        this.setGrabSingleHand(singleHand);
+        this.lockedGrabBodyYaw = lockedYaw;
+        this.yBodyRot = lockedYaw;
+        this.setYRot(lockedYaw);
+        this.yHeadRot = lockedYaw;
+        this.jBodyYaw.snap(lockedYaw);
+        this.jHeadYaw.snap(lockedYaw);
+        this.entityData.set(DATA_GRABBED_ID, found.getId());
+        this.entityData.set(DATA_GRAB_STATE, GRAB_HOLDING);
+        // 以 subPhase=0 重入，先稳固托住实体并授予免摔护盾，待双臂从默认垂落姿态抬平后自动切回自由走动平台
+        this.setGrabSubPhase(0);
+        this.grabStateTicks = 0;
+        this.grabPlatformTicks = 0;
+        this.grabLeftPlatformTicks = 0;
+        this.wasGrabHoldPinned = singleHand || this.isGrabHoldPinnedByAction();
+        this.pendingHoldingPlatformSnap = false;
+        this.activateGentleLandingShield(found);
+        found.fallDistance = 0.0F;
+        found.resetFallDistance();
+        found.setDeltaMovement(Vec3.ZERO);
+        found.hurtMarked = true;
+    }
+
+    @Override
     public void remove(RemovalReason reason) {
+        if (!this.level().isClientSide
+                && this.getGrabState() != GRAB_IDLE
+                && (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION)) {
+            this.releaseForActionInterrupt(true);
+        }
         GiantessObbCollisionManager.unregisterActiveGiantess(this);
         FootstepSafetyAvoidance.clearEntityModeOverride(this.getUUID());
         if (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION) {
@@ -5143,7 +5611,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            return this.giantess.getGrabState() == GRAB_IDLE
+            int grabState = this.giantess.getGrabState();
+            return (grabState == GRAB_IDLE || grabState == GRAB_HOLDING)
                     && this.giantess.getClimbState() == CLIMB_NONE
                     && this.giantess.getPosture() == POSTURE_STANDING
                     && this.giantess.directedAttackController.isApproaching();
@@ -5189,7 +5658,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            return this.giantess.getGrabState() == GRAB_IDLE
+            int grabState = this.giantess.getGrabState();
+            return (grabState == GRAB_IDLE || grabState == GRAB_HOLDING)
                     && this.giantess.getClimbState() == CLIMB_NONE
                     && this.giantess.commandGotoTarget != null;
         }
@@ -5233,7 +5703,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            if (this.giantess.getGrabState() != GRAB_IDLE
+            int grabState = this.giantess.getGrabState();
+            if ((grabState != GRAB_IDLE && grabState != GRAB_HOLDING)
                     || this.giantess.getClimbState() != CLIMB_NONE
                     || this.giantess.getPosture() != POSTURE_STANDING
                     || this.giantess.isDirectedAttackActive()
@@ -5241,7 +5712,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return false;
             }
             Player target = this.giantess.getFollowPlayer();
-            if (target == null || !target.isAlive() || target.isSpectator()) {
+            if (target == null || !target.isAlive() || target.isSpectator()
+                    || (grabState == GRAB_HOLDING && this.giantess.getGrabbedEntity() == target)) {
                 return false;
             }
             double stopDist = Math.max(6.0D, this.giantess.getGiantessScale() * 0.72D);
@@ -5250,7 +5722,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
         @Override
         public boolean canContinueToUse() {
-            if (this.giantess.getGrabState() != GRAB_IDLE
+            int grabState = this.giantess.getGrabState();
+            if ((grabState != GRAB_IDLE && grabState != GRAB_HOLDING)
                     || this.giantess.getClimbState() != CLIMB_NONE
                     || this.giantess.getPosture() != POSTURE_STANDING
                     || this.giantess.isDirectedAttackActive()
@@ -5258,7 +5731,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 return false;
             }
             Player target = this.giantess.getFollowPlayer();
-            if (target == null || !target.isAlive() || target.isSpectator()) {
+            if (target == null || !target.isAlive() || target.isSpectator()
+                    || (grabState == GRAB_HOLDING && this.giantess.getGrabbedEntity() == target)) {
                 return false;
             }
             double stopDist = Math.max(5.0D, this.giantess.getGiantessScale() * 0.60D);
