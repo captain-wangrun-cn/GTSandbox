@@ -24,6 +24,7 @@ import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
 
 import java.nio.file.Path;
 import java.util.List;
