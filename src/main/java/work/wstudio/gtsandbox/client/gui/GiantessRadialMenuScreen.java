@@ -6,14 +6,12 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -180,7 +178,6 @@ public class GiantessRadialMenuScreen extends Screen {
         drawSectorsContent(graphics, centerX, centerY, innerR, outerR, items, menuAlpha);
         drawCenterHubContent(graphics, target, centerX, centerY, innerR, items, menuAlpha);
         drawActiveDescription(graphics, centerX, centerY + outerR + 14.0F, items, menuAlpha);
-        drawBottomKeyHints(graphics, menuAlpha);
     }
 
     @Override
@@ -201,9 +198,7 @@ public class GiantessRadialMenuScreen extends Screen {
             double dist = Math.hypot(mouseX - centerX, mouseY - centerY);
 
             if (dist <= innerR * DEADZONE_RATIO) {
-                if (!this.menuStack.isEmpty()) {
-                    popOrClose();
-                }
+                popOrClose();
                 return true;
             }
 
@@ -638,7 +633,7 @@ public class GiantessRadialMenuScreen extends Screen {
         double dy = mouseY - centerY;
         double dist = Math.hypot(dx, dy);
         if (dist <= innerR * DEADZONE_RATIO) {
-            this.hoveredHub = !this.menuStack.isEmpty();
+            this.hoveredHub = true;
             this.selectedIndex = -1;
             return;
         }
@@ -806,7 +801,93 @@ public class GiantessRadialMenuScreen extends Screen {
                 0.0F, (float) (Math.PI * 2.0D), FULL_CIRCLE_SEGMENTS,
                 1.0F, 1.0F, 1.0F, (this.hoveredHub ? 0.98F : 0.66F) * menuAlpha);
 
+        // 中心常驻返回图标（↩）：子菜单返回上一级，根菜单关闭轮盘
+        float backIconY = cy + Math.max(19.5F, Math.min(23.5F, hubR * 0.52F));
+        float backIconScale = Mth.clamp(hubR / 44.0F, 0.78F, 1.05F);
+        float iconRgb = this.hoveredHub ? 0.11F : 1.0F;
+        float iconAlpha = (this.hoveredHub ? 0.96F : (this.menuStack.isEmpty() ? 0.76F : 0.92F)) * menuAlpha;
+        emitReturnIcon(buffer, matrix, cx, backIconY, backIconScale, iconRgb, iconRgb, iconRgb, iconAlpha);
+
         BufferUploader.drawWithShader(buffer.end());
+    }
+
+    /**
+     * 绘制矢量折返箭头图标（↩），与纯白磨砂圆环几何风格保持一致。
+     */
+    private static void emitReturnIcon(BufferBuilder buffer, Matrix4f matrix,
+                                       float cx, float cy, float scale,
+                                       float r, float g, float b, float a) {
+        float halfThick = 0.65F * scale;
+        float arcR = 2.4F * scale;
+        float arcCx = cx + 2.0F * scale;
+        float leftTailX = cx - 3.8F * scale;
+        float topShaftEndX = cx - 2.6F * scale;
+
+        // 1. 下横杆
+        emitSegmentQuad(buffer, matrix, leftTailX, cy + arcR, arcCx, cy + arcR, halfThick, r, g, b, a);
+
+        // 2. 右侧半圆弧（从底部 +90° 顺时针绕至顶部 -90°）
+        int arcSegments = 12;
+        float step = (float) (-Math.PI / arcSegments);
+        for (int i = 0; i < arcSegments; i++) {
+            float a0 = (float) (Math.PI * 0.5D) + i * step;
+            float a1 = a0 + step;
+            float cos0 = Mth.cos(a0);
+            float sin0 = Mth.sin(a0);
+            float cos1 = Mth.cos(a1);
+            float sin1 = Mth.sin(a1);
+            float rIn = arcR - halfThick;
+            float rOut = arcR + halfThick;
+
+            float ix0 = arcCx + cos0 * rIn;
+            float iy0 = cy + sin0 * rIn;
+            float ox0 = arcCx + cos0 * rOut;
+            float oy0 = cy + sin0 * rOut;
+            float ix1 = arcCx + cos1 * rIn;
+            float iy1 = cy + sin1 * rIn;
+            float ox1 = arcCx + cos1 * rOut;
+            float oy1 = cy + sin1 * rOut;
+
+            buffer.vertex(matrix, ix0, iy0, 0.0F).color(r, g, b, a).endVertex();
+            buffer.vertex(matrix, ox0, oy0, 0.0F).color(r, g, b, a).endVertex();
+            buffer.vertex(matrix, ox1, oy1, 0.0F).color(r, g, b, a).endVertex();
+
+            buffer.vertex(matrix, ix0, iy0, 0.0F).color(r, g, b, a).endVertex();
+            buffer.vertex(matrix, ox1, oy1, 0.0F).color(r, g, b, a).endVertex();
+            buffer.vertex(matrix, ix1, iy1, 0.0F).color(r, g, b, a).endVertex();
+        }
+
+        // 3. 上横杆
+        emitSegmentQuad(buffer, matrix, topShaftEndX, cy - arcR, arcCx, cy - arcR, halfThick, r, g, b, a);
+
+        // 4. 左向三角箭头
+        float tipX = cx - 5.2F * scale;
+        float baseX = cx - 2.3F * scale;
+        float arrowY = cy - arcR;
+        float arrowHalfH = 2.3F * scale;
+        buffer.vertex(matrix, tipX, arrowY, 0.0F).color(r, g, b, a).endVertex();
+        buffer.vertex(matrix, baseX, arrowY - arrowHalfH, 0.0F).color(r, g, b, a).endVertex();
+        buffer.vertex(matrix, baseX, arrowY + arrowHalfH, 0.0F).color(r, g, b, a).endVertex();
+    }
+
+    private static void emitSegmentQuad(BufferBuilder buffer, Matrix4f matrix,
+                                        float x0, float y0, float x1, float y1,
+                                        float halfThick, float r, float g, float b, float a) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float len = (float) Math.hypot(dx, dy);
+        if (len < 1.0E-4F) {
+            return;
+        }
+        float nx = (-dy / len) * halfThick;
+        float ny = (dx / len) * halfThick;
+        buffer.vertex(matrix, x0 - nx, y0 - ny, 0.0F).color(r, g, b, a).endVertex();
+        buffer.vertex(matrix, x1 - nx, y1 - ny, 0.0F).color(r, g, b, a).endVertex();
+        buffer.vertex(matrix, x1 + nx, y1 + ny, 0.0F).color(r, g, b, a).endVertex();
+
+        buffer.vertex(matrix, x0 - nx, y0 - ny, 0.0F).color(r, g, b, a).endVertex();
+        buffer.vertex(matrix, x1 + nx, y1 + ny, 0.0F).color(r, g, b, a).endVertex();
+        buffer.vertex(matrix, x0 + nx, y0 + ny, 0.0F).color(r, g, b, a).endVertex();
     }
 
     private static void emitDisc(BufferBuilder buffer, Matrix4f matrix, float cx, float cy, float radius,
@@ -964,9 +1045,9 @@ public class GiantessRadialMenuScreen extends Screen {
         float titleScale = computeFitScale(middleTitle, maxHubTextW, 1.00F);
         float crumbScale = computeFitScale(breadcrumb, maxHubTextW, 0.72F);
 
-        drawScaledCenteredText(graphics, entityLabel, cx, cy - 16.0F, nameScale, alphaBits | subRgb, dropShadow);
-        drawScaledCenteredText(graphics, middleTitle, cx, cy - 4.0F, titleScale, alphaBits | mainRgb, dropShadow);
-        drawScaledCenteredText(graphics, breadcrumb, cx, cy + 10.0F, crumbScale, alphaBits | subRgb, dropShadow);
+        drawScaledCenteredText(graphics, entityLabel, cx, cy - 18.0F, nameScale, alphaBits | subRgb, dropShadow);
+        drawScaledCenteredText(graphics, middleTitle, cx, cy - 6.0F, titleScale, alphaBits | mainRgb, dropShadow);
+        drawScaledCenteredText(graphics, breadcrumb, cx, cy + 7.0F, crumbScale, alphaBits | subRgb, dropShadow);
     }
 
     private void drawActiveDescription(GuiGraphics graphics, float cx, float y,
@@ -977,40 +1058,13 @@ public class GiantessRadialMenuScreen extends Screen {
         } else if (this.selectedIndex >= 0 && this.selectedIndex < items.size()) {
             text = items.get(this.selectedIndex).description();
         }
-        if (text == null || text.isEmpty() || y > this.height - 26.0F) {
+        if (text == null || text.isEmpty() || y > this.height - 12.0F) {
             return;
         }
         int alphaBits = Mth.clamp(Math.round(menuAlpha * 230.0F), 16, 255) << 24;
         int w = this.font.width(text);
         graphics.drawString(this.font, SilverKeyIcons.text(text), Math.round(cx - w * 0.5F), Math.round(y),
                 alphaBits | TEXT_WHITE_RGB, true);
-    }
-
-    private void drawBottomKeyHints(GuiGraphics graphics, float menuAlpha) {
-        MutableComponent hints = Component.empty()
-                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.hover", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.icon(SilverKeyIcons.ARROW_LEFT, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.icon(SilverKeyIcons.ARROW_RIGHT, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.select", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.mouseLeft())
-                .append(SilverKeyIcons.text("/", ChatFormatting.DARK_GRAY))
-                .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_ENTER, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.confirm", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.mouseRight())
-                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.back", ChatFormatting.GRAY))
-                .append(SilverKeyIcons.icon(SilverKeyIcons.KEY_ESC, ChatFormatting.WHITE))
-                .append(SilverKeyIcons.translatable("gtsandbox.gui.radial.hint.close", ChatFormatting.GRAY));
-
-        int totalW = this.font.width(hints);
-        int textX = (this.width - totalW) / 2;
-        int textY = this.height - 20;
-        int bgAlpha = Mth.clamp(Math.round(0x52 * menuAlpha), 0, 255);
-        int borderAlpha = Mth.clamp(Math.round(0x38 * menuAlpha), 0, 255);
-        int textAlpha = Mth.clamp(Math.round(255.0F * menuAlpha), 16, 255);
-
-        graphics.fill(textX - 8, textY - 4, textX + totalW + 8, textY + 13, (bgAlpha << 24) | 0x10141C);
-        graphics.renderOutline(textX - 8, textY - 4, totalW + 16, 17, (borderAlpha << 24) | 0xFFFFFF);
-        graphics.drawString(this.font, hints, textX, textY, (textAlpha << 24) | TEXT_WHITE_RGB, false);
     }
 
     private void drawScaledCenteredText(GuiGraphics graphics, String text, float cx, float cy,

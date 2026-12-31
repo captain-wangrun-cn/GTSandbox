@@ -683,6 +683,7 @@ public final class GiantessObbRig {
         double minV = Double.POSITIVE_INFINITY;
         double maxV = Double.NEGATIVE_INFINITY;
         double sumTopY = 0.0D;
+        double maxTopY = Double.NEGATIVE_INFINITY;
         double sumThick = 0.0D;
         int validCount = 0;
 
@@ -695,17 +696,15 @@ public final class GiantessObbRig {
             Vec3 anchor = isLeft ? entity.getLeftGrabAnchorWorld() : entity.getRightGrabAnchorWorld();
             boolean hasAnchor = anchor.lengthSqr() > 0.01D;
 
-            // 外置烘焙模型可能包含袖口/前臂/手掌/手指多块子盒，筛选靠近手掌末端的子盒构建平台
-            double maxAnchorDist = 0.0D;
+            // 外置烘焙模型可能包含袖口/前臂/手表/手掌多块子盒，仅保留靠近手掌末端的真实掌部子盒，防止站位退回手腕或袖口
             double minAnchorDist = Double.POSITIVE_INFINITY;
             if (isBaked && hasAnchor && boxes.size() > 1) {
                 for (OrientedBox b : boxes) {
-                    double d = b.center.distanceTo(anchor);
-                    maxAnchorDist = Math.max(maxAnchorDist, d);
-                    minAnchorDist = Math.min(minAnchorDist, d);
+                    minAnchorDist = Math.min(minAnchorDist, b.center.distanceTo(anchor));
                 }
             }
-            double keepDistLimit = Math.max(minAnchorDist + Math.max(0.45D, unit * 2.5D), maxAnchorDist * 0.65D);
+            double palmSpanPx = Math.min(1.85D, Math.max(0.90D, p.armLowerLen() * 0.30D));
+            double keepDistLimit = minAnchorDist + Math.max(0.35D, unit * palmSpanPx);
 
             for (OrientedBox box : boxes) {
                 if (isBaked && hasAnchor && boxes.size() > 1 && box.center.distanceTo(anchor) > keepDistLimit) {
@@ -776,7 +775,9 @@ public final class GiantessObbRig {
                 double boxHalfUp = Math.abs(box.axisX.y) * segHx
                         + Math.abs(box.axisY.y) * segHy
                         + Math.abs(box.axisZ.y) * segHz;
-                sumTopY += palmCenter.y + boxHalfUp;
+                double boxTopY = palmCenter.y + boxHalfUp;
+                sumTopY += boxTopY;
+                maxTopY = Math.max(maxTopY, boxTopY);
                 sumThick += Math.max(0.35D, boxHalfUp);
                 validCount++;
             }
@@ -792,7 +793,7 @@ public final class GiantessObbRig {
 
         double centerU = (minU + maxU) * 0.5D;
         double centerV = (minV + maxV) * 0.5D;
-        double platformTopY = sumTopY / validCount;
+        double platformTopY = isBaked && Double.isFinite(maxTopY) ? maxTopY : (sumTopY / validCount);
 
         Vec3 platCenter = origin
                 .add(platAxisX.scale(centerU))

@@ -586,7 +586,7 @@
   "gtsandbox.gui.radial.cat.move.desc": "前往、奔袭、跟随、停下与步态攀爬",
   "gtsandbox.gui.radial.cat.posture": "姿态",
   "gtsandbox.gui.radial.cat.posture.desc": "站立、坐下、俯身、趴下与蜷睡",
-  "gtsandbox.gui.radial.cat.attack": "踩拍",
+  "gtsandbox.gui.radial.cat.attack": "踩踏",
   "gtsandbox.gui.radial.cat.attack.desc": "进入目标选点执行重踏、连踩或掌拍",
   "gtsandbox.gui.radial.cat.sound_contract": "声音与契约",
   "gtsandbox.gui.radial.cat.sound_contract.desc": "调整脚步音量或建立伙伴契约",

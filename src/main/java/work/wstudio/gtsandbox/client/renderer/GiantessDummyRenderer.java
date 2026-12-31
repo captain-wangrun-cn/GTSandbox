@@ -29,9 +29,14 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
     @Nullable
     private ResourceLocation activeFadeTexture = null;
     @Nullable
-    private String fadePrimaryBoneName = null;
+    private String fadeRightPrimaryBoneName = null;
     @Nullable
-    private String fadeSecondaryBoneName = null;
+    private String fadeRightSecondaryBoneName = null;
+    @Nullable
+    private String fadeLeftPrimaryBoneName = null;
+    @Nullable
+    private String fadeLeftSecondaryBoneName = null;
+    private boolean fadeLeftHand = false;
     private boolean inFadedHandSubtree = false;
 
     public GiantessDummyRenderer(EntityRendererProvider.Context renderManager) {
@@ -87,7 +92,7 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
         if (!this.inFadedHandSubtree
                 && this.activeHandFadeAlpha < 0.99F
                 && this.activeFadeTexture != null
-                && this.isRightHandFadeBone(bone)) {
+                && this.isHandFadeBone(bone)) {
             RenderType translucentType = RenderType.entityTranslucent(this.activeFadeTexture);
             VertexConsumer translucentBuffer = bufferSource.getBuffer(translucentType);
             this.inFadedHandSubtree = true;
@@ -105,10 +110,11 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
     }
 
     /**
-     * 计算第一人称被当前巨娘捧在掌心时的右手前臂/手掌局部半透明系数：
+     * 计算第一人称被当前巨娘捧在掌心时的前臂/手掌局部半透明系数：
      * - 仅在第一人称且无 GUI 遮挡时生效，第三人称与控制终端 3D 预览保持完全不透明；
-     * - 掌心「放到/丢向」选点模式下固定高透（0.20），便于隔掌瞄准下方地形；
-     * - 其余时刻按体型大小与低头俯视角度平滑淡化（最低 0.26），兼顾巨掌沉浸感与俯瞰视野通透。
+     * - 双手捧持态（{@code GRAB_HOLDING / GRAB_PLACING / GRAB_WALK_AND_PLACE}）同步淡化左右双手及袖口子树；
+     * - 单手托举/蓄力投掷态仅淡化右手；
+     * - 掌心「放到/丢向」选点模式下固定高透（0.20），其余时刻按体型与俯视角度平滑淡化（最低 0.26）。
      */
     private void prepareNearCameraHandFade(GiantessDummyEntity animatable, GiantessDummyModel dummyModel) {
         this.resetHandFadeState();
@@ -141,34 +147,62 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
         }
 
         SkeletonRigProfile rig = dummyModel.getRigProfile(animatable);
-        this.fadePrimaryBoneName = rig.hasRightArmLower()
+        this.fadeRightPrimaryBoneName = rig.hasRightArmLower()
                 ? rig.getBoneName(GiantessBoneSlot.RIGHT_ARM_LOWER)
                 : rig.getBoneName(GiantessBoneSlot.RIGHT_ARM_UPPER);
-        this.fadeSecondaryBoneName = rig.getBoneName(GiantessBoneSlot.RIGHT_GRAB_ANCHOR);
+        this.fadeRightSecondaryBoneName = rig.getBoneName(GiantessBoneSlot.RIGHT_GRAB_ANCHOR);
+
+        this.fadeLeftHand = grabState == GiantessDummyEntity.GRAB_HOLDING
+                || grabState == GiantessDummyEntity.GRAB_PLACING
+                || grabState == GiantessDummyEntity.GRAB_WALK_AND_PLACE;
+        if (this.fadeLeftHand) {
+            this.fadeLeftPrimaryBoneName = rig.hasLeftArmLower()
+                    ? rig.getBoneName(GiantessBoneSlot.LEFT_ARM_LOWER)
+                    : rig.getBoneName(GiantessBoneSlot.LEFT_ARM_UPPER);
+            this.fadeLeftSecondaryBoneName = rig.getBoneName(GiantessBoneSlot.LEFT_GRAB_ANCHOR);
+        }
+
         this.activeFadeTexture = this.getTextureLocation(animatable);
         this.activeHandFadeAlpha = fadeAlpha;
     }
 
-    private boolean isRightHandFadeBone(GeoBone bone) {
+    private boolean isHandFadeBone(GeoBone bone) {
         String name = bone.getName();
         if (name == null || name.isEmpty()) {
             return false;
         }
-        if (name.equals(this.fadePrimaryBoneName) || name.equals(this.fadeSecondaryBoneName)) {
+        if (name.equals(this.fadeRightPrimaryBoneName) || name.equals(this.fadeRightSecondaryBoneName)) {
+            return true;
+        }
+        if (this.fadeLeftHand
+                && (name.equals(this.fadeLeftPrimaryBoneName) || name.equals(this.fadeLeftSecondaryBoneName))) {
             return true;
         }
         String lower = name.toLowerCase(Locale.ROOT);
-        return lower.equals("right_arm_lower")
+        if (lower.equals("right_arm_lower")
                 || lower.equals("right_hand")
                 || lower.equals("righthand")
-                || lower.equals("hand_r");
+                || lower.equals("hand_r")
+                || lower.equals("rightforearm")
+                || lower.equals("forearm_r")) {
+            return true;
+        }
+        return this.fadeLeftHand && (lower.equals("left_arm_lower")
+                || lower.equals("left_hand")
+                || lower.equals("lefthand")
+                || lower.equals("hand_l")
+                || lower.equals("leftforearm")
+                || lower.equals("forearm_l"));
     }
 
     private void resetHandFadeState() {
         this.activeHandFadeAlpha = 1.0F;
         this.activeFadeTexture = null;
-        this.fadePrimaryBoneName = null;
-        this.fadeSecondaryBoneName = null;
+        this.fadeRightPrimaryBoneName = null;
+        this.fadeRightSecondaryBoneName = null;
+        this.fadeLeftPrimaryBoneName = null;
+        this.fadeLeftSecondaryBoneName = null;
+        this.fadeLeftHand = false;
         this.inFadedHandSubtree = false;
     }
 }

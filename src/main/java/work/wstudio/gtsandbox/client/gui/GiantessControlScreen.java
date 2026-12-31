@@ -44,9 +44,9 @@ import java.util.UUID;
  * <ul>
  *     <li>顶部标题栏：标题、实体计数、{@code 主页 / 数值 / 踩踏 / 设置} 页面切换与关闭按钮；</li>
  *     <li>左侧目标栏：扁平可选实体列表（含缩放/状态徽章、距离、滚轮翻页与刷新）；</li>
- *     <li>主页：实时全身 3D 预览（鼠标拖拽 360° 旋转）+ 模型外观切换与热重载 + 移动/踩踏袭击/肢体互动/传送；</li>
+ *     <li>主页：实时全身 3D 预览（鼠标拖拽 360° 旋转）+ 模型外观切换与热重载 + 摘要与主人绑定（创造模式）+ 移动/踩踏袭击/肢体互动/传送；</li>
  *     <li>数值页：集中收纳体型缩放、脚步声、镜头晃动、踩踏伤害倍率与数值总览；</li>
- *     <li>踩踏页（创造限定，位于设置之前）：总开关、5 类目标独立 Switch 开关与主人认领；</li>
+ *     <li>踩踏页（创造限定，位于设置之前）：总开关与 5 类目标独立 Switch 开关；</li>
  *     <li>设置页：快捷动作、步伐方式与分类沙盒规则。</li>
  * </ul>
  */
@@ -165,20 +165,17 @@ public class GiantessControlScreen extends Screen {
     private int setR1Y;
     private int setR1H;
 
-    // 踩踏规则页：三张纵向卡片
+    // 踩踏规则页：两张纵向卡片（总开关 + 5 类目标开关）
     private int stompMasterY;
     private int stompMasterH;
     private int stompCatY;
     private int stompCatH;
-    private int stompInfoY;
-    private int stompInfoH;
     private int stompCatHeaderH;
     private int stompCatRowY0;
     private int stompCatRowH;
     private int stompCatRowStep;
     private int stompSwitchW = 30;
     private int stompSwitchH = 14;
-    private int stompClaimBtnW = 64;
 
     @Nullable
     private TerminalButton quickModeButton;
@@ -286,7 +283,8 @@ public class GiantessControlScreen extends Screen {
         this.actionW = this.rightW - this.previewW - previewGap;
 
         this.summaryY = this.rightY;
-        this.summaryH = compact ? 28 : 32;
+        // 创造模式摘要卡第二行右侧内置主人绑定按钮，略微增高以留出舒适点击高度
+        this.summaryH = this.survivalMode ? (compact ? 28 : 32) : (compact ? 31 : 34);
         int mainAvailH = this.rightH - this.summaryH - mainGap * 4;
         this.mainMoveH = compact ? 30 : 37;
         this.mainAttackH = compact ? 30 : 37;
@@ -346,25 +344,22 @@ public class GiantessControlScreen extends Screen {
             this.setR1Y = this.setR0Y + this.setR0H + colGap;
         }
 
-        // 踩踏规则页三张纵向卡片
+        // 踩踏规则页两张纵向卡片（主人绑定按钮已迁移至主页摘要卡）
         int stompGap = compact ? 5 : 6;
         this.stompMasterH = compact ? 38 : 44;
-        this.stompInfoH = compact ? 36 : 42;
-        this.stompCatH = Math.max(96, this.rightH - this.stompMasterH - this.stompInfoH - stompGap * 2);
+        this.stompCatH = Math.max(106, this.rightH - this.stompMasterH - stompGap);
         this.stompMasterY = this.rightY;
         this.stompCatY = this.stompMasterY + this.stompMasterH + stompGap;
-        this.stompInfoY = this.stompCatY + this.stompCatH + stompGap;
         this.stompCatHeaderH = compact ? 14 : 16;
         int catBottomPad = compact ? 4 : 6;
-        int catRowGap = compact ? 2 : 4;
+        int catRowGap = compact ? 3 : 6;
         int catInnerH = this.stompCatH - this.stompCatHeaderH - catBottomPad;
-        this.stompCatRowH = Math.max(14, Math.min(22, (catInnerH - catRowGap * 4) / 5));
+        this.stompCatRowH = Math.max(14, Math.min(26, (catInnerH - catRowGap * 4) / 5));
         this.stompCatRowStep = this.stompCatRowH + catRowGap;
         int totalRowsH = this.stompCatRowH * 5 + catRowGap * 4;
         this.stompCatRowY0 = this.stompCatY + this.stompCatHeaderH + Math.max(0, (catInnerH - totalRowsH) / 2);
         this.stompSwitchW = compact ? 26 : 30;
         this.stompSwitchH = Math.min(this.stompCatRowH - 2, compact ? 12 : 14);
-        this.stompClaimBtnW = this.rightW < 250 ? 58 : 68;
 
         // 左侧列表条目数自适应可用高度
         int listTop = this.panelTop + TITLE_BAR_H + 19;
@@ -653,6 +648,28 @@ public class GiantessControlScreen extends Screen {
         int w2 = (innerW - gap) / 2;
         int w3 = (innerW - gap * 2) / 3;
         int w4 = (innerW - gap * 3) / 4;
+
+        // 摘要卡右上角之下（创造模式）：主人绑定按钮（与渲染共用宽度计算，避免重叠）
+        if (!this.survivalMode) {
+            int claimBtnH = this.summaryH < 33 ? 13 : 14;
+            int claimBtnW = this.computeSummaryClaimBtnWidth(selected);
+            int claimBtnX = this.actionX + this.actionW - claimBtnW - 5;
+            int claimBtnY = this.summaryY + this.summaryH - claimBtnH - (this.summaryH < 33 ? 3 : 4);
+            boolean canClaim = selected != null && !selected.ownedByMe();
+            boolean ownedByMe = selected != null && selected.ownedByMe();
+            TerminalButton claimBtn = TerminalButton.of(
+                    claimBtnX, claimBtnY, claimBtnW, claimBtnH,
+                    SilverKeyIcons.translatable(getOwnerClaimButtonKey(selected),
+                            ownedByMe ? ChatFormatting.GREEN : ChatFormatting.WHITE),
+                    btn -> this.sendAction(selected, ModNetwork.ACTION_CLAIM_OWNER, 0.0F, true, false),
+                    ownedByMe
+                            ? TerminalButton.Variant.OPTION_ACTIVE
+                            : TerminalButton.Variant.ACCENT_AQUA,
+                    Tooltip.create(SilverKeyIcons.text(getOwnerStatusText(selected)))
+            );
+            claimBtn.active = canClaim;
+            this.addRenderableWidget(claimBtn);
+        }
 
         // 卡片 0：移动指令（走到 / 奔袭 改为点击关闭面板后选点执行）
         int moveHeader = this.mainMoveH < 34 ? 12 : 14;
@@ -1457,29 +1474,33 @@ public class GiantessControlScreen extends Screen {
                     () -> this.toggleStompCategory(category)
             ));
         }
+    }
 
-        // 底部卡片：认领主人按钮
-        int claimBtnW = this.stompClaimBtnW;
-        int claimBtnX = this.rightX + this.rightW - CARD_PAD_X - claimBtnW;
-        int infoBtnH = Math.max(16, Math.min(20, this.stompInfoH - 16));
-        int infoBtnY = this.stompInfoY + (this.stompInfoH - infoBtnH) / 2 + 4;
-        boolean canClaim = selected != null && !selected.ownedByMe();
-        String claimKey = selected == null
-                ? "gtsandbox.gui.control.owner.no_target"
-                : (selected.ownedByMe()
-                        ? "gtsandbox.gui.control.owner.already"
-                        : "gtsandbox.gui.control.owner.claim");
-        TerminalButton claimBtn = TerminalButton.of(
-                claimBtnX, infoBtnY, claimBtnW, infoBtnH,
-                SilverKeyIcons.translatable(claimKey,
-                        selected != null && selected.ownedByMe() ? ChatFormatting.GREEN : ChatFormatting.WHITE),
-                btn -> this.sendAction(selected, ModNetwork.ACTION_CLAIM_OWNER, 0.0F, true, false),
-                selected != null && selected.ownedByMe()
-                        ? TerminalButton.Variant.OPTION_ACTIVE
-                        : TerminalButton.Variant.ACCENT_AQUA
-        );
-        claimBtn.active = canClaim;
-        this.addRenderableWidget(claimBtn);
+    private int computeSummaryClaimBtnWidth(@Nullable GiantessSummary selected) {
+        String text = I18n.get(getOwnerClaimButtonKey(selected));
+        int maxW = Math.max(40, Math.min(72, this.actionW / 2 - 4));
+        return Mth.clamp(this.font.width(text) + 10, 40, maxW);
+    }
+
+    private static String getOwnerClaimButtonKey(@Nullable GiantessSummary selected) {
+        if (selected == null) {
+            return "gtsandbox.gui.control.owner.no_target";
+        }
+        return selected.ownedByMe()
+                ? "gtsandbox.gui.control.owner.already"
+                : "gtsandbox.gui.control.owner.claim";
+    }
+
+    private static String getOwnerStatusText(@Nullable GiantessSummary selected) {
+        if (selected == null) {
+            return I18n.get("gtsandbox.gui.control.badge.unselected");
+        }
+        if (selected.ownedByMe()) {
+            return I18n.get("gtsandbox.gui.control.owner.you");
+        }
+        return selected.hasOwner()
+                ? I18n.get("gtsandbox.gui.control.owner.other")
+                : I18n.get("gtsandbox.gui.control.owner.none");
     }
 
     private void toggleStompMaster() {
@@ -2012,8 +2033,17 @@ public class GiantessControlScreen extends Screen {
         graphics.renderOutline(x, y, w, h, selected != null ? 0xFF3B4D70 : 0x60323E58);
         if (selected != null) {
             graphics.fill(x, y + 1, x + 2, y + h - 1, 0xFF45E6A8);
-            int line1Y = y + (h < 36 ? 5 : 7);
-            int line2Y = y + (h < 36 ? 18 : 22);
+            int line1Y;
+            int line2Y;
+            if (this.survivalMode) {
+                line1Y = y + (h < 36 ? 5 : 7);
+                line2Y = y + (h < 36 ? 18 : 22);
+            } else {
+                int claimBtnH = h < 33 ? 13 : 14;
+                int claimBtnY = y + h - claimBtnH - (h < 33 ? 3 : 4);
+                line1Y = y + (h < 33 ? 4 : 5);
+                line2Y = claimBtnY + (claimBtnH - 8) / 2;
+            }
 
             String statusText = " " + I18n.get(selected.getStatusTranslationKey()) + " ";
             int badgeW = this.font.width(statusText);
@@ -2042,9 +2072,17 @@ public class GiantessControlScreen extends Screen {
                     String.format(java.util.Locale.ROOT, "%.1f", selected.scale()),
                     String.valueOf(Math.round(selected.scale() * 2.0F)),
                     String.format(java.util.Locale.ROOT, "%.0f", selected.distance()));
-            graphics.drawString(this.font, this.font.plainSubstrByWidth(meta, w - 12), x + 7, line2Y, 0xAAB4CC);
+            int maxMetaW = this.survivalMode
+                    ? (w - 12)
+                    : Math.max(20, w - this.computeSummaryClaimBtnWidth(selected) - 16);
+            graphics.drawString(this.font, this.font.plainSubstrByWidth(meta, maxMetaW), x + 7, line2Y, 0xAAB4CC);
         } else {
-            graphics.drawString(this.font, "§7" + I18n.get("gtsandbox.common.no_target_selected"),
+            int maxNoTargetW = this.survivalMode
+                    ? (w - 14)
+                    : Math.max(20, w - this.computeSummaryClaimBtnWidth(null) - 17);
+            graphics.drawString(this.font,
+                    "§7" + this.font.plainSubstrByWidth(
+                            I18n.get("gtsandbox.common.no_target_selected"), maxNoTargetW),
                     x + 8, y + (h - 8) / 2, 0x999999);
         }
 
@@ -2455,7 +2493,6 @@ public class GiantessControlScreen extends Screen {
     private void renderStompPage(GuiGraphics graphics, @Nullable GiantessSummary selected) {
         int textX = this.rightX + CARD_PAD_X;
         int availSwitchTextW = Math.max(40, this.rightW - CARD_PAD_X * 2 - this.stompSwitchW - 8);
-        int availClaimTextW = Math.max(40, this.rightW - CARD_PAD_X * 2 - this.stompClaimBtnW - 8);
 
         // 1. 总开关卡片（右侧为 Switch 开关，开绿关淡）
         boolean masterOn = this.stompRules.enabled();
@@ -2519,21 +2556,6 @@ public class GiantessControlScreen extends Screen {
                 graphics.drawString(this.font, "§8" + clippedHint, textX + nameEndW, rowMidY, 0x8F9BB5);
             }
         }
-
-        // 3. 主人与说明卡片
-        String ownerBadge = selected == null
-                ? I18n.get("gtsandbox.gui.control.badge.unselected")
-                : (selected.ownedByMe()
-                        ? I18n.get("gtsandbox.gui.control.owner.you")
-                        : (selected.hasOwner()
-                                ? I18n.get("gtsandbox.gui.control.owner.other")
-                                : I18n.get("gtsandbox.gui.control.owner.none")));
-        this.renderCard(graphics, this.rightX, this.stompInfoY, this.rightW, this.stompInfoH,
-                UiIcons.POSTURE, ChatFormatting.AQUA,
-                I18n.get("gtsandbox.gui.control.card.owner"), null, false);
-        int infoTextY = this.stompInfoY + this.stompInfoH - (this.stompInfoH < 40 ? 12 : 14);
-        graphics.drawString(this.font, this.font.plainSubstrByWidth(ownerBadge, availClaimTextW),
-                textX, infoTextY, 0x99A4BC);
     }
 
     private void renderCard(GuiGraphics graphics, int x, int y, int w, int h,
