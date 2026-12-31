@@ -132,15 +132,15 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
 
         float fadeAlpha;
         if (GiantessHoldAimController.isInAimMode()) {
-            fadeAlpha = 0.20F;
+            fadeAlpha = 0.14F;
         } else {
             float scale = animatable.getGiantessScale();
             float scaleFactor = Mth.clamp((scale - 12.0F) / 28.0F, 0.0F, 1.0F);
             float lookDownFactor = Mth.clamp((mc.player.getXRot() - 2.0F) / 30.0F, 0.0F, 1.0F);
-            float baseFade = scaleFactor * 0.45F;
-            float downFade = Math.max(scaleFactor, 0.55F) * lookDownFactor;
+            float baseFade = scaleFactor * 0.58F;
+            float downFade = Math.max(scaleFactor, 0.68F) * lookDownFactor;
             float fadeStrength = Mth.clamp(Math.max(baseFade, downFade), 0.0F, 1.0F);
-            fadeAlpha = Mth.lerp(fadeStrength, 1.0F, 0.26F);
+            fadeAlpha = Mth.lerp(fadeStrength, 1.0F, 0.16F);
         }
 
         if (fadeAlpha >= 0.99F) {
