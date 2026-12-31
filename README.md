@@ -44,7 +44,7 @@
 ```text
 /gtsandbox scale <2~60>                                      # 调整体型（10x 约 20 格高）
 /gtsandbox model dummy|anime|set <模型ID>                     # 切换内置或扩展包模型
-/gtaddons list|check|reload|mods|inspect <模型ID>             # 管理并校验扩展包
+/gtsaddons list|check|reload|mods|inspect <模型ID>             # 管理并校验扩展包
 /gtsandbox pose stand|sit|kneel|lie|sleep                    # 切换生活姿态
 /gtsandbox pace auto|walk|jog|sprint                         # 切换步速模式
 /gtsandbox goto | rush | follow                              # 走到准星处 / 奔袭到准星处 / 开关跟随

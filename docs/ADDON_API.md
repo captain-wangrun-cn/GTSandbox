@@ -437,15 +437,15 @@ public static void onRegisterRenderers(GtsandboxClientAddonEvents.RegisterClient
 
 ---
 
-## 七、 客户端指令 `/gtaddons`
+## 七、 客户端指令 `/gtsaddons`
 
 | 指令 | 作用 |
 | --- | --- |
-| `/gtaddons list` | 列出当前已安装的扩展包及其启用状态（不含内置角色模型） |
-| `/gtaddons check` | 查看当前扩展包加载与服务器校验状态 |
-| `/gtaddons reload` | 重新烘焙内置精模与扩展包模型资源（等同 `F3+T` 的模型阶段） |
-| `/gtaddons inspect <modelId>` | 输出该模型的骨骼映射、身高缩放与 3D OBB 对齐诊断报告 |
-| `/gtaddons mods` | 显示并点击复制本地 `mods/` 目录路径 |
+| `/gtsaddons list` | 列出当前已安装的扩展包及其启用状态（不含内置角色模型） |
+| `/gtsaddons check` | 查看当前扩展包加载与服务器校验状态 |
+| `/gtsaddons reload` | 重新烘焙内置精模与扩展包模型资源（等同 `F3+T` 的模型阶段） |
+| `/gtsaddons inspect <modelId>` | 输出该模型的骨骼映射、身高缩放与 3D OBB 对齐诊断报告 |
+| `/gtsaddons mods` | 显示并点击复制本地 `mods/` 目录路径 |
 
 ---
 
@@ -456,7 +456,7 @@ public static void onRegisterRenderers(GtsandboxClientAddonEvents.RegisterClient
    - 确认事件监听类带有 `@Mod.EventBusSubscriber(modid = "...")` 且方法为 `public static void`。
    - 若处于联机模式，确认**服务端**也安装了该扩展包；客户端独有扩展包会自动禁用。
 2. **模型大小不对或双脚悬空/陷地怎么办？**
-   - 先运行 `/gtaddons inspect ext:<addonId>/<modelName>` 查看静态测量高度、视觉缩放与核心骨骼命中数。
+   - 先运行 `/gtsaddons inspect ext:<addonId>/<modelName>` 查看静态测量高度、视觉缩放与核心骨骼命中数。
    - 检查 `boneOverrides` 是否遗漏了腿部或脚掌骨骼，或通过 `AlignmentOverride` 微调 `yOffsetPx` / `scaleOverride`。
 3. **进服被提示“扩展包不匹配”怎么办？**
    - 对照断开界面列出的“缺失”与“版本不符”清单，将与服务端完全一致版本的扩展包 `.jar` 放入客户端 `mods/` 目录并重启客户端。

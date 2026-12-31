@@ -32,11 +32,11 @@ import java.util.List;
 /**
  * 客户端扩展包管理与校验指令（仅在物理客户端注册，单机与联机均可用）：
  * <ul>
- *   <li>{@code /gtaddons list} — 列出当前已安装的扩展包（仅扩展包，不含内置角色模型）</li>
- *   <li>{@code /gtaddons check} — 查看本机与服务器扩展包校验状态（仅联机生效）</li>
- *   <li>{@code /gtaddons reload} — 重新烘焙内置精模与扩展包模型资源</li>
- *   <li>{@code /gtaddons inspect <modelId>} — 查看模型骨骼映射与 32px OBB 对齐详情</li>
- *   <li>{@code /gtaddons mods} — 输出扩展包 {@code mods/} 目录路径</li>
+ *   <li>{@code /gtsaddons list} — 列出当前已安装的扩展包（仅扩展包，不含内置角色模型）</li>
+ *   <li>{@code /gtsaddons check} — 查看本机与服务器扩展包校验状态（仅联机生效）</li>
+ *   <li>{@code /gtsaddons reload} — 重新烘焙内置精模与扩展包模型资源</li>
+ *   <li>{@code /gtsaddons inspect <modelId>} — 查看模型骨骼映射与 32px OBB 对齐详情</li>
+ *   <li>{@code /gtsaddons mods} — 输出扩展包 {@code mods/} 目录路径</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
@@ -49,7 +49,7 @@ public final class ClientModelCommands {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
 
-        dispatcher.register(Commands.literal("gtaddons")
+        dispatcher.register(Commands.literal("gtsaddons")
                 .then(Commands.literal("list").executes(ctx -> executeList(ctx.getSource())))
                 .then(Commands.literal("check").executes(ctx -> executeCheck(ctx.getSource())))
                 .then(Commands.literal("reload").executes(ctx -> executeReload(ctx.getSource())))
@@ -144,7 +144,7 @@ public final class ClientModelCommands {
                                     .withColor(ChatFormatting.YELLOW)
                                     .withClickEvent(new ClickEvent(
                                             ClickEvent.Action.RUN_COMMAND,
-                                            "/gtaddons inspect " + modelDef.modelId()))
+                                            "/gtsaddons inspect " + modelDef.modelId()))
                                     .withHoverEvent(new HoverEvent(
                                             HoverEvent.Action.SHOW_TEXT,
                                             Component.translatable("gtsandbox.command.model.inspect_hover"))));
