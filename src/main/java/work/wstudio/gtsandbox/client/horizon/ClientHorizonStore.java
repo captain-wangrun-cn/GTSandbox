@@ -12,6 +12,7 @@ import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.network.S2CHorizonGiantsPacket;
 
 import java.util.Collection;
@@ -33,10 +34,28 @@ public final class ClientHorizonStore {
     public static final long SNAPSHOT_INTERVAL_NS = 200_000_000L; // 200ms (5Hz)
     public static final float MAX_INTERP_T = 1.15F;
     private static final double TELEPORT_SNAP_DIST_SQ = 64.0D * 64.0D;
+    /** 实时实体卸载后，保留其最后一帧真实位姿用于向 5Hz 快照做无跳变平滑交接的窗口（320ms） */
+    public static final long LIVE_HANDOVER_BLEND_NS = 320_000_000L;
+    private static final long LIVE_HANDOVER_EXPIRE_NS = 1_200_000_000L;
 
     private static final Map<UUID, TrackedHorizonGiant> TRACKED = new ConcurrentHashMap<>();
+    private static final Map<UUID, LiveHandover> LIVE_HANDOVERS = new ConcurrentHashMap<>();
     @Nullable
     private static volatile ResourceKey<Level> activeDimension = null;
+
+    /**
+     * 实时已加载实体最近一帧精确外观快照，用于在跨越区块/追踪边界卸载瞬间实现 C0 零跳变 LOD 交接。
+     */
+    public record LiveHandover(
+            Vec3 pos,
+            float bodyYawDeg,
+            float scale,
+            String modelPreset,
+            GiantessLodPose pose,
+            int packedLight,
+            long timestampNs
+    ) {
+    }
 
     private ClientHorizonStore() {
     }
@@ -237,6 +256,48 @@ public final class ClientHorizonStore {
     }
 
     /**
+     * 记录已加载巨大娘的当前帧精确位姿与光照，用于区块卸载瞬间平滑交接给远景 LOD，消除位置与动作瞬跳。
+     */
+    public static void recordLiveEntityHandover(
+            GiantessDummyEntity entity,
+            float partialTick,
+            int packedLight
+    ) {
+        if (entity == null || entity.isClientPreviewDummy() || !entity.isAlive()) {
+            return;
+        }
+        Vec3 pos = entity.getPosition(partialTick);
+        float yaw = Mth.rotLerp(partialTick, entity.yBodyRotO, entity.yBodyRot);
+        GiantessLodPose pose = GiantessLodPose.fromLiveEntity(entity, partialTick);
+        LIVE_HANDOVERS.put(entity.getUUID(), new LiveHandover(
+                pos,
+                yaw,
+                entity.getGiantessScale(),
+                entity.getModelPreset(),
+                pose,
+                packedLight,
+                System.nanoTime()
+        ));
+    }
+
+    /**
+     * 读取指定实体最近缓存的实时交接快照（超时则自动清理并返回 {@code null}）。
+     */
+    @Nullable
+    public static LiveHandover getRecentLiveHandover(UUID uuid, long nowNs) {
+        LiveHandover handover = LIVE_HANDOVERS.get(uuid);
+        if (handover == null) {
+            return null;
+        }
+        long ageNs = nowNs - handover.timestampNs();
+        if (ageNs < 0L || ageNs > LIVE_HANDOVER_EXPIRE_NS) {
+            LIVE_HANDOVERS.remove(uuid, handover);
+            return null;
+        }
+        return handover;
+    }
+
+    /**
      * 切换维度时自动清空上一维度的旧快照，避免跨维度残影。
      */
     public static void ensureDimension(@Nullable ResourceKey<Level> dimension) {
@@ -244,11 +305,15 @@ public final class ClientHorizonStore {
             if (!TRACKED.isEmpty()) {
                 TRACKED.clear();
             }
+            if (!LIVE_HANDOVERS.isEmpty()) {
+                LIVE_HANDOVERS.clear();
+            }
             activeDimension = null;
             return;
         }
         if (activeDimension != null && !activeDimension.equals(dimension)) {
             TRACKED.clear();
+            LIVE_HANDOVERS.clear();
         }
         activeDimension = dimension;
     }
@@ -267,6 +332,7 @@ public final class ClientHorizonStore {
 
     public static void clear() {
         TRACKED.clear();
+        LIVE_HANDOVERS.clear();
         activeDimension = null;
     }
 

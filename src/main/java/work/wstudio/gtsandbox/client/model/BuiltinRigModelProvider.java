@@ -18,6 +18,7 @@ import software.bernie.geckolib.loading.object.GeometryTree;
 import software.bernie.geckolib.util.JsonUtil;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.horizon.GiantessLodCache;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessBoneSlot;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
@@ -147,6 +148,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
         this.loadedById = Collections.unmodifiableMap(nextById);
         this.loadedByModelRes = Collections.unmodifiableMap(nextByRes);
         this.initialized = true;
+        GiantessLodCache.invalidateAll();
     }
 
     private void ensureLoaded() {

@@ -17,6 +17,7 @@ import software.bernie.geckolib.core.keyframe.event.data.ParticleKeyframeData;
 import software.bernie.geckolib.core.keyframe.event.data.SoundKeyframeData;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.horizon.GiantessLodCache;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
@@ -165,8 +166,9 @@ public final class ExternalModelRegistry implements GiantessRenderProvider, Reso
         this.ownedDynamicTextures = List.copyOf(report.registeredTextures());
         this.lastReport = report;
 
-        // 3. 同步更新双端共享目录（供 GUI、指令与远景地平线渲染使用）
+        // 3. 同步更新双端共享目录（供 GUI、指令与远景地平线渲染使用）并刷新自动 LOD 缓存
         GiantessModelCatalog.setExternalDescriptors(descriptors);
+        GiantessLodCache.invalidateAll();
         return report;
     }
 
