@@ -19,9 +19,11 @@ import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.gui.GiantessRadialMenuScreen;
@@ -59,6 +61,7 @@ public final class GiantessCloseCommController {
     private static final int HUD_ACCENT_WHITE = 0xFFE8EEF5;   // 极简柔和纯白强调色
 
     private static long lastRightClickMs = 0L;
+    private static boolean awaitingUseRelease = false;
     @Nullable
     private static UUID lastRightClickTargetUuid = null;
 
@@ -73,6 +76,40 @@ public final class GiantessCloseCommController {
     @SubscribeEvent
     public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         resetDoubleClickState();
+        awaitingUseRelease = false;
+    }
+
+    @SubscribeEvent
+    public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (awaitingUseRelease && !mc.options.keyUse.isDown()) {
+            awaitingUseRelease = false;
+        }
+    }
+
+    @SubscribeEvent
+    public static void onMouseButton(InputEvent.MouseButton.Post event) {
+        if (event.getAction() != GLFW.GLFW_RELEASE) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.keyUse.matchesMouse(event.getButton())) {
+            awaitingUseRelease = false;
+        }
+    }
+
+    @SubscribeEvent
+    public static void onKeyInput(InputEvent.Key event) {
+        if (event.getAction() != GLFW.GLFW_RELEASE) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.keyUse.matches(event.getKey(), event.getScanCode())) {
+            awaitingUseRelease = false;
+        }
     }
 
     @SubscribeEvent
@@ -80,6 +117,11 @@ public final class GiantessCloseCommController {
         if (!event.isUseItem() || event.getHand() != InteractionHand.MAIN_HAND) {
             return;
         }
+        // 拦截长按右键时原版每 4 tick 重复触发的 isUseItem，严格要求两次真实按下并松开
+        if (awaitingUseRelease) {
+            return;
+        }
+        awaitingUseRelease = true;
         Minecraft mc = Minecraft.getInstance();
         if (!canTriggerCloseComm(mc)) {
             resetDoubleClickState();

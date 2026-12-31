@@ -288,7 +288,6 @@
   "gtsandbox.hud.hold.palm_walk": "손바닥 위를 자유롭게 걷기 가능",
   "gtsandbox.hud.hold.open_radial": "메뉴 열기",
   "gtsandbox.hud.hold.jump_down": "가볍게 뛰어내리기",
-  "gtsandbox.hud.hold.quick_action": "빠른 동작 실행",
   "gtsandbox.hud.hold.state_reaching": "§f● 손을 뻗는 중...",
   "gtsandbox.hud.hold.state_walk_place": "§f● 목표로 옮기는 중...",
   "gtsandbox.hud.hold.state_placing": "§f● 내려놓는 중...",

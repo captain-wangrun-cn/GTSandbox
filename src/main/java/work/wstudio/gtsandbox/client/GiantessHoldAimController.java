@@ -14,6 +14,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -30,6 +31,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.lwjgl.glfw.GLFW;
 
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.client.gui.GiantessRadialMenuScreen;
@@ -70,6 +72,7 @@ public final class GiantessHoldAimController {
     private static boolean requireLeftRelease = false;
     private static float throwPowerMultiplier = 1.00F;
     private static long lastRightClickMs = 0L;
+    private static boolean awaitingUseRelease = false;
     private static boolean prevShiftDown = false;
     private static long lastShiftTapMs = 0L;
 
@@ -88,14 +91,37 @@ public final class GiantessHoldAimController {
         requireLeftRelease = false;
         throwPowerMultiplier = 1.00F;
         lastRightClickMs = 0L;
-        prevShiftDown = false;
         lastShiftTapMs = 0L;
     }
 
     @SubscribeEvent
     public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         resetState();
+        awaitingUseRelease = false;
+        prevShiftDown = false;
         GiantessPhysicsEvents.clearAllClientStates();
+    }
+
+    @SubscribeEvent
+    public static void onMouseButton(InputEvent.MouseButton.Post event) {
+        if (event.getAction() != GLFW.GLFW_RELEASE) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.keyUse.matchesMouse(event.getButton())) {
+            awaitingUseRelease = false;
+        }
+    }
+
+    @SubscribeEvent
+    public static void onKeyInput(InputEvent.Key event) {
+        if (event.getAction() != GLFW.GLFW_RELEASE) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.keyUse.matches(event.getKey(), event.getScanCode())) {
+            awaitingUseRelease = false;
+        }
     }
 
     @Nullable
@@ -114,9 +140,18 @@ public final class GiantessHoldAimController {
         return null;
     }
 
+    private static ItemStack findHeldController(Player player) {
+        if (player.getMainHandItem().getItem() instanceof GiantessControllerItem) {
+            return player.getMainHandItem();
+        }
+        if (player.getOffhandItem().getItem() instanceof GiantessControllerItem) {
+            return player.getOffhandItem();
+        }
+        return ItemStack.EMPTY;
+    }
+
     private static boolean isHoldingController(Player player) {
-        return player.getMainHandItem().getItem() instanceof GiantessControllerItem
-                || player.getOffhandItem().getItem() instanceof GiantessControllerItem;
+        return !findHeldController(player).isEmpty();
     }
 
     @SubscribeEvent
@@ -166,11 +201,15 @@ public final class GiantessHoldAimController {
             return;
         }
 
-        // 2. 抓起/捧持态：未手持控制器时，双击右键呼出白色极简互动轮盘
+        // 2. 抓起/捧持态：未手持控制器时，双击右键呼出白色极简互动轮盘（严格要求两次独立按压，防止长按误触发）
         if (grabState == GiantessDummyEntity.GRAB_HOLDING
                 && event.isUseItem()
                 && event.getHand() == InteractionHand.MAIN_HAND
                 && !isHoldingController(mc.player)) {
+            if (awaitingUseRelease) {
+                return;
+            }
+            awaitingUseRelease = true;
             long now = System.currentTimeMillis();
             if (now - lastRightClickMs <= DOUBLE_CLICK_WINDOW_MS) {
                 lastRightClickMs = 0L;
@@ -241,6 +280,9 @@ public final class GiantessHoldAimController {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.isPaused()) {
             return;
+        }
+        if (awaitingUseRelease && !mc.options.keyUse.isDown()) {
+            awaitingUseRelease = false;
         }
         GiantessDummyEntity grabber = findGrabbingGiantess(mc);
         // 双击 Shift 轻盈跳下（覆盖双手捧持、单手抓起与待抛瞄准态）
@@ -380,10 +422,17 @@ public final class GiantessHoldAimController {
             rows.add(new KeyHintRow(
                     SilverKeyIcons.doubleTap(shiftKey),
                     SilverKeyIcons.translatable("gtsandbox.hud.hold.jump_down", ChatFormatting.WHITE)));
-            if (isHoldingController(mc.player)) {
-                rows.add(new KeyHintRow(
-                        SilverKeyIcons.combo(shiftKey, useKey),
-                        SilverKeyIcons.translatable("gtsandbox.hud.hold.quick_action", ChatFormatting.WHITE)));
+            ItemStack heldController = findHeldController(mc.player);
+            if (!heldController.isEmpty()) {
+                GiantessControllerItem controllerItem = (GiantessControllerItem) heldController.getItem();
+                int quickMode = GiantessControllerItem.getQuickMode(heldController);
+                if (controllerItem.isQuickModeAllowed(quickMode)) {
+                    String actionName = I18n.get(
+                            GiantessControllerItem.getCompactQuickModeTranslationKey(quickMode));
+                    rows.add(new KeyHintRow(
+                            SilverKeyIcons.combo(shiftKey, useKey),
+                            SilverKeyIcons.text(actionName, ChatFormatting.WHITE)));
+                }
             }
         } else {
             title = switch (grabState) {

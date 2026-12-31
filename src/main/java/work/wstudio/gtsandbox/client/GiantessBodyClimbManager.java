@@ -283,6 +283,7 @@ public final class GiantessBodyClimbManager {
         if (mc.screen != null || relatchCooldown > 0 || player.isShiftKeyDown()
                 || GiantessObbCollisionManager.isInAnyThrowGrace(player)) {
             prevJumpDown = player.input.jumping;
+            lastJumpTapMs = 0L;
             showClimbPrompt = false;
             return;
         }
