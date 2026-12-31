@@ -3,7 +3,7 @@
 本文档面向希望为 **GTSandbox** 制作角色、音效与台词扩展包的开发者，覆盖工程配置、双端事件 API、客户端渲染绑定、骨骼映射与 OBB 自动对齐、以及联机服务器权威校验机制。
 
 - **适用版本**：Minecraft `1.20.1` / Forge `47.4.32`（`[47,)`） / Java `17` / Official Mojang Mappings
-- **前置依赖**：`gtsandbox`（`1.0-SNAPSHOT`）+ `geckolib`（`[4.4,)`）
+- **前置依赖**：`gtsandbox`（`1.0.0`）+ `geckolib`（`[4.4,)`）
 - **当前扩展 API 版本**：`GtsandboxAddonMeta.CURRENT_API_VERSION = 1`
 - **双端隔离原则**：`work.wstudio.gtsandbox.api.*` 双端安全；所有渲染与资源加载仅允许在 `Dist.CLIENT` 侧通过 `work.wstudio.gtsandbox.client.api.*` 注册。
 
@@ -79,6 +79,8 @@ ordering = "AFTER"
 side = "BOTH"
 ```
 
+> **注意版本号排序**：在 Maven/Forge 版本规范中，带 `-SNAPSHOT` 后缀的版本**小于**对应正式版（如 `1.0-SNAPSHOT < 1.0`）。当前主模组已为 `1.0.0`，扩展包依赖范围可直接填写 `"[1.0,)"`。
+
 > 建议将 `gtsandbox` 的 `ordering` 设为 `AFTER`，并保证扩展包的 `modId` 与注册 `GtsandboxAddonMeta` 时传入的 `addonId` 保持一致。
 
 ### 2.2 `build.gradle` 开发依赖
@@ -103,7 +105,7 @@ repositories {
 dependencies {
     minecraft "net.minecraftforge:forge:1.20.1-47.4.32"
     implementation fg.deobf("software.bernie.geckolib:geckolib-forge-1.20.1:4.8.4")
-    implementation fg.deobf("work.wstudio:gtsandbox-1.20.1:1.0-SNAPSHOT")
+    implementation fg.deobf("work.wstudio:gtsandbox-1.20.1:1.0.0")
 }
 ```
 
