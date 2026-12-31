@@ -652,5 +652,14 @@
   "gtsandbox.gui.radial.contract.owned": "Contracted",
   "gtsandbox.gui.radial.contract.claim": "Claim Pact",
   "gtsandbox.gui.radial.contract.owned.desc": "You are already her contracted owner",
-  "gtsandbox.gui.radial.contract.claim.desc": "Bind a partner contract with her"
+  "gtsandbox.gui.radial.contract.claim.desc": "Bind a partner contract with her",
+  "gtsandbox.addon.kick_mismatch": "Cannot join server: GTSandbox addon mismatch.\nMissing: %s\nVersion mismatch: %s\nPlease install the matching addon .jar files in mods/ and restart your client.",
+  "gtsandbox.command.addon.reloaded": "§a[GTSandbox][Addons] Re-baked: %s builtin + %s active addon (%s total models)",
+  "gtsandbox.command.addon.check_local": "§b[GTSandbox][Addons] Local/singleplayer mode: %s addon(s) loaded",
+  "gtsandbox.command.addon.check_ok": "§a[GTSandbox][Addons] Matches server completely (%s addon(s))",
+  "gtsandbox.command.addon.check_missing_header": "§c[GTSandbox][Addons] Missing server addon(s):",
+  "gtsandbox.command.addon.check_mismatch_header": "§e[GTSandbox][Addons] Version mismatch with server:",
+  "gtsandbox.command.addon.client_only_disabled": "§7[GTSandbox][Addons] %s client-only addon(s) disabled under server-authoritative mode",
+  "gtsandbox.command.addon.mods_folder": "§b[GTSandbox][Addons] mods directory: §f%s",
+  "gtsandbox.command.addon.mods_folder_hover": "Click to copy mods directory path"
 }

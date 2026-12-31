@@ -18,6 +18,7 @@ import software.bernie.geckolib.loading.object.GeometryTree;
 import software.bernie.geckolib.util.JsonUtil;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.horizon.GiantessLodCache;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.model.GiantessBoneSlot;
@@ -293,7 +294,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
                 return fallback;
             }
         }
-        return ExternalModelRegistry.EMPTY_LOOP_ANIMATION;
+        return GiantessRenderRegistry.EMPTY_LOOP_ANIMATION;
     }
 
     @Override

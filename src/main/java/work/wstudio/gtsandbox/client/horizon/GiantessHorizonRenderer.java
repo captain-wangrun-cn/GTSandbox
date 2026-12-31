@@ -202,6 +202,7 @@ public final class GiantessHorizonRenderer {
         STICKY_LOD_BY_UUID.clear();
         RENDERED_LOD0_THIS_FRAME.clear();
         DELEGATED_LIVE_THIS_FRAME.clear();
+        GiantessLodCache.invalidateAll();
     }
 
     @SubscribeEvent

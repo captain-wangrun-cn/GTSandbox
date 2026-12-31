@@ -13,6 +13,7 @@ import software.bernie.geckolib.core.state.BoneSnapshot;
 import software.bernie.geckolib.model.GeoModel;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.entity.GiantessClientPoseSmoother;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessKinematics;
@@ -75,7 +76,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
      */
     public ModelAlignmentMetrics getAlignment(@Nullable GiantessDummyEntity animatable) {
         String modelId = resolveModelId(animatable);
-        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
         return provider != null ? provider.getAlignment(modelId) : ModelAlignmentMetrics.IDENTITY;
     }
 
@@ -88,14 +89,14 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     private SkeletonRigProfile resolveRigProfile(@Nullable GiantessDummyEntity animatable) {
         String modelId = resolveModelId(animatable);
-        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
         return provider != null ? provider.getRigProfile(modelId) : SkeletonRigProfile.NATIVE_PROFILE;
     }
 
     @Override
     public ResourceLocation getModelResource(GiantessDummyEntity animatable) {
         String modelId = resolveModelId(animatable);
-        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
         if (provider != null) {
             return provider.getModelResource(animatable, modelId);
         }
@@ -106,7 +107,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     @Override
     public ResourceLocation getTextureResource(GiantessDummyEntity animatable) {
         String modelId = resolveModelId(animatable);
-        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
         if (provider != null) {
             return provider.getTextureResource(animatable, modelId);
         }
@@ -116,7 +117,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     @Override
     public ResourceLocation getAnimationResource(GiantessDummyEntity animatable) {
         String modelId = resolveModelId(animatable);
-        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
         if (provider != null) {
             return provider.getAnimationResource(animatable, modelId);
         }
@@ -125,7 +126,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     @Override
     public BakedGeoModel getBakedModel(ResourceLocation location) {
-        BakedGeoModel external = ExternalModelRegistry.getInstance().resolveBakedModelByLocation(location);
+        BakedGeoModel external = GiantessRenderRegistry.getInstance().resolveBakedModelByLocation(location);
         BakedGeoModel resolved = external != null ? external : super.getBakedModel(location);
         // 统一追踪当前激活模型，避免外置模型切回内置模型时跳过 AnimationProcessor.setActiveModel
         if (resolved != this.activeBakedModel) {
@@ -138,7 +139,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     @Override
     public Animation getAnimation(GiantessDummyEntity animatable, String name) {
         String modelId = resolveModelId(animatable);
-        GiantessRenderProvider provider = ExternalModelRegistry.getInstance().resolveProvider(modelId);
+        GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
         if (provider != null) {
             Animation externalAnim = provider.resolveAnimation(animatable, modelId, name);
             if (externalAnim != null) {

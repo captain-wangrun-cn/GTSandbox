@@ -22,8 +22,10 @@ import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.api.GtsandboxAddonEvents;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.physics.GiantessObbRig;
 import work.wstudio.gtsandbox.physics.OrientedBox;
@@ -280,6 +282,27 @@ public final class StompDamageRules {
             boolean isWater,
             double kineticBoost
     ) {
+        applyFootStompDamage(
+                level, giantess, footPos, scale, footR, isJog, isStrideRun, isWater,
+                kineticBoost, GtsandboxAddonEvents.StompKind.FOOTSTEP
+        );
+    }
+
+    /**
+     * 巨足踩实瞬间按体积质量（scale³）、真实脚掌 OBB 接触面积与真实动能系数结算伤害、推离并派发扩展包事件。
+     */
+    public static void applyFootStompDamage(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 footPos,
+            float scale,
+            float footR,
+            boolean isJog,
+            boolean isStrideRun,
+            boolean isWater,
+            double kineticBoost,
+            GtsandboxAddonEvents.StompKind stompKind
+    ) {
         if (!enableStompDamage || damageMultiplier <= 0.001F || !hasAnyCategoryEnabled()
                 || giantess == null || !giantess.isAlive()) {
             return;
@@ -365,9 +388,17 @@ public final class StompDamageRules {
                     * BASE_PRESSURE_DAMAGE * centerFocus * damageMultiplier;
             float finalDamage = (float) Mth.clamp(rawDamage, 1.0D, MAX_STOMP_DAMAGE);
 
-            if (target.hurt(source, finalDamage) && target.isAlive()) {
-                double horizDist = Math.hypot(dx, dz);
-                applyStompKnockback(target, dx, dz, horizDist, scale, isStrideRun);
+            if (target.hurt(source, finalDamage)) {
+                boolean killed = !target.isAlive();
+                if (!killed) {
+                    double horizDist = Math.hypot(dx, dz);
+                    applyStompKnockback(target, dx, dz, horizDist, scale, isStrideRun);
+                }
+                dispatchStompEntityEvent(
+                        level, giantess, target, stompKind, footPos,
+                        scale, (float) Math.hypot(footprint.hx, footprint.hz),
+                        finalDamage, killed, isWater, isStrideRun
+                );
             }
         }
     }
@@ -387,6 +418,26 @@ public final class StompDamageRules {
             float forceMultiplier,
             boolean isWater,
             @Nullable Entity priorityTarget
+    ) {
+        applyDirectedImpactDamage(
+                level, giantess, impactPos, scale, impactRadius, forceMultiplier, isWater,
+                priorityTarget, GtsandboxAddonEvents.StompKind.DIRECTED_STOMP
+        );
+    }
+
+    /**
+     * 定点重踏 / 连续踩扁 / 俯身掌拍强化伤害结算并派发扩展包 {@link GtsandboxAddonEvents.StompEntityEvent}。
+     */
+    public static void applyDirectedImpactDamage(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            Vec3 impactPos,
+            float scale,
+            float impactRadius,
+            float forceMultiplier,
+            boolean isWater,
+            @Nullable Entity priorityTarget,
+            GtsandboxAddonEvents.StompKind stompKind
     ) {
         if (giantess == null || !giantess.isAlive()) {
             return;
@@ -446,10 +497,45 @@ public final class StompDamageRules {
             double focus = isExplicitTarget ? 1.35D : Mth.lerp(edgeRatio, 1.25D, 0.55D);
             double rawDamage = pressure * BASE_PRESSURE_DAMAGE * focus * effectiveMult;
             float finalDamage = (float) Mth.clamp(rawDamage, isExplicitTarget ? 8.0D : 2.0D, MAX_STOMP_DAMAGE * 1.5F);
-            if (target.hurt(source, finalDamage) && target.isAlive()) {
-                applyStompKnockback(target, dx, dz, horizDist, scale, true);
+            if (target.hurt(source, finalDamage)) {
+                boolean killed = !target.isAlive();
+                if (!killed) {
+                    applyStompKnockback(target, dx, dz, horizDist, scale, true);
+                }
+                dispatchStompEntityEvent(
+                        level, giantess, target, stompKind, impactPos,
+                        scale, impactRadius, finalDamage, killed, isWater, true
+                );
             }
         }
+    }
+
+    private static void dispatchStompEntityEvent(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            LivingEntity target,
+            GtsandboxAddonEvents.StompKind stompKind,
+            Vec3 impactPos,
+            float scale,
+            float impactRadius,
+            float finalDamage,
+            boolean killed,
+            boolean isWater,
+            boolean isStrideRun
+    ) {
+        MinecraftForge.EVENT_BUS.post(new GtsandboxAddonEvents.StompEntityEvent(
+                level,
+                giantess,
+                target,
+                stompKind,
+                impactPos,
+                scale,
+                impactRadius,
+                finalDamage,
+                killed,
+                isWater,
+                isStrideRun
+        ));
     }
 
     /**

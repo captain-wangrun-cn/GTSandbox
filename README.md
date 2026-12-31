@@ -16,8 +16,8 @@
   她会走近俯身伸手把你捧起来，也能温柔放到肩膀上——不是僵硬的骑乘状态，放上去之后你可以自由走动或随时跳下。在她掌心里还能选定目标点，让她走过去把你轻放下来，或者蓄力把你抛向远处。
 - **巨型氛围与超远视野**
   脚步声、镜头微震、尘土和水花粒子都会随体型变化；重踏破坏默认关闭，且开启时默认保护人工建筑，不用担心拆家。就算隔着一两千格，远处地平线上依然能看到她的巨大剪影。
-- **内置精模 & 外置模型包**
-  自带「体素白模」和「秦弦」两套模型。也支持将未加密的基岩版（Bedrock）实体模型包（文件夹或 `.zip`）放进 `<游戏目录>/data/gtsandbox/models/`，游戏内直接热重载切换。
+- **内置精模 & 扩展包系统**
+  自带「体素白模」「秦弦」与「艾琳」内置模型。同时提供基于 Forge 附属 Mod 的 Java 扩展包 API（可扩充角色模型、音效与台词），联机时严格校验客户端扩展包（缺失或版本不符直接提示并拒绝进入），详见 [扩展包开发文档（ADDON_API.md）](docs/ADDON_API.md)。
 
 ---
 
@@ -43,8 +43,8 @@
 
 ```text
 /gtsandbox scale <2~60>                                      # 调整体型（10x 约 20 格高）
-/gtsandbox model dummy|anime|set <模型ID>                     # 切换内置或外置模型
-/gtmodels reload|list|folder|inspect <模型ID>                 # 重载/查看外置模型包
+/gtsandbox model dummy|anime|set <模型ID>                     # 切换内置或扩展包模型
+/gtaddons list|check|reload|mods|inspect <模型ID>             # 管理并校验扩展包
 /gtsandbox pose stand|sit|kneel|lie|sleep                    # 切换生活姿态
 /gtsandbox pace auto|walk|jog|sprint                         # 切换步速模式
 /gtsandbox goto | rush | follow                              # 走到准星处 / 奔袭到准星处 / 开关跟随
@@ -70,7 +70,7 @@ cd GTSandbox
 ./gradlew build
 ```
 
-开发规范与进度见 [`AGENTS.md`](AGENTS.md) 与 [`TODO.md`](TODO.md)。
+开发规范、扩展包 API 与进度见 [`AGENTS.md`](AGENTS.md)、[`docs/ADDON_API.md`](docs/ADDON_API.md) 与 [`TODO.md`](TODO.md)。
 
 ---
 

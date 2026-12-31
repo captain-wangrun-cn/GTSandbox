@@ -358,7 +358,7 @@ public class Config {
     }
 
     /**
-     * 运行时更新并持久化镜头晃动强度倍率（仅在客户端同步震动处理器）。
+     * 更新并持久化镜头晃动强度倍率（仅在客户端同步震动处理器）。
      */
     public static void setCameraShakeIntensity(float intensity) {
         float clamped = Mth.clamp(intensity, 0.0F, 3.0F);

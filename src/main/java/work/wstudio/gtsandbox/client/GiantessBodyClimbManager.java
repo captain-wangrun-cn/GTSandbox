@@ -19,6 +19,8 @@ import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.api.sound.GiantessSoundResolver;
+import work.wstudio.gtsandbox.api.sound.GiantessSoundSlot;
 import work.wstudio.gtsandbox.client.gui.KeyHintHudCard;
 import work.wstudio.gtsandbox.client.gui.KeyHintHudCard.KeyHintRow;
 import work.wstudio.gtsandbox.client.gui.SilverKeyIcons;
@@ -353,8 +355,13 @@ public final class GiantessBodyClimbManager {
 
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0F;
-        player.playSound(GiantessModelCatalog.isSoftClothStyle(hit.giantess().getModelPreset())
-                ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP, 0.55F, 1.05F);
+        boolean hitSoftCloth = GiantessModelCatalog.isSoftClothStyle(hit.giantess().getModelPreset());
+        GiantessSoundResolver.playForPlayer(
+                player,
+                hit.giantess().getModelPreset(),
+                hitSoftCloth ? GiantessSoundSlot.CLIMB_PLAYER_CLOTH : GiantessSoundSlot.CLIMB_PLAYER_LADDER,
+                hitSoftCloth ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP,
+                0.55F, 1.05F);
         prevShiftDown = player.isShiftKeyDown();
         prevJumpDown = player.input.jumping;
 
@@ -611,7 +618,11 @@ public final class GiantessBodyClimbManager {
             if (climbPhase - lastSoundPhase >= Mth.PI) {
                 lastSoundPhase = climbPhase;
                 boolean softCloth = GiantessModelCatalog.isSoftClothStyle(giantess.getModelPreset());
-                player.playSound(softCloth ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP,
+                GiantessSoundResolver.playForPlayer(
+                        player,
+                        giantess.getModelPreset(),
+                        softCloth ? GiantessSoundSlot.CLIMB_PLAYER_CLOTH : GiantessSoundSlot.CLIMB_PLAYER_LADDER,
+                        softCloth ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP,
                         0.42F, 0.92F + player.getRandom().nextFloat() * 0.18F);
             }
         }

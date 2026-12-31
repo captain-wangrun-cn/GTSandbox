@@ -58,6 +58,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.jetbrains.annotations.Nullable;
 
+import work.wstudio.gtsandbox.api.GtsandboxAddonEvents;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.network.S2CCameraShakePacket;
@@ -204,7 +205,7 @@ public final class GiantessStompFeedback {
         float forceMul = (heavyCrush ? 1.85F : 1.55F) * Mth.clamp(kineticRatio * 0.58F + 0.35F, 0.85F, 2.00F);
         StompDamageRules.applyDirectedImpactDamage(
                 level, giantess, footPos, clampedScale, footR * 1.18F,
-                forceMul, isWater, priorityTarget
+                forceMul, isWater, priorityTarget, GtsandboxAddonEvents.StompKind.DIRECTED_STOMP
         );
     }
 
@@ -265,7 +266,7 @@ public final class GiantessStompFeedback {
         float forceMul = 1.65F * Mth.clamp(kineticRatio * 0.55F + 0.35F, 0.85F, 1.85F);
         StompDamageRules.applyDirectedImpactDamage(
                 level, giantess, palmPos, clampedScale, Math.min(slamRadius * 1.15F, 24.0F),
-                forceMul, isWater, priorityTarget
+                forceMul, isWater, priorityTarget, GtsandboxAddonEvents.StompKind.PALM_SLAM
         );
     }
 
@@ -335,7 +336,7 @@ public final class GiantessStompFeedback {
 
         StompDamageRules.applyFootStompDamage(
                 level, giantess, impactPos, clampedScale, Math.min(impactR, 22.0F), true, heavy, isWater,
-                Mth.clamp(kineticRatio * 0.95D, 0.85D, 3.40D)
+                Mth.clamp(kineticRatio * 0.95D, 0.85D, 3.40D), GtsandboxAddonEvents.StompKind.HEAVY_LANDING
         );
     }
 

@@ -18,10 +18,9 @@ import software.bernie.geckolib.loading.object.GeometryTree;
 import software.bernie.geckolib.util.JsonUtil;
 
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.model.BedrockGeoNormalizer;
-import work.wstudio.gtsandbox.client.model.BuiltinRigModelProvider;
-import work.wstudio.gtsandbox.client.model.ExternalModelEntry;
-import work.wstudio.gtsandbox.client.model.ExternalModelRegistry;
+import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 
@@ -34,10 +33,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 客户端巨大娘多级 LOD 资产缓存（按需自动烘焙 + 资源热重载自动失效）：
  * <ul>
- *   <li>无缝覆盖内置白模（{@code dummy}）、内置秦弦（{@code anime}）、内置艾琳双精模（{@code aileen_coat/nocoat}）
- *       以及 {@code data/gtsandbox/models/} 下的任意外置模型包；</li>
- *   <li>联机环境中遇到本地未安装的外置模型 ID 时，自动回退至与近景一致的内置模型 LOD，杜绝崩溃与退化色块；</li>
- *   <li>每个模型仅在首次进入中远距渲染时按需烘焙一次（通常 1～4ms），并随 {@code F3+T} 或模型包热重载自动重建。</li>
+ *   <li>通过 {@link GiantessRenderRegistry} 统一覆盖内置白模（{@code dummy}）、内置秦弦（{@code anime}）、
+ *       内置艾琳双精模（{@code aileen_coat/nocoat}）以及所有通过扩展包 API 注册并经服务器权威激活的附属模型；</li>
+ *   <li>联机环境中遇到未激活或缺失的扩展模型 ID 时，自动回退至与近景一致的内置模型 LOD，杜绝崩溃与退化色块；</li>
+ *   <li>每个模型仅在首次进入中远距渲染时按需烘焙一次（通常 1～4ms），并随 {@code F3+T} 与扩展包同步重载自动重建。</li>
  * </ul>
  */
 public final class GiantessLodCache {
@@ -61,7 +60,7 @@ public final class GiantessLodCache {
     }
 
     /**
-     * 清空全部已烘焙的 LOD 缓存（在资源包重载 F3+T 或外置模型包热重载时调用）。
+     * 清空全部已烘焙的 LOD 缓存（在资源包重载 F3+T、扩展包重载或退出服务器时调用）。
      */
     public static void invalidateAll() {
         CACHE.clear();
@@ -82,7 +81,7 @@ public final class GiantessLodCache {
             return null;
         }
 
-        // 未安装的外置模型与 GiantessDummyModel 保持完全一致的回退目标（内置秦弦精模）
+        // 未激活或未安装的扩展模型与 GiantessDummyModel 保持完全一致的回退目标（内置秦弦精模）
         String resolvedKey = resolveEffectiveModelKey(normalized);
         if (!resolvedKey.equals(normalized)) {
             GiantessModelLodSet fallback = getOrBake(resolvedKey);
@@ -105,7 +104,7 @@ public final class GiantessLodCache {
         if (GiantessModelCatalog.isBuiltin(normalizedId)) {
             return normalizedId;
         }
-        if (ExternalModelRegistry.getInstance().getEntry(normalizedId) != null) {
+        if (GiantessRenderRegistry.getInstance().resolveProvider(normalizedId) != null) {
             return normalizedId;
         }
         return GiantessModelCatalog.MODEL_ANIME;
@@ -115,43 +114,34 @@ public final class GiantessLodCache {
     private static GiantessModelLodSet bakeModel(String modelId) {
         long startNs = System.nanoTime();
         try {
-            // 1. 内置高精骨架模型（艾琳白外套 / 无外套）
-            BuiltinRigModelProvider builtinRig = BuiltinRigModelProvider.getInstance();
-            if (builtinRig.supports(modelId)) {
-                BakedGeoModel geo = builtinRig.resolveBakedModel(null, modelId);
+            // 1. 内置高精模型（艾琳）及所有扩展包 API 注册的渲染提供者（含自定义后端）
+            GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(modelId);
+            if (provider != null) {
+                ResourceLocation modelRes = provider.getModelResource(null, modelId);
+                BakedGeoModel geo = provider.resolveBakedModel(modelRes, modelId);
+                if (geo == null && modelRes != null) {
+                    geo = GiantessRenderRegistry.getInstance().resolveBakedModelByLocation(modelRes);
+                }
+                if (geo == null && modelRes != null) {
+                    geo = loadGeoModelFromResources(modelRes);
+                }
                 if (geo == null) {
                     return null;
                 }
-                ResourceLocation texRes = builtinRig.getTextureResource(null, modelId);
-                SkeletonRigProfile rig = builtinRig.getRigProfile(modelId);
-                return bakeWithResourceTexture(modelId, geo, texRes, rig, startNs);
+                ResourceLocation texRes = provider.getTextureResource(null, modelId);
+                SkeletonRigProfile rig = provider.getRigProfile(modelId);
+                return bakeWithBestAvailableTexture(modelId, geo, texRes, rig, startNs);
             }
 
-            // 2. 外置热加载模型包（直接复用已驻留内存的 BakedGeoModel 与 DynamicTexture 像素）
-            ExternalModelEntry external = ExternalModelRegistry.getInstance().getEntry(modelId);
-            if (external != null) {
-                ResourceLocation texRes = external.textureResource();
-                NativeImage borrowedPixels = peekDynamicTexturePixels(texRes);
-                GiantessModelLodSet set = GiantessAutoLodBaker.bake(
-                        modelId,
-                        external.bakedModel(),
-                        texRes,
-                        borrowedPixels,
-                        external.rigProfile()
-                );
-                logBaked(modelId, set, startNs);
-                return set;
-            }
-
-            // 3. 经典内置模型（体素白模 dummy / 内置秦弦 anime）
+            // 2. 经典内置模型（体素白模 dummy / 内置秦弦 anime）
             boolean isDummy = GiantessModelCatalog.MODEL_DUMMY.equals(modelId);
             ResourceLocation geoRes = isDummy ? DUMMY_GEO : ANIME_GEO;
             ResourceLocation texRes = isDummy ? DUMMY_TEX : ANIME_TEX;
-            BakedGeoModel geo = loadBuiltinGeoModel(geoRes);
+            BakedGeoModel geo = loadGeoModelFromResources(geoRes);
             if (geo == null) {
                 return null;
             }
-            return bakeWithResourceTexture(modelId, geo, texRes, SkeletonRigProfile.NATIVE_PROFILE, startNs);
+            return bakeWithBestAvailableTexture(modelId, geo, texRes, SkeletonRigProfile.NATIVE_PROFILE, startNs);
         } catch (Exception ex) {
             LOGGER.warn("[Horizon][LOD] 自动烘焙模型 {} 的多级 LOD 失败: {}", modelId, ex.getMessage());
             return null;
@@ -159,13 +149,20 @@ public final class GiantessLodCache {
     }
 
     @Nullable
-    private static GiantessModelLodSet bakeWithResourceTexture(
+    private static GiantessModelLodSet bakeWithBestAvailableTexture(
             String modelId,
             BakedGeoModel geo,
             ResourceLocation texRes,
             SkeletonRigProfile rig,
             long startNs
     ) {
+        // 若自定义渲染后端使用 DynamicTexture，直接借用内存像素（不释放其生命周期）
+        NativeImage borrowed = peekDynamicTexturePixels(texRes);
+        if (borrowed != null) {
+            GiantessModelLodSet set = GiantessAutoLodBaker.bake(modelId, geo, texRes, borrowed, rig);
+            logBaked(modelId, set, startNs);
+            return set;
+        }
         NativeImage ownedImage = loadResourceTextureImage(texRes);
         try {
             GiantessModelLodSet set = GiantessAutoLodBaker.bake(modelId, geo, texRes, ownedImage, rig);
@@ -179,7 +176,7 @@ public final class GiantessLodCache {
     }
 
     @Nullable
-    private static BakedGeoModel loadBuiltinGeoModel(ResourceLocation geoRes) throws Exception {
+    private static BakedGeoModel loadGeoModelFromResources(ResourceLocation geoRes) throws Exception {
         ResourceManager manager = Minecraft.getInstance().getResourceManager();
         Optional<Resource> resOpt = manager.getResource(geoRes);
         if (resOpt.isEmpty()) {
@@ -223,7 +220,7 @@ public final class GiantessLodCache {
                 return dynamicTexture.getPixels();
             }
         } catch (Exception ex) {
-            // 非动态纹理或尚未绑定时安全回退，由资源管理器尝试读取
+            // 非动态纹理或尚未绑定时安全回退，由资源管理器读取 PNG
             return null;
         }
         return null;
