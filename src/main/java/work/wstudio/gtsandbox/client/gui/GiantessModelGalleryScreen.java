@@ -52,8 +52,8 @@ public class GiantessModelGalleryScreen extends Screen {
 
     private static final int MAX_PANEL_W = 600;
     private static final int MAX_PANEL_H = 342;
-    private static final int MIN_PANEL_W = 408;
-    private static final int MIN_PANEL_H = 248;
+    private static final int MIN_PANEL_W = 280;
+    private static final int MIN_PANEL_H = 192;
     private static final int TITLE_BAR_H = 22;
     private static final int FULL_BRIGHT_LIGHT = 15728880;
     private static final float BASE_MODEL_HEIGHT_BLOCKS = 2.0F;
@@ -145,6 +145,8 @@ public class GiantessModelGalleryScreen extends Screen {
     private int rigCardH;
     private int actionBarY;
     private int actionBarH;
+    private int reloadBtnX;
+    private int reloadBtnW;
 
     @Nullable
     private String statusBanner = null;
@@ -174,19 +176,42 @@ public class GiantessModelGalleryScreen extends Screen {
     }
 
     private void computeLayout() {
-        this.panelW = Mth.clamp(this.width - 18, MIN_PANEL_W, MAX_PANEL_W);
-        this.panelH = Mth.clamp(this.height - 14, MIN_PANEL_H, MAX_PANEL_H);
-        this.panelX = (this.width - this.panelW) / 2;
-        this.panelY = (this.height - this.panelH) / 2;
+        // 面板尺寸严格受当前视口宽高约束，避免高 GUI 缩放或小窗口下顶栏/底边裁出屏幕
+        this.panelW = Math.min(MAX_PANEL_W, Math.max(MIN_PANEL_W, this.width - 12));
+        this.panelH = Math.min(MAX_PANEL_H, Math.max(MIN_PANEL_H, this.height - 10));
+        this.panelX = Math.max(2, (this.width - this.panelW) / 2);
+        this.panelY = Math.max(2, (this.height - this.panelH) / 2);
+        if (this.panelX + this.panelW > this.width - 2) {
+            this.panelW = Math.max(240, this.width - this.panelX - 2);
+        }
+        if (this.panelY + this.panelH > this.height - 2) {
+            this.panelH = Math.max(180, this.height - this.panelY - 2);
+        }
+
+        int closeSize = 18;
+        int closeX = this.panelX + this.panelW - closeSize - 3;
+        this.reloadBtnW = this.panelW >= 460 ? 80 : 58;
+        this.reloadBtnX = closeX - this.reloadBtnW - 4;
 
         int pad = 6;
         int colGap = 6;
         int bodyY = this.panelY + TITLE_BAR_H + 5;
-        int bodyH = this.panelH - TITLE_BAR_H - 11;
+        int bodyH = Math.max(120, this.panelH - TITLE_BAR_H - 11);
 
-        this.leftW = Mth.clamp(Math.round(this.panelW * 0.28F), 136, 172);
-        this.rightW = Mth.clamp(Math.round(this.panelW * 0.34F), 156, 196);
-        this.centerW = Math.max(116, this.panelW - pad * 2 - colGap * 2 - this.leftW - this.rightW);
+        // 严格保证 leftW + centerW + rightW == availW，杜绝窄屏下右栏溢出主窗口右边框
+        int availW = Math.max(200, this.panelW - pad * 2 - colGap * 2);
+        this.leftW = Mth.clamp(Math.round(availW * 0.30F), 96, 172);
+        this.rightW = Mth.clamp(Math.round(availW * 0.36F), 116, 196);
+        int minCenterW = Math.min(116, Math.max(88, Math.round(availW * 0.28F)));
+        this.centerW = availW - this.leftW - this.rightW;
+        if (this.centerW < minCenterW) {
+            int deficit = minCenterW - this.centerW;
+            int reduceLeft = deficit / 2;
+            int reduceRight = deficit - reduceLeft;
+            this.leftW = Math.max(84, this.leftW - reduceLeft);
+            this.rightW = Math.max(100, this.rightW - reduceRight);
+            this.centerW = Math.max(60, availW - this.leftW - this.rightW);
+        }
 
         this.leftX = this.panelX + pad;
         this.leftY = bodyY;
@@ -214,17 +239,17 @@ public class GiantessModelGalleryScreen extends Screen {
         this.stageX = this.centerX;
         this.stageY = this.centerY;
         this.stageW = this.centerW;
-        this.stageH = Math.max(96, this.centerH - this.demoBarH - 5);
+        this.stageH = Math.max(80, this.centerH - this.demoBarH - 5);
 
-        // 右栏：角色档案卡（充足高度展示完整协议与多行简介）+ 动画与骨架卡 + 底部应用/返回按钮
-        this.actionBarH = 42;
+        // 右栏：严格按可用高度切分角色档案卡、动画骨架卡与底部应用/返回按钮，防止小窗重叠
+        this.actionBarH = this.rightH < 190 ? 38 : 42;
         this.actionBarY = this.rightY + this.rightH - this.actionBarH;
-        int rightCardsH = Math.max(96, this.rightH - this.actionBarH - 6);
+        int rightCardsH = Math.max(60, this.rightH - this.actionBarH - 5);
         int cardGap = 5;
         this.infoCardY = this.rightY;
-        this.infoCardH = Math.max(88, Math.round((rightCardsH - cardGap) * 0.57F));
+        this.infoCardH = Math.round((rightCardsH - cardGap) * 0.57F);
         this.rigCardY = this.infoCardY + this.infoCardH + cardGap;
-        this.rigCardH = Math.max(54, rightCardsH - this.infoCardH - cardGap);
+        this.rigCardH = Math.max(24, rightCardsH - this.infoCardH - cardGap);
 
         this.updateScrollbarMetrics();
     }
@@ -295,12 +320,10 @@ public class GiantessModelGalleryScreen extends Screen {
                 TerminalButton.Variant.CLOSE
         ));
 
-        int reloadW = this.panelW >= 460 ? 80 : 58;
-        int reloadX = closeX - reloadW - 4;
         this.addRenderableWidget(TerminalButton.of(
-                reloadX, btnY, reloadW, closeSize,
-                UiIcons.buttonLabel(this.font, reloadW, UiIcons.REFRESH, ChatFormatting.YELLOW,
-                        I18n.get(reloadW >= 74
+                this.reloadBtnX, btnY, this.reloadBtnW, closeSize,
+                UiIcons.buttonLabel(this.font, this.reloadBtnW, UiIcons.REFRESH, ChatFormatting.YELLOW,
+                        I18n.get(this.reloadBtnW >= 74
                                 ? "gtsandbox.gui.gallery.reload"
                                 : "gtsandbox.gui.gallery.reload_short"),
                         ChatFormatting.YELLOW),
@@ -364,9 +387,9 @@ public class GiantessModelGalleryScreen extends Screen {
         // 4. 右栏底部：应用此模型 + 返回控制终端
         boolean canApply = this.targetUuid != null && this.selectedModelId != null && !this.selectedModelId.isBlank();
         boolean alreadyEquipped = canApply && this.selectedModelId.equals(this.equippedModelId);
-        int applyH = 21;
-        int backH = 18;
         int btnGap = 3;
+        int applyH = this.actionBarH <= 38 ? 19 : 21;
+        int backH = Math.max(15, this.actionBarH - applyH - btnGap);
 
         String applyText = !canApply ? I18n.get("gtsandbox.gui.gallery.no_target")
                 : (alreadyEquipped
@@ -564,7 +587,14 @@ public class GiantessModelGalleryScreen extends Screen {
                         "gtsandbox.gui.gallery.count_badge",
                         String.valueOf(builtinCount),
                         String.valueOf(extCount)), ChatFormatting.DARK_AQUA));
-        graphics.drawString(this.font, title, this.panelX + 8, this.panelY + 7, 0xFFFFFF);
+        // 裁剪标题绘制区域，避免窄窗口下长目标名或计数徽章压住「重载」按钮
+        int titleClipRight = Math.max(this.panelX + 12, this.reloadBtnX - 4);
+        graphics.enableScissor(this.panelX + 1, this.panelY + 1, titleClipRight, this.panelY + TITLE_BAR_H);
+        try {
+            graphics.drawString(this.font, title, this.panelX + 8, this.panelY + 7, 0xFFFFFF);
+        } finally {
+            graphics.disableScissor();
+        }
 
         // 左栏：带 3D 缩略预览的角色卡片列表与可拖动滚动条（无悬浮 Tooltip）
         this.renderLeftModelPreviewCards(graphics, mouseX, mouseY);
