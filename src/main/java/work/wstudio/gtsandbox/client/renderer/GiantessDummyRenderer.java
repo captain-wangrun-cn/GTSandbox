@@ -1,10 +1,13 @@
 package work.wstudio.gtsandbox.client.renderer;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.resources.ResourceLocation;
@@ -23,6 +26,8 @@ import work.wstudio.gtsandbox.model.GiantessBoneSlot;
 import work.wstudio.gtsandbox.model.ModelAlignmentMetrics;
 
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity> {
 
@@ -94,7 +99,7 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
                 && this.activeHandFadeAlpha < 0.99F
                 && this.activeFadeTexture != null
                 && this.isHandFadeBone(bone)) {
-            RenderType translucentType = RenderType.entityTranslucent(this.activeFadeTexture);
+            RenderType translucentType = HandFadeRenderTypes.get(this.activeFadeTexture);
             VertexConsumer translucentBuffer = bufferSource.getBuffer(translucentType);
             this.inFadedHandSubtree = true;
             try {
@@ -211,5 +216,46 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
         this.fadeLeftSecondaryBoneName = null;
         this.fadeLeftHand = false;
         this.inFadedHandSubtree = false;
+    }
+
+    /**
+     * 第一人称掌心半透明淡化专用 RenderType：
+     * 保留 {@code entityTranslucent} 的光照、双面与半透明混合，但关闭深度写入（{@code COLOR_WRITE}），
+     * 避免透明手臂写入深度缓冲后遮挡背后的 F3+B 碰撞箱 debug、视锥线框、预览着陆点与抛投轨迹。
+     */
+    private static final class HandFadeRenderTypes extends RenderStateShard {
+        private static final Map<ResourceLocation, RenderType> CACHE = new ConcurrentHashMap<>();
+
+        private HandFadeRenderTypes() {
+            super("gtsandbox_hand_fade", () -> {
+            }, () -> {
+            });
+        }
+
+        private static RenderType get(ResourceLocation texture) {
+            return CACHE.computeIfAbsent(texture, HandFadeRenderTypes::create);
+        }
+
+        private static RenderType create(ResourceLocation texture) {
+            RenderType.CompositeState state = RenderType.CompositeState.builder()
+                    .setShaderState(RENDERTYPE_ENTITY_TRANSLUCENT_SHADER)
+                    .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                    .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                    .setDepthTestState(LEQUAL_DEPTH_TEST)
+                    .setCullState(NO_CULL)
+                    .setLightmapState(LIGHTMAP)
+                    .setOverlayState(OVERLAY)
+                    .setWriteMaskState(COLOR_WRITE)
+                    .createCompositeState(false);
+            return RenderType.create(
+                    "gtsandbox_hand_fade_translucent",
+                    DefaultVertexFormat.NEW_ENTITY,
+                    VertexFormat.Mode.QUADS,
+                    256,
+                    true,
+                    true,
+                    state
+            );
+        }
     }
 }

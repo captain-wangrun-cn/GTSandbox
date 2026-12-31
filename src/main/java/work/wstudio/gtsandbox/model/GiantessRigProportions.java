@@ -72,6 +72,11 @@ public record GiantessRigProportions(
         float footHalfD,
         float footOffsetZ,
 
+        // 踝关节相对膝关节的局部枢轴偏移（32px 标准空间，供外置烘焙脚掌/靴子 OBB 精确同步踝关节水平贴地补偿）
+        float ankleOffsetOutX,
+        float ankleOffsetY,
+        float ankleOffsetZ,
+
         // 仿 UE Physics Asset：由原模型 GeoCube 自动聚类烘焙的逐骨局部 OBB 集（空列表时回退为 14 块参数化 OBB）
         List<BakedBoneObb> bakedObbs
 ) {
@@ -82,6 +87,7 @@ public record GiantessRigProportions(
             5.5F, 23.0F, 0.0F, 5.0F, 6.0F, 1.75F, 1.75F, 1.75F, 1.75F, 0.0F, 0.0F, 0.0F,
             2.0F, 12.0F, 0.0F, 6.0F, 6.0F, 2.05F, 2.05F, 2.05F, 2.20F, 0.0F, 0.0F, 0.0F, 0.0F,
             false, 2.0F, 1.5F, 2.5F, -0.5F,
+            0.0F, -6.0F, 0.0F,
             List.of()
     );
 
@@ -100,6 +106,7 @@ public record GiantessRigProportions(
                 this.legUpperHalfW, this.legUpperHalfD, this.legLowerHalfW, this.legLowerHalfD,
                 this.legCenterOutX, this.legLowerOffsetZ, this.legKneeOutX, this.legKneeOffsetZ,
                 this.hasFootObb, this.footHalfW, this.footHalfH, this.footHalfD, this.footOffsetZ,
+                this.ankleOffsetOutX, this.ankleOffsetY, this.ankleOffsetZ,
                 obbs != null ? List.copyOf(obbs) : List.of()
         ).clamped();
     }
@@ -156,6 +163,10 @@ public record GiantessRigProportions(
                 Mth.clamp(this.footHalfH, 0.60F, 3.5F),
                 Mth.clamp(this.footHalfD, 1.00F, 4.5F),
                 Mth.clamp(this.footOffsetZ, -3.5F, 2.0F),
+
+                Mth.clamp(this.ankleOffsetOutX, -3.5F, 3.5F),
+                Mth.clamp(this.ankleOffsetY, -14.0F, -0.5F),
+                Mth.clamp(this.ankleOffsetZ, -3.5F, 3.5F),
 
                 clampBakedList(this.bakedObbs)
         );
@@ -220,6 +231,9 @@ public record GiantessRigProportions(
                 && diff(this.legKneeOffsetZ, other.legKneeOffsetZ)
                 && diff(this.footHalfD, other.footHalfD)
                 && diff(this.footOffsetZ, other.footOffsetZ)
+                && diff(this.ankleOffsetOutX, other.ankleOffsetOutX)
+                && diff(this.ankleOffsetY, other.ankleOffsetY)
+                && diff(this.ankleOffsetZ, other.ankleOffsetZ)
                 && bakedListApproxEquals(this.bakedObbs, other.bakedObbs);
     }
 
@@ -245,7 +259,7 @@ public record GiantessRigProportions(
 
     public CompoundTag toNbt() {
         CompoundTag tag = new CompoundTag();
-        tag.putInt("v", 4);
+        tag.putInt("v", 5);
         tag.putFloat("tpY", this.torsoPivotY);
         tag.putFloat("tcY", this.torsoCenterY);
         tag.putFloat("tcZ", this.torsoCenterZ);
@@ -293,6 +307,9 @@ public record GiantessRigProportions(
         tag.putFloat("fHH", this.footHalfH);
         tag.putFloat("fHD", this.footHalfD);
         tag.putFloat("fOZ", this.footOffsetZ);
+        tag.putFloat("akOX", this.ankleOffsetOutX);
+        tag.putFloat("akOY", this.ankleOffsetY);
+        tag.putFloat("akOZ", this.ankleOffsetZ);
         if (this.bakedObbs != null && !this.bakedObbs.isEmpty()) {
             ListTag list = new ListTag();
             for (BakedBoneObb obb : this.bakedObbs) {
@@ -355,6 +372,10 @@ public record GiantessRigProportions(
                 getF(tag, "fHH", STANDARD.footHalfH),
                 getF(tag, "fHD", STANDARD.footHalfD),
                 getF(tag, "fOZ", STANDARD.footOffsetZ),
+
+                getF(tag, "akOX", 0.0F),
+                getF(tag, "akOY", -getF(tag, "lLL", STANDARD.legLowerLen)),
+                getF(tag, "akOZ", 0.0F),
 
                 readBakedListNbt(tag)
         ).clamped();
@@ -427,6 +448,9 @@ public record GiantessRigProportions(
         buf.writeFloat(this.footHalfH);
         buf.writeFloat(this.footHalfD);
         buf.writeFloat(this.footOffsetZ);
+        buf.writeFloat(this.ankleOffsetOutX);
+        buf.writeFloat(this.ankleOffsetY);
+        buf.writeFloat(this.ankleOffsetZ);
 
         int bakedCount = this.bakedObbs != null ? Math.min(this.bakedObbs.size(), BakedBoneObb.MAX_BAKED_OBBS) : 0;
         buf.writeVarInt(bakedCount);
@@ -454,6 +478,7 @@ public record GiantessRigProportions(
 
         boolean hasFt = buf.readBoolean();
         float fHW = buf.readFloat(), fHH = buf.readFloat(), fHD = buf.readFloat(), fOZ = buf.readFloat();
+        float akOX = buf.readFloat(), akOY = buf.readFloat(), akOZ = buf.readFloat();
 
         int bakedCount = Mth.clamp(buf.readVarInt(), 0, BakedBoneObb.MAX_BAKED_OBBS);
         List<BakedBoneObb> baked = bakedCount > 0 ? new ArrayList<>(bakedCount) : List.of();
@@ -467,6 +492,7 @@ public record GiantessRigProportions(
                 sX, sY, sZ, aUL, aLL, aUW, aUD, aLW, aLD, aOX, aEOX, aEOZ,
                 hpX, hpY, hpZ, lUL, lLL, lUW, lUD, lLW, lLD, lOX, lLZ, lKOX, lKOZ,
                 hasFt, fHW, fHH, fHD, fOZ,
+                akOX, akOY, akOZ,
                 baked
         ).clamped();
     }

@@ -41,10 +41,10 @@ import java.util.UUID;
 /**
  * 近距离沟通双击右键控制器（客户端）：
  * <ul>
- *     <li>未手持控制终端、未处于选点模式、未被握在掌心时，在近距范围内对着存活巨大娘双击右键，
+ *     <li>未手持控制终端、未处于选点模式、未被握在掌心时，仅在准星视线 OBB 射线直接命中近距存活巨大娘时双击右键，
  *         打开白色极简多级沟通轮盘 {@link GiantessRadialMenuScreen}；</li>
  *     <li>仅监听主手触发分支，避免原版双手机制将单次右键误判为双击；</li>
- *     <li>当准星指向近距可沟通巨大娘且无其他 HUD 提示卡占屏时，在右侧展示极简提示卡片。</li>
+ *     <li>当准星指向近距可沟通巨大娘且无其他 HUD 提示卡占屏时，在右侧展示极简提示卡片（与触发条件保持一致）。</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
@@ -55,9 +55,6 @@ public final class GiantessCloseCommController {
     private static final double MAX_RAY_RANGE = 180.0D;       // 视线检测距离上限
     private static final double RAY_SCALE_FACTOR = 1.25D;     // 视线距离随体型缩放系数
     private static final double RAY_INFLATE = 0.25D;          // 射线求交适度宽容度
-    private static final double MIN_CLOSE_RANGE = 5.5D;       // 近身回退检测最小距离
-    private static final double MAX_CLOSE_RANGE = 48.0D;      // 近身回退检测距离上限
-    private static final double CLOSE_SCALE_FACTOR = 0.45D;   // 近身距离随体型缩放系数
     private static final int HUD_ACCENT_WHITE = 0xFFE8EEF5;   // 极简柔和纯白强调色
 
     private static long lastRightClickMs = 0L;
@@ -128,7 +125,7 @@ public final class GiantessCloseCommController {
             return;
         }
 
-        GiantessDummyEntity target = findNearbyCommTarget(mc);
+        GiantessDummyEntity target = findRayCommTarget(mc);
         if (target == null) {
             resetDoubleClickState();
             return;
@@ -242,18 +239,6 @@ public final class GiantessCloseCommController {
         return false;
     }
 
-    /**
-     * 优先通过视线 OBB 射线查找近距沟通目标，未命中时回退至近身 OBB 表面距离检测。
-     */
-    @Nullable
-    private static GiantessDummyEntity findNearbyCommTarget(Minecraft mc) {
-        GiantessDummyEntity rayTarget = findRayCommTarget(mc);
-        if (rayTarget != null) {
-            return rayTarget;
-        }
-        return findProximityCommTarget(mc);
-    }
-
     @Nullable
     private static GiantessDummyEntity findRayCommTarget(Minecraft mc) {
         if (mc.player == null || mc.level == null) {
@@ -295,31 +280,5 @@ public final class GiantessCloseCommController {
             return giantess;
         }
         return null;
-    }
-
-    @Nullable
-    private static GiantessDummyEntity findProximityCommTarget(Minecraft mc) {
-        if (mc.player == null || mc.level == null) {
-            return null;
-        }
-        Vec3 eye = mc.player.getEyePosition(1.0F);
-        GiantessDummyEntity best = null;
-        double bestDistSq = Double.MAX_VALUE;
-
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof GiantessDummyEntity giantess) || !giantess.isAlive()) {
-                continue;
-            }
-            double closeRange = Math.min(
-                    MAX_CLOSE_RANGE,
-                    Math.max(MIN_CLOSE_RANGE, giantess.getGiantessScale() * CLOSE_SCALE_FACTOR)
-            );
-            double distSq = GiantessObbCollisionManager.distanceToGiantessObbsSqr(giantess, eye);
-            if (distSq <= closeRange * closeRange && distSq < bestDistSq) {
-                bestDistSq = distSq;
-                best = giantess;
-            }
-        }
-        return best;
     }
 }

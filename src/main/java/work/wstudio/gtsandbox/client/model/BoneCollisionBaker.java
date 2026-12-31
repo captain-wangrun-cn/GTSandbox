@@ -53,7 +53,7 @@ public final class BoneCollisionBaker {
     private static final float BUDGET_MAX_GAP_PX = 1.55F;
     private static final float BUDGET_MAX_WASTE = 0.36F;     // 硬上限：绝不生成鼓出空气砖，超预算时宁紧勿胖
 
-    /** 每根核心驱动骨骼的局部 OBB 数量预算（总和 96 <= 128，给足曲面胸臀/外套/靴子/手套对称精细分块名额） */
+    /** 每根核心驱动骨骼的局部 OBB 数量预算（总和 103 <= 128，将靴子/鞋尖拆为独立脚踝驱动骨后仍保留精细分块名额） */
     private static final int[] PER_BONE_BUDGET = {
             14, // 0: PELVIS（腰臀曲面与多片倾斜裙摆）
             40, // 1: TORSO（躯干/左右对称曲面胸部/外侧弧/领口/多层外衣/外套衣摆）
@@ -63,9 +63,11 @@ public final class BoneCollisionBaker {
             4,  // 5: RIGHT_ARM_UPPER
             5,  // 6: RIGHT_ARM_LOWER
             4,  // 7: LEFT_LEG_UPPER
-            7,  // 8: LEFT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
+            4,  // 8: LEFT_LEG_LOWER（纯小腿 + 长靴筒）
             4,  // 9: RIGHT_LEG_UPPER
-            7   // 10: RIGHT_LEG_LOWER（小腿 + 长靴 + 靴底/高跟/鞋尖）
+            4,  // 10: RIGHT_LEG_LOWER（纯小腿 + 长靴筒）
+            5,  // 11: LEFT_FOOT（独立踝关节驱动的靴身/鞋底/高跟/鞋尖）
+            5   // 12: RIGHT_FOOT（独立踝关节驱动的靴身/鞋底/高跟/鞋尖）
     };
 
     private BoneCollisionBaker() {
@@ -89,9 +91,20 @@ public final class BoneCollisionBaker {
         registerDriver(boneToDriver, resolved.get(GiantessBoneSlot.RIGHT_ARM_UPPER), BakedBoneObb.BONE_RIGHT_ARM_UPPER);
         registerDriver(boneToDriver, resolved.get(GiantessBoneSlot.RIGHT_ARM_LOWER), BakedBoneObb.BONE_RIGHT_ARM_LOWER);
         registerDriver(boneToDriver, resolved.get(GiantessBoneSlot.LEFT_LEG_UPPER), BakedBoneObb.BONE_LEFT_LEG_UPPER);
-        registerDriver(boneToDriver, resolved.get(GiantessBoneSlot.LEFT_LEG_LOWER), BakedBoneObb.BONE_LEFT_LEG_LOWER);
+        GeoBone leftLegLower = resolved.get(GiantessBoneSlot.LEFT_LEG_LOWER);
+        GeoBone rightLegLower = resolved.get(GiantessBoneSlot.RIGHT_LEG_LOWER);
+        GeoBone leftFoot = resolved.get(GiantessBoneSlot.LEFT_FOOT);
+        GeoBone rightFoot = resolved.get(GiantessBoneSlot.RIGHT_FOOT);
+        registerDriver(boneToDriver, leftLegLower, BakedBoneObb.BONE_LEFT_LEG_LOWER);
         registerDriver(boneToDriver, resolved.get(GiantessBoneSlot.RIGHT_LEG_UPPER), BakedBoneObb.BONE_RIGHT_LEG_UPPER);
-        registerDriver(boneToDriver, resolved.get(GiantessBoneSlot.RIGHT_LEG_LOWER), BakedBoneObb.BONE_RIGHT_LEG_LOWER);
+        registerDriver(boneToDriver, rightLegLower, BakedBoneObb.BONE_RIGHT_LEG_LOWER);
+        // 仅当独立脚掌子骨确实挂载于对应小腿骨之下时拆为独立驱动骨，与 GiantessDummyModel 踝关节补偿 100% 同构
+        if (leftLegLower != null && leftFoot != null && isDescendantOf(leftFoot, leftLegLower)) {
+            registerDriver(boneToDriver, leftFoot, BakedBoneObb.BONE_LEFT_FOOT);
+        }
+        if (rightLegLower != null && rightFoot != null && isDescendantOf(rightFoot, rightLegLower)) {
+            registerDriver(boneToDriver, rightFoot, BakedBoneObb.BONE_RIGHT_FOOT);
+        }
 
         // 与 GiantessObbRig 运行时各驱动骨原点 100% 一致的基准坐标（32px 归一化空间）
         Vector3f[] driverOriginsGt = buildDriverOriginsGt(props);
@@ -167,7 +180,26 @@ public final class BoneCollisionBaker {
                 -p.hipX() - p.legKneeOutX(),
                 p.hipY() - p.legUpperLen(),
                 p.hipZ() + p.legKneeOffsetZ());
+        o[BakedBoneObb.BONE_LEFT_FOOT] = new Vector3f(
+                p.hipX() + p.legKneeOutX() + p.ankleOffsetOutX(),
+                p.hipY() - p.legUpperLen() + p.ankleOffsetY(),
+                p.hipZ() + p.legKneeOffsetZ() + p.ankleOffsetZ());
+        o[BakedBoneObb.BONE_RIGHT_FOOT] = new Vector3f(
+                -p.hipX() - p.legKneeOutX() - p.ankleOffsetOutX(),
+                p.hipY() - p.legUpperLen() + p.ankleOffsetY(),
+                p.hipZ() + p.legKneeOffsetZ() + p.ankleOffsetZ());
         return o;
+    }
+
+    private static boolean isDescendantOf(GeoBone node, GeoBone ancestor) {
+        GeoBone cur = node.getParent();
+        while (cur != null) {
+            if (cur == ancestor) {
+                return true;
+            }
+            cur = cur.getParent();
+        }
+        return false;
     }
 
     private static byte resolveRegionForBone(byte boneId) {
@@ -176,7 +208,8 @@ public final class BoneCollisionBaker {
             case BakedBoneObb.BONE_LEFT_ARM_UPPER, BakedBoneObb.BONE_LEFT_ARM_LOWER,
                     BakedBoneObb.BONE_RIGHT_ARM_UPPER, BakedBoneObb.BONE_RIGHT_ARM_LOWER -> OrientedBox.BodyRegion.ARM;
             case BakedBoneObb.BONE_LEFT_LEG_UPPER, BakedBoneObb.BONE_RIGHT_LEG_UPPER -> OrientedBox.BodyRegion.LEG;
-            case BakedBoneObb.BONE_LEFT_LEG_LOWER, BakedBoneObb.BONE_RIGHT_LEG_LOWER -> OrientedBox.BodyRegion.FOOT;
+            case BakedBoneObb.BONE_LEFT_LEG_LOWER, BakedBoneObb.BONE_RIGHT_LEG_LOWER,
+                    BakedBoneObb.BONE_LEFT_FOOT, BakedBoneObb.BONE_RIGHT_FOOT -> OrientedBox.BodyRegion.FOOT;
             default -> OrientedBox.BodyRegion.TORSO;
         };
         return (byte) region.ordinal();

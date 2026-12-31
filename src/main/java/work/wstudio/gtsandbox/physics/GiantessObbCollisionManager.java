@@ -677,8 +677,10 @@ public final class GiantessObbCollisionManager {
             boolean wasStanding = prevStand != null
                     && prevStand.giantessEntityId() == giantessId
                     && (nowMs - prevStand.lastStandMs()) <= 120L;
-            // 滞回探测半径：收紧离边容差，避免滑出边缘后在半空仍被磁吸拖住缓降
-            double effectiveMargin = (wasStanding || onHoldingPlatform) ? detectMargin : 0.08D;
+            // 滞回探测半径：普通部位收紧离边容差防半空磁吸；双手捧持托台按体型兜住单 tick 上下晃动幅度
+            double effectiveMargin = onHoldingPlatform
+                    ? Math.max(detectMargin, Mth.clamp(scale * 0.015D, 0.45D, 1.25D))
+                    : (wasStanding ? detectMargin : 0.08D);
 
             AABB eBox = entity.getBoundingBox();
             // 1. 严格挑选唯一最贴合脚底的主承托 OBB（绝不让多个部件反复叠推同一个实体！）
@@ -698,9 +700,18 @@ public final class GiantessObbCollisionManager {
                 if (!Double.isNaN(gap)) {
                     double absGap = Math.abs(gap);
                     OrientedBox.BodyRegion r = candidate.region;
-                    double bias = (r == OrientedBox.BodyRegion.SHOULDER
+                    boolean isPalmPlatform = GiantessObbRig.CUPPED_PALM_PLATFORM_ID.equals(candidate.partId);
+                    double bias;
+                    if (onHoldingPlatform && isPalmPlatform) {
+                        // 双手捧持态下绝对优先由无缝托台承托，防止靠近胸口时被躯干 OBB 抢走
+                        bias = -0.30D;
+                    } else if (r == OrientedBox.BodyRegion.SHOULDER
                             || r == OrientedBox.BodyRegion.HEAD
-                            || GiantessObbRig.CUPPED_PALM_PLATFORM_ID.equals(candidate.partId)) ? -0.04D : 0.0D;
+                            || isPalmPlatform) {
+                        bias = -0.04D;
+                    } else {
+                        bias = 0.0D;
+                    }
                     if (absGap + bias < bestAbsGap) {
                         bestAbsGap = absGap + bias;
                         bestGap = gap;
@@ -717,18 +728,22 @@ public final class GiantessObbCollisionManager {
 
             OrientedBox prevObb = prevBoxes.get(bestIdx);
             OrientedBox currObb = currBoxes.get(bestIdx);
+            boolean carryingCuppedPalm = onHoldingPlatform
+                    && GiantessObbRig.CUPPED_PALM_PLATFORM_ID.equals(prevObb.partId)
+                    && GiantessObbRig.CUPPED_PALM_PLATFORM_ID.equals(currObb.partId);
 
-            // 若玩家正在主动向上起跳，或已经离面开始下坠，立刻释放站立标记交还纯原版重力！
+            // 若玩家正在主动向上起跳，或已经离面开始下坠，立刻释放站立标记交还纯原版重力；
+            // 双手捧持托台仅在主动起跳时释放，避免手掌向下微晃瞬间被误判为离边下坠
             boolean activelyJumping = entity.getDeltaMovement().y > 0.14D && bestGap > 0.04D;
-            boolean leavingEdgeDown = (!entity.onGround() && bestGap > 0.14D)
-                    || entity.getDeltaMovement().y < -0.20D;
+            boolean leavingEdgeDown = !carryingCuppedPalm
+                    && ((!entity.onGround() && bestGap > 0.14D) || entity.getDeltaMovement().y < -0.20D);
             if (activelyJumping || leavingEdgeDown) {
                 clearStandingIfOwned(standingMap, entity.getUUID(), giantessId);
                 continue;
             }
 
             // 初次接触时，如果正在明显下坠经过则不提前拦截；真正落定触面后自动登记为稳站状态
-            if (!wasStanding && entity.getDeltaMovement().y < -0.18D) {
+            if (!wasStanding && !carryingCuppedPalm && entity.getDeltaMovement().y < -0.18D) {
                 continue;
             }
 
@@ -744,11 +759,14 @@ public final class GiantessObbCollisionManager {
                 }
             }
 
-            // 区分真实运动 vs 静止微呼吸（按体型缩放呼吸阈值，避免 20x~50x 原地呼吸被误判为大幅移动！）
+            // 区分真实运动 vs 静止微呼吸（按体型缩放呼吸阈值，避免 20x~50x 原地呼吸被误判为大幅移动）；
+            // 双手捧持托台严禁跳过缓慢晃动，否则 idle 呼吸的持续小幅位移会把玩家慢慢晃出掌心！
             double centerMoveSq = prevObb.center.distanceToSqr(currObb.center);
             double rotMoveSq = prevObb.axisY.distanceToSqr(currObb.axisY) + prevObb.axisZ.distanceToSqr(currObb.axisZ);
             double breathCenterTolSq = Math.pow(0.012D + scale * 0.0014D, 2.0D);
-            boolean obbReallyMoving = centerMoveSq > breathCenterTolSq || rotMoveSq > 2.5E-4D;
+            boolean obbReallyMoving = carryingCuppedPalm
+                    || centerMoveSq > breathCenterTolSq
+                    || rotMoveSq > 2.5E-4D;
 
             // 静止状态：交给原版重力与 OBB 碰撞自然承托，不再强行覆盖坐标或清零速度，零粘滞！
             if (!obbReallyMoving) {
@@ -769,16 +787,30 @@ public final class GiantessObbCollisionManager {
                 continue;
             }
 
-            // 柔和贴面吸附（仅当玩家已稳站且部件正在运动时启用，防止奔跑下沉或走下坡脱钩）
-            double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.40D;
-            double newTopY = currObb.queryTopSurfaceY(
-                    oldPos.x + delta.x, oldPos.z + delta.z,
-                    oldPos.y + delta.y - 0.8D, oldPos.y + delta.y + eBox.getYsize() + 0.4D, halfR);
-            if (!Double.isNaN(newTopY)) {
+            // 柔和贴面吸附：双手捧持水平托台直接锁紧真实顶面，消除 hy 呼吸变化导致的累积上下漂移；
+            // 若玩家正处于掌心上方 >0.65 格处起跳/回落中，则放行自然重力落回掌面，不在半空截停
+            if (carryingCuppedPalm) {
+                double palmTopY = currObb.center.y + currObb.hy;
                 double expectedY = oldPos.y + delta.y;
-                double snapDiff = newTopY - expectedY;
-                if (snapDiff >= -0.18D && snapDiff <= 0.25D) {
+                double snapDiff = palmTopY - expectedY;
+                if (snapDiff < -0.65D) {
+                    clearStandingIfOwned(standingMap, entity.getUUID(), giantessId);
+                    continue;
+                }
+                if (snapDiff <= 0.65D) {
                     delta = new Vec3(delta.x, delta.y + snapDiff + 1.0E-3D, delta.z);
+                }
+            } else {
+                double halfR = Math.max(eBox.getXsize(), eBox.getZsize()) * 0.40D;
+                double newTopY = currObb.queryTopSurfaceY(
+                        oldPos.x + delta.x, oldPos.z + delta.z,
+                        oldPos.y + delta.y - 0.8D, oldPos.y + delta.y + eBox.getYsize() + 0.4D, halfR);
+                if (!Double.isNaN(newTopY)) {
+                    double expectedY = oldPos.y + delta.y;
+                    double snapDiff = newTopY - expectedY;
+                    if (snapDiff >= -0.18D && snapDiff <= 0.25D) {
+                        delta = new Vec3(delta.x, delta.y + snapDiff + 1.0E-3D, delta.z);
+                    }
                 }
             }
 

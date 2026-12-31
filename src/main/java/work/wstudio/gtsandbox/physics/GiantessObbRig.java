@@ -305,13 +305,15 @@ public final class GiantessObbRig {
                 entity.getRightArmIkUpperRotX(), entity.getRightArmIkUpperRotY(),
                 entity.getRightArmUpperRotZ(), entity.getRightArmIkLowerRotX());
 
-        // 7~10. 左/右腿（大腿 + 小腿含脚掌）
+        // 7~12. 左/右腿（大腿 + 小腿 + 独立踝关节脚掌/靴子）
         fillLegFrames(frames, entity, bodyYaw, true, p, p.hipX() + shiftX, pelvisPx,
                 entity.getLeftLegUpperRotX(), entity.getLeftLegUpperRotY(),
-                entity.getLeftLegUpperRotZ(), entity.getLeftLegLowerRotX());
+                entity.getLeftLegUpperRotZ(), entity.getLeftLegLowerRotX(),
+                entity.getLeftFootGroundWeight(), entity.getLeftFootSwingPitchDeg());
         fillLegFrames(frames, entity, bodyYaw, false, p, -p.hipX() + shiftX, pelvisPx,
                 entity.getRightLegUpperRotX(), entity.getRightLegUpperRotY(),
-                entity.getRightLegUpperRotZ(), entity.getRightLegLowerRotX());
+                entity.getRightLegUpperRotZ(), entity.getRightLegLowerRotX(),
+                entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg());
 
         OrientedBox.BodyRegion[] regions = OrientedBox.BodyRegion.values();
         List<BakedBoneObb> baked = p.bakedObbs();
@@ -634,7 +636,8 @@ public final class GiantessObbRig {
     private static void fillLegFrames(
             BoneFrame[] frames, GiantessDummyEntity entity, float bodyYaw, boolean isLeft,
             GiantessRigProportions p, double hipPxX, double pelvisPx,
-            float upX, float upY, float upZ, float lowX
+            float upX, float upY, float upZ, float lowX,
+            float footGroundW, float footSwingPitch
     ) {
         double sideSign = isLeft ? 1.0D : -1.0D;
         Vec3 kneeOffset = new Vec3(sideSign * p.legKneeOutX(), -p.legUpperLen(), p.legKneeOffsetZ());
@@ -644,6 +647,7 @@ public final class GiantessObbRig {
 
         int upIdx = isLeft ? BakedBoneObb.BONE_LEFT_LEG_UPPER : BakedBoneObb.BONE_RIGHT_LEG_UPPER;
         int lowIdx = isLeft ? BakedBoneObb.BONE_LEFT_LEG_LOWER : BakedBoneObb.BONE_RIGHT_LEG_LOWER;
+        int footIdx = isLeft ? BakedBoneObb.BONE_LEFT_FOOT : BakedBoneObb.BONE_RIGHT_FOOT;
 
         frames[upIdx] = new BoneFrame(
                 GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, chain.pivotPx().x, chain.pivotPx().y, chain.pivotPx().z),
@@ -651,11 +655,26 @@ public final class GiantessObbRig {
                 dirLimbToWorld(bodyYaw, new Vec3(0, 1, 0), upX, upY, upZ),
                 dirLimbToWorld(bodyYaw, new Vec3(0, 0, 1), upX, upY, upZ)
         );
-        frames[lowIdx] = new BoneFrame(
-                GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, chain.midJointPx().x, chain.midJointPx().y, chain.midJointPx().z),
-                dirLimbToWorld(bodyYaw, new Vec3(1, 0, 0), upX + lowX, upY, upZ),
-                dirLimbToWorld(bodyYaw, new Vec3(0, 1, 0), upX + lowX, upY, upZ),
-                dirLimbToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ)
+        Vec3 shinOriginWorld = GiantessKinematics.modelPxToWorldAtYaw(
+                entity, bodyYaw, chain.midJointPx().x, chain.midJointPx().y, chain.midJointPx().z);
+        Vec3 shinAxX = dirLimbToWorld(bodyYaw, new Vec3(1, 0, 0), upX + lowX, upY, upZ);
+        Vec3 shinAxY = dirLimbToWorld(bodyYaw, new Vec3(0, 1, 0), upX + lowX, upY, upZ);
+        Vec3 shinAxZ = dirLimbToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ);
+        frames[lowIdx] = new BoneFrame(shinOriginWorld, shinAxX, shinAxY, shinAxZ);
+
+        // 独立脚掌/靴子驱动帧：从真实踝关节枢轴出发，叠加与渲染层 100% 同构的踝关节水平贴地补偿
+        double unit = entity.getGiantessScale() / 16.0D;
+        Vec3 ankleOriginWorld = shinOriginWorld
+                .add(shinAxX.scale(sideSign * p.ankleOffsetOutX() * unit))
+                .add(shinAxY.scale(p.ankleOffsetY() * unit))
+                .add(shinAxZ.scale(p.ankleOffsetZ() * unit));
+        GiantessKinematics.FootAnkleResult ankle = GiantessKinematics.computeAnkleCompensation(
+                upX, upY, upZ, lowX, footGroundW, footSwingPitch);
+        frames[footIdx] = new BoneFrame(
+                ankleOriginWorld,
+                dirFootToWorld(bodyYaw, new Vec3(1, 0, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ),
+                dirFootToWorld(bodyYaw, new Vec3(0, 1, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ),
+                dirFootToWorld(bodyYaw, new Vec3(0, 0, 1), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ)
         );
     }
 

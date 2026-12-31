@@ -640,8 +640,9 @@ public final class SkeletonBoneMapper {
     ) {
         Map<GeoBone, GiantessBoneSlot> boneToCoreSlot = new HashMap<>();
         for (Map.Entry<GiantessBoneSlot, GeoBone> e : resolved.entrySet()) {
-            if (e.getKey().isCore()) {
-                boneToCoreSlot.putIfAbsent(e.getValue(), e.getKey());
+            GiantessBoneSlot slot = e.getKey();
+            if (slot.isCore() || slot == GiantessBoneSlot.LEFT_FOOT || slot == GiantessBoneSlot.RIGHT_FOOT) {
+                boneToCoreSlot.putIfAbsent(e.getValue(), slot);
             }
         }
 
@@ -723,6 +724,16 @@ public final class SkeletonBoneMapper {
         Vector3f pLLegLow = worldPivotsPx.get(GiantessBoneSlot.LEFT_LEG_LOWER);
         Vector3f pRLegUp = worldPivotsPx.get(GiantessBoneSlot.RIGHT_LEG_UPPER);
         Vector3f pRLegLow = worldPivotsPx.get(GiantessBoneSlot.RIGHT_LEG_LOWER);
+        GeoBone lLegLowBone = resolved.get(GiantessBoneSlot.LEFT_LEG_LOWER);
+        GeoBone rLegLowBone = resolved.get(GiantessBoneSlot.RIGHT_LEG_LOWER);
+        GeoBone lFootBone = resolved.get(GiantessBoneSlot.LEFT_FOOT);
+        GeoBone rFootBone = resolved.get(GiantessBoneSlot.RIGHT_FOOT);
+        Vector3f pLFoot = (lLegLowBone != null && lFootBone != null && isDescendantOf(lFootBone, lLegLowBone))
+                ? worldPivotsPx.get(GiantessBoneSlot.LEFT_FOOT)
+                : null;
+        Vector3f pRFoot = (rLegLowBone != null && rFootBone != null && isDescendantOf(rFootBone, rLegLowBone))
+                ? worldPivotsPx.get(GiantessBoneSlot.RIGHT_FOOT)
+                : null;
 
         // 2a. 双腿与髋关节（纯大腿柱 + 纯小腿柱，排除鞋尖干扰！）
         float hipX = averageAbsX(pLLegUp, pRLegUp, visualScale, GiantessRigProportions.STANDARD.hipX());
@@ -885,6 +896,19 @@ public final class SkeletonBoneMapper {
         float legKneeOutX = measureSymJointOffsetX(pLLegUp, pLLegLow, pRLegUp, pRLegLow, visualScale, xSign);
         float legKneeOffsetZ = measureSymJointOffsetZ(pLLegUp, pLLegLow, pRLegUp, pRLegLow, visualScale, zSign);
 
+        // 测量独立踝关节相对膝关节的真实局部偏移（供烘焙脚掌/靴子 OBB 精确跟随踝关节水平贴地补偿）
+        float ankleOffsetOutX = (pLFoot != null || pRFoot != null)
+                ? measureSymJointOffsetX(pLLegLow, pLFoot, pRLegLow, pRFoot, visualScale, xSign)
+                : 0.0F;
+        float ankleOffsetZ = (pLFoot != null || pRFoot != null)
+                ? measureSymJointOffsetZ(pLLegLow, pLFoot, pRLegLow, pRFoot, visualScale, zSign)
+                : 0.0F;
+        float ankleOffsetY = -legLowerLen;
+        if (pLFoot != null || pRFoot != null) {
+            float footPivotY = averageY(pLFoot, pRFoot, visualScale, totalYOffsetPx, kneeY - legLowerLen);
+            ankleOffsetY = Mth.clamp(footPivotY - kneeY, -legLowerLen - 1.5F, -0.5F);
+        }
+
         GiantessRigProportions baseProportions = new GiantessRigProportions(
                 torsoPivotY, torsoCenterY, torsoCenterZ, torsoHalfW, torsoHalfH, torsoHalfD,
                 neckY, neckZ, headCenterOffsetY, headCenterOffsetZ, headHalfW, headHalfH, headHalfD,
@@ -895,6 +919,7 @@ public final class SkeletonBoneMapper {
                 legUpperHalfW, legUpperHalfD, legLowerHalfW, legLowerHalfD,
                 legCenterOutX, legLowerOffsetZ, legKneeOutX, legKneeOffsetZ,
                 hasFootObb, footHalfW, footHalfH, footHalfD, footOffsetZ,
+                ankleOffsetOutX, ankleOffsetY, ankleOffsetZ,
                 List.of()
         ).clamped();
 
