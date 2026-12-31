@@ -14,6 +14,7 @@ import software.bernie.geckolib.core.keyframe.event.data.ParticleKeyframeData;
 import software.bernie.geckolib.core.keyframe.event.data.SoundKeyframeData;
 
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.client.horizon.GiantessLodCache;
 import work.wstudio.gtsandbox.client.model.BuiltinRigModelProvider;
 import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
@@ -151,5 +152,6 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
         BuiltinRigModelProvider.getInstance().reload(resourceManager);
         GtsandboxAddonRegistry.getInstance().syncActiveModelsToCatalog();
         this.addonSpecProvider.reload(resourceManager);
+        GiantessLodCache.invalidateAll();
     }
 }

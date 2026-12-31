@@ -18,6 +18,8 @@ import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.GeoEntityRenderer;
 
 import work.wstudio.gtsandbox.client.GiantessHoldAimController;
+import work.wstudio.gtsandbox.client.horizon.ClientHorizonStore;
+import work.wstudio.gtsandbox.client.horizon.GiantessHorizonRenderer;
 import work.wstudio.gtsandbox.client.model.GiantessDummyModel;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
@@ -83,6 +85,18 @@ public class GiantessDummyRenderer extends GeoEntityRenderer<GiantessDummyEntity
     public void render(GiantessDummyEntity entity, float entityYaw, float partialTick,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         int safeLight = ColossalRenderHelper.computeColossalPackedLight(entity, packedLight);
+
+        // 实时记录真实实体位姿，供跨区块卸载或进入中远距雾区时平滑交接给自动 LOD 管线（3D GUI 预览替身始终保持 LOD0）
+        if (!entity.isClientPreviewDummy()) {
+            ClientHorizonStore.recordLiveEntityHandover(entity, partialTick, safeLight);
+            if (GiantessHorizonRenderer.shouldTakeOverLoadedEntity(entity, partialTick)) {
+                this.shadowRadius = 0.0F;
+                GiantessHorizonRenderer.markDelegatedToLod(entity, safeLight);
+                return;
+            }
+            GiantessHorizonRenderer.markRenderedAsLod0(entity.getUUID());
+        }
+
         try {
             super.render(entity, entityYaw, partialTick, poseStack, bufferSource, safeLight);
         } finally {
