@@ -414,17 +414,17 @@ public final class GiantessDirectedAttackController {
 
         if (this.phase == PHASE_WINDUP) {
             float t = Mth.clamp((float) this.phaseTicks / Math.max(1, windupDur), 0.0F, 1.0F);
-            // 前 72% 迅速高抬腿，后 28% 悬停蓄力停顿（巨物压迫感核心！）
-            float liftT = Mth.clamp(t / 0.72F, 0.0F, 1.0F);
-            float easeOut = 1.0F - (1.0F - liftT) * (1.0F - liftT) * (1.0F - liftT);
-            float hoverBreath = t > 0.72F ? Mth.sin((t - 0.72F) * 14.0F) * 0.25F : 0.0F;
-
-            activeFootPx = strikeStartPx.lerp(strikeHoverPx, easeOut).add(0.0D, hoverBreath, 0.0D);
-            pelvisOffsetPx = -0.6F * easeOut;
-            pelvisShiftXPx = (float) (stanceSideSign * 1.65D * easeOut);
-            torsoPitchDeg = 10.5F * easeOut;
-            torsoRollDeg = (float) (stanceSideSign * 7.5D * easeOut);
-            armSpread = easeOut;
+            float load = GiantessMotion.ease(t, 0.0F, 0.39F);
+            float crouch = GiantessMotion.beat(t, 0, 0.17F, 0.23F, 0.53F);
+            float lift = GiantessMotion.ease(t, 0.14F, 0.76F);
+            float aim = GiantessMotion.ease(t, 0.28F, 0.87F);
+            Vec3 travel = strikeStartPx.lerp(strikeHoverPx, aim);
+            activeFootPx = new Vec3(travel.x, Mth.lerp(lift, strikeStartPx.y, strikeHoverPx.y), travel.z);
+            pelvisOffsetPx = -0.6F * load - 1.0F * crouch;
+            pelvisShiftXPx = (float) (stanceSideSign * 1.65D * load);
+            torsoPitchDeg = 10.5F * lift - 7.0F * crouch;
+            torsoRollDeg = (float) (stanceSideSign * 7.5D * load);
+            armSpread = GiantessMotion.ease(t, 0.09F, 0.64F);
 
             if (this.phaseTicks >= windupDur) {
                 this.enterPhase(PHASE_SLAM);
@@ -456,6 +456,7 @@ public final class GiantessDirectedAttackController {
             }
         } else if (this.phase == PHASE_HOLD) {
             float t = Mth.clamp((float) this.phaseTicks / Math.max(1, holdDur), 0.0F, 1.0F);
+            t = GiantessMotion.ease(t, 0.18F, 1.0F);
             activeFootPx = strikeLandPx;
             pelvisOffsetPx = Mth.lerp(t, -2.4F, -1.1F);
             pelvisShiftXPx = (float) (stanceSideSign * Mth.lerp(t, 0.45D, 0.15D));
@@ -485,9 +486,11 @@ public final class GiantessDirectedAttackController {
             float t = Mth.clamp((float) this.phaseTicks / Math.max(1, recoverDur), 0.0F, 1.0F);
             float smooth = t * t * (3.0F - 2.0F * t);
             Vec3 naturalFootPx = new Vec3(sideSign * rig.hipX() * 1.08D, 0.0D, 0.0D);
-            activeFootPx = strikeLandPx.lerp(naturalFootPx, smooth);
+            activeFootPx = strikeLandPx.lerp(naturalFootPx, smooth)
+                    .add(0.0D, rig.totalLegLen() * 0.14D * GiantessMotion.walkLift(t), 0.0D);
             pelvisOffsetPx = Mth.lerp(smooth, -1.1F, 0.0F);
-            pelvisShiftXPx = 0.0F;
+            pelvisShiftXPx = (float) (stanceSideSign * (0.15D * (1 - smooth)
+                    + 0.78D * BipedalGaitController.walkSupportWeight(t)));
             torsoPitchDeg = Mth.lerp(smooth, -6.5F, 0.0F);
             torsoRollDeg = 0.0F;
             armSpread = Mth.lerp(smooth, 0.20F, 0.0F);
@@ -523,10 +526,10 @@ public final class GiantessDirectedAttackController {
                 rightFootPx, rig.legUpperLen(), rig.legLowerLen(), false, 0.0F);
 
         // 双臂自然展臂配重（左/右根据重踏动作产生动态平衡感）
-        float leftArmX = -10.0F * armSpread;
+        float leftArmX = (this.useLeftFoot ? -27.0F : 21.0F) * armSpread;
         float leftArmZ = -3.0F - 26.0F * armSpread;
         float leftArmLowX = 8.0F + 22.0F * armSpread;
-        float rightArmX = -10.0F * armSpread;
+        float rightArmX = (this.useLeftFoot ? 21.0F : -27.0F) * armSpread;
         float rightArmZ = 3.0F + 26.0F * armSpread;
         float rightArmLowX = 8.0F + 22.0F * armSpread;
 
@@ -620,16 +623,19 @@ public final class GiantessDirectedAttackController {
 
         if (this.phase == PHASE_WINDUP) {
             float t = Mth.clamp((float) this.phaseTicks / Math.max(1, windupDur), 0.0F, 1.0F);
-            float liftT = Mth.clamp(t / 0.75F, 0.0F, 1.0F);
-            float ease = 1.0F - (1.0F - liftT) * (1.0F - liftT);
-            pelvisOffsetPx = -0.8F * ease;
-            torsoPitchDeg = 12.0F * ease;
-            torsoRollDeg = -8.0F * ease;
-            leftArmX = 28.0F * ease;
-            leftArmZ = -18.0F * ease;
-            leftArmLowX = 18.0F + 24.0F * ease;
-            desiredPalmWorld = windupPeakWorld;
-            palmLerp = 0.34D;
+            float coil = GiantessMotion.beat(t, 0, 0.19F, 0.25F, 0.60F);
+            float raise = GiantessMotion.ease(t, 0.12F, 0.83F);
+            float brace = GiantessMotion.ease(t, 0, 0.57F);
+            pelvisOffsetPx = -0.8F * brace - 1.15F * coil;
+            torsoPitchDeg = 12.0F * raise - 8.0F * coil;
+            torsoRollDeg = -8.0F * brace;
+            leftArmX = 28.0F * brace;
+            leftArmZ = -18.0F * brace;
+            leftArmLowX = 18.0F + 24.0F * raise;
+            Vec3 ready = GiantessKinematics.modelPxToWorld(entity, -rig.shoulderX() * 1.38D,
+                    rig.shoulderY() - rig.armUpperLen(), -rig.armLowerLen());
+            desiredPalmWorld = ready.lerp(windupPeakWorld, raise);
+            palmLerp = 0.44D;
 
             if (this.phaseTicks >= windupDur) {
                 this.enterPhase(PHASE_SLAM);
@@ -643,8 +649,11 @@ public final class GiantessDirectedAttackController {
             leftArmX = Mth.lerp(slamEase, 28.0F, -24.0F);
             leftArmZ = Mth.lerp(slamEase, -18.0F, -22.0F);
             leftArmLowX = Mth.lerp(slamEase, 42.0F, 16.0F);
-            desiredPalmWorld = windupPeakWorld.lerp(strikeWorld, slamEase);
-            palmLerp = 0.75D;
+            // 先划出肩前弧线，再压向命中点；触地帧不让目标滤波拖在半空。
+            Vec3 reach = GiantessKinematics.modelPxToWorld(entity, -rig.shoulderX(),
+                    rig.shoulderY(), -rig.totalArmLen());
+            desiredPalmWorld = windupPeakWorld.lerp(reach, t).lerp(reach.lerp(strikeWorld, t), t);
+            palmLerp = 0.72D + 0.28D * t;
             fastSlam = true;
 
             if (this.phaseTicks >= slamDur) {
@@ -654,6 +663,7 @@ public final class GiantessDirectedAttackController {
             }
         } else if (this.phase == PHASE_HOLD) {
             float t = Mth.clamp((float) this.phaseTicks / Math.max(1, holdDur), 0.0F, 1.0F);
+            t = GiantessMotion.ease(t, 0.25F, 1.0F);
             pelvisOffsetPx = Mth.lerp(t, slamSquatPx, slamSquatPx * 0.72F);
             torsoPitchDeg = Mth.lerp(t, slamTorsoPitch, slamTorsoPitch * 0.80F);
             torsoRollDeg = Mth.lerp(t, slamTorsoRoll, slamTorsoRoll * 0.65F);

@@ -84,7 +84,7 @@ public class GiantessModelGalleryScreen extends Screen {
     private List<GiantessModelDescriptor> filteredModels = List.of();
 
     // 3D 预览交互状态（仅允许左键旋转）
-    private float previewYaw = 20.0F;
+    private float previewYaw = 34.0F;
     private boolean draggingRotate = false;
     private int activeDemoMode = GiantessClientPoseSmoother.DEMO_IDLE;
 
@@ -521,9 +521,11 @@ public class GiantessModelGalleryScreen extends Screen {
             this.previewDummy.getClientPoseSmoother().snapToEntity(this.previewDummy);
             this.dummyConfiguredModelId = normalized;
         }
-        int desiredPosture = this.activeDemoMode == GiantessClientPoseSmoother.DEMO_SLEEP
-                ? GiantessDummyEntity.POSTURE_CURL_SLEEP
-                : GiantessDummyEntity.POSTURE_STANDING;
+        int desiredPosture = switch (this.activeDemoMode) {
+            case GiantessClientPoseSmoother.DEMO_SLEEP -> GiantessDummyEntity.POSTURE_CURL_SLEEP;
+            case GiantessClientPoseSmoother.DEMO_SIT -> GiantessDummyEntity.POSTURE_SITTING;
+            default -> GiantessDummyEntity.POSTURE_STANDING;
+        };
         if (this.previewDummy.getPosture() != desiredPosture) {
             this.previewDummy.setPosture(desiredPosture);
         }
@@ -763,10 +765,14 @@ public class GiantessModelGalleryScreen extends Screen {
         }
 
         float entityScale = Math.max(0.5F, entity.getGiantessScale());
-        float targetHeightPx = Math.min(boxH * heightFillRatio, boxW * 1.72F);
+        // 侧卧时根骨仍在髋下，头和手臂已移向一侧；跟随实际侧倾取景，切换中不跳镜头。
+        float roll = entity.getClientPoseSmoother().get(GiantessClientPoseSmoother.CH_TORSO_ROLL);
+        float curl = Mth.clamp((roll - 8.0F) / 52.0F, 0.0F, 1.0F);
+        float targetHeightPx = Math.min(boxH * heightFillRatio, boxW * Mth.lerp(curl, 1.50F, 1.05F));
         float renderScale = targetHeightPx / (BASE_MODEL_HEIGHT_BLOCKS * entityScale);
-        float centerX = boxX + boxW * 0.5F;
-        float footY = boxY + (boxH + targetHeightPx) * 0.5F;
+        float yaw = yawDeg * Mth.DEG_TO_RAD;
+        float centerX = boxX + boxW * 0.5F - targetHeightPx * curl * (0.15F * Mth.cos(yaw) + 0.13F * Mth.sin(yaw));
+        float footY = boxY + boxH * 0.5F + targetHeightPx * (0.50F - 0.22F * curl);
 
         graphics.flush();
         graphics.enableScissor(boxX, boxY, boxX + boxW, boxY + boxH);

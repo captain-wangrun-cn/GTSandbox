@@ -925,13 +925,17 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         } else if (prev != POSTURE_STANDING && !this.level().isClientSide) {
             this.entityData.set(DATA_EYES_CLOSED, false);
             this.postureController.reset();
-            this.gaitController.resetToGround(this);
+            this.gaitController.riseFromPosture(this);
             this.postureSettleImpactPending = false;
             this.bodySweepForceTicks = 14;
         }
     }
 
     public boolean areEyesClosed() {
+        if (this.clientPreviewDummy) {
+            return this.getPosture() == POSTURE_CURL_SLEEP
+                    && this.getClientPoseSmoother().get(GiantessClientPoseSmoother.CH_TORSO_ROLL) > 42.0F;
+        }
         return this.entityData.get(DATA_EYES_CLOSED);
     }
 
@@ -2995,7 +2999,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         // 1. 姿态落座压痕（坐下/单膝/趴下/猫睡落稳地面后触发一次）
         int posture = this.getPosture();
         if (this.postureSettleImpactPending && posture != POSTURE_STANDING && this.onGround()
-                && this.postureController.getPostureTicks() >= 10) {
+                && this.postureController.hasSettled()) {
             this.postureSettleImpactPending = false;
             GiantessStompFeedback.emitPostureSettleImpact(
                     serverLevel, this, posture, this.postureController.isCliffEdgeSitting()
@@ -3008,6 +3012,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 || this.getGrabState() != GRAB_IDLE
                 || this.macroLocomotion.getEffectiveRunBlend() > 0.25F
                 || this.getDeltaMovement().horizontalDistanceSqr() > 0.0025D;
+        // 放松换腿与休息呼吸只更新碰撞，不把巨型肢体的被动位移当作清障动作。
+        if (!activeMotion && this.onGround() && this.getClimbState() == CLIMB_NONE && !this.isDirectedAttackActive()
+                && (posture == POSTURE_STANDING ? this.gaitController.isResting() : this.postureController.hasSettled())) {
+            return;
+        }
         int interval = activeMotion ? 3 : 6;
         if ((this.tickCount % interval) == 0) {
             GiantessDestructionEngine.enqueueFullBodyObbSweep(serverLevel, this, this.bodySweepForceTicks > 0);
@@ -3617,11 +3626,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
 
         if (state == GRAB_IDLE) {
-            float nextWeight = Mth.lerp(0.30F, this.desiredRightArmIkWeight, 0.0F);
-            if (nextWeight < 0.02F) {
-                nextWeight = 0.0F;
+            // 坐姿和俯卧时右臂仍在撑地，不能按空闲抓取的规则衰减它的 IK。
+            if (this.getPosture() == POSTURE_STANDING) {
+                float nextWeight = Mth.lerp(0.30F, this.desiredRightArmIkWeight, 0.0F);
+                this.desiredRightArmIkWeight = nextWeight < 0.02F ? 0.0F : nextWeight;
             }
-            this.desiredRightArmIkWeight = nextWeight;
             this.smoothedLeftIkTargetWorld = null;
             this.decayGrabBodyLean();
             return;
@@ -3761,7 +3770,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 deferArmReachForTurn = true;
                 armReachWeightTarget = 0.0F;
             } else {
-                armReachWeightTarget = reachReady;
+                // 让视线和屈膝先行，手掌随后伸出；近身追抓完成起势后不重复蓄势。
+                armReachWeightTarget = reachReady * GiantessMotion.ease(this.grabStateTicks, 1, 8);
             }
 
             GrabBodyTarget bodyTarget = this.solveAdaptiveGrabBodyPose(grabRig, rawTarget, reachReady);
@@ -3789,7 +3799,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 Vec3 leftOffset = new Vec3(Mth.cos(yawRad) * handSideBlocks, 0.0D, Mth.sin(yawRad) * handSideBlocks);
                 desiredLeftWorld = desiredWorld.add(leftOffset);
                 driveLeftArmWithIk = true;
-                leftArmWeightTarget = reachReady;
+                leftArmWeightTarget = reachReady * GiantessMotion.ease(this.grabStateTicks, 3, 10);
                 leftIkLerpAlpha = 0.34D;
             }
 
@@ -3852,15 +3862,25 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             this.yBodyRot = this.lockedGrabBodyYaw;
             this.setYRot(this.lockedGrabBodyYaw);
             this.yHeadRot = this.lockedGrabBodyYaw;
-            this.setXRot(22.0F);
+            float lift = GiantessMotion.ease(this.grabStateTicks, 0, GRAB_HOLD_LIFT_MIN_TICKS);
+            float inspect = GiantessMotion.beat(this.grabPlatformTicks % 138, 6, 30, 50, 86);
+            this.setXRot(Mth.lerp(lift, 48.0F, 22.0F) + 9.0F * inspect);
+            this.yHeadRot += inspect * 8.0F;
 
             GiantessRigProportions holdRig = this.getRigProportions();
             Vec3[] palmTargetsPx = this.computeCuppedHoldTargetsPx(holdRig, basePelvisPx);
             desiredWorld = GiantessKinematics.modelPxToWorld(this, palmTargetsPx[0]);
             desiredLeftWorld = GiantessKinematics.modelPxToWorld(this, palmTargetsPx[1]);
             driveLeftArmWithIk = true;
-            ikLerpAlpha = this.grabSubPhase == 0 ? 0.34D : 0.28D;
-            leftIkLerpAlpha = this.grabSubPhase == 0 ? 0.34D : 0.28D;
+            if (this.grabSubPhase == 0) {
+                // 合掌后先收向身前，后托至观察高度；转为可行走掌台后不再附加起伏。
+                double gather = 1.0D - lift;
+                Vec3 offset = new Vec3(0, -holdRig.armLowerLen() * 0.56D * gather * scale / 16.0D, 0);
+                desiredWorld = desiredWorld.add(offset);
+                desiredLeftWorld = desiredLeftWorld.add(offset);
+            }
+            ikLerpAlpha = Mth.lerp(lift, 0.18D, 0.32D);
+            leftIkLerpAlpha = ikLerpAlpha;
 
             if (this.grabSubPhase == 0) {
                 // 举起过渡段：等双臂抬平合拢到胸前后切入自由走动平台段，并于本 tick OBB 重建完成后对齐新掌台中心
@@ -3983,14 +4003,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
                 GrabBodyTarget placeBody = this.solveAdaptiveGrabBodyPose(
                         placeRig, safePos.add(0.0D, 0.08D, 0.0D), 1.0F);
-                targetGrabPitch = placeBody.pitchDeg();
-                targetGrabRoll = placeBody.rollDeg();
-                targetGrabSquatPx = placeBody.squatPx();
-                ikLerpAlpha = 0.34D;
-                leftIkLerpAlpha = 0.34D;
-
                 float descendT = Mth.clamp(this.grabStateTicks / (float) GRAB_PLACE_DESCEND_GUIDE_TICKS, 0.0F, 1.0F);
-                float smoothT = descendT * descendT * (3.0F - 2.0F * descendT);
+                float bow = GiantessMotion.ease(descendT, 0.0F, 0.46F);
+                float smoothT = GiantessMotion.ease(descendT, 0.12F, 1.0F);
+                targetGrabPitch = placeBody.pitchDeg() * bow;
+                targetGrabRoll = placeBody.rollDeg() * bow;
+                targetGrabSquatPx = placeBody.squatPx() * GiantessMotion.ease(descendT, 0.0F, 0.34F);
+                ikLerpAlpha = Mth.lerp(bow, 0.12D, 0.38D);
+                leftIkLerpAlpha = ikLerpAlpha;
                 Vec3 anchorBase = this.twoHandHoldAnchorWorld.lengthSqr() > 0.01D
                         ? this.twoHandHoldAnchorWorld
                         : handCenterWorld.add(0.0D, palmTopOffset, 0.0D);
@@ -4142,6 +4162,15 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                         }
                     }
 
+                    // 投掷前先沉髋，肘部后收蓄力，肩先带动前臂展开；脱手帧回到各档标定角。
+                    float wind = (float) this.throwWindupTicks / releaseTick;
+                    float load = GiantessMotion.beat(wind, 0, 0.26F, 0.37F, 0.72F);
+                    float lag = GiantessMotion.beat(wind, 0.36F, 0.64F, 0.76F, 1);
+                    targetGrabSquatPx -= load * (isLightTier ? 0.55F : 0.92F);
+                    targetGrabPitch -= load * (isWindmillTier ? 4.0F : 7.0F);
+                    this.desiredLeftArmWalkLowX += 20.0F * load;
+                    rLowX += lag * (isWindmillTier ? 12.0F : 26.0F);
+                    rUpY += lag * 9.0F;
                     this.desiredRightArmIkWeight = 1.0F;
                     this.desiredRightArmIkX = rUpX;
                     this.desiredRightArmIkY = rUpY;
@@ -4268,12 +4297,13 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             double distWatch = Math.max(0.5D, Math.hypot(liveTarget.x - this.getX(), liveTarget.z - this.getZ()));
             this.setXRot((float) Mth.clamp(-Math.toDegrees(Math.atan2(dyWatch, distWatch)), -35.0D, 45.0D));
 
-            // 前 12 tick 略向前上方抬弧避开胸口穿模，后半段平滑落贴目标 OBB 顶面
-            double arcT = Mth.clamp(1.0D - (this.grabStateTicks - 6.0D) / 14.0D, 0.0D, 1.0D);
+            // 从胸前绕过，先让手臂转至目标上方，再降低手掌。
+            double arcT = 1.0D - GiantessMotion.ease(this.grabStateTicks, 4, 18);
+            double lower = 1.0D - GiantessMotion.ease(this.grabStateTicks, 9, 21);
             float yawRad = this.lockedGrabBodyYaw * Mth.DEG_TO_RAD;
             Vec3 fwdDir = new Vec3(-Mth.sin(yawRad), 0.0D, Mth.cos(yawRad));
             Vec3 arcOffset = fwdDir.scale(arcT * Math.max(0.8D, scale * 0.22D))
-                    .add(0.0D, arcT * Math.max(0.5D, scale * 0.12D), 0.0D);
+                    .add(0.0D, lower * Math.max(0.5D, scale * 0.12D), 0.0D);
             double palmTopOffset = this.computeSingleHandPalmTopOffset(useLeftArm, scale);
             Vec3 guideTarget = liveTarget.add(arcOffset).add(0.0D, -palmTopOffset, 0.0D);
 
@@ -4326,14 +4356,14 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
             GrabBodyTarget dropBody = this.solveAdaptiveGrabBodyPose(
                     dropRig, safePos.add(0.0D, 0.08D, 0.0D), 1.0F);
-            targetGrabPitch = dropBody.pitchDeg();
-            targetGrabRoll = dropBody.rollDeg();
-            targetGrabSquatPx = dropBody.squatPx();
-            ikLerpAlpha = 0.34D;
-            leftIkLerpAlpha = 0.34D;
-
             float descendT = Mth.clamp(this.grabStateTicks / (float) GRAB_PLACE_DESCEND_GUIDE_TICKS, 0.0F, 1.0F);
-            float smoothT = descendT * descendT * (3.0F - 2.0F * descendT);
+            float bow = GiantessMotion.ease(descendT, 0.0F, 0.46F);
+            float smoothT = GiantessMotion.ease(descendT, 0.12F, 1.0F);
+            targetGrabPitch = dropBody.pitchDeg() * bow;
+            targetGrabRoll = dropBody.rollDeg() * bow;
+            targetGrabSquatPx = dropBody.squatPx() * GiantessMotion.ease(descendT, 0.0F, 0.34F);
+            ikLerpAlpha = Mth.lerp(bow, 0.12D, 0.38D);
+            leftIkLerpAlpha = ikLerpAlpha;
             Vec3 anchorBase = this.twoHandHoldAnchorWorld.lengthSqr() > 0.01D
                     ? this.twoHandHoldAnchorWorld
                     : handCenterWorld.add(0.0D, palmTopOffset, 0.0D);

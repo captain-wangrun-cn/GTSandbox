@@ -610,18 +610,15 @@ public class GiantessClimbController {
         }
 
         // 7. 计算真实的动态重心偏移、躯干贴坡俯仰、四肢 2-Bone IK 与视线
-        float targetShiftX = 0.0F;
-        float targetRoll = 0.0F;
-        if (this.leftHand.isMoving() || this.leftFoot.isMoving()) {
-            targetShiftX = -0.55F;
-            targetRoll = -3.8F;
-        } else if (this.rightHand.isMoving() || this.rightFoot.isMoving()) {
-            targetShiftX = 0.55F;
-            targetRoll = 3.8F;
-        }
-        float slopePitchMag = Mth.clamp((this.smoothedSlopeAngleDeg - 18.0F) * 0.36F, 4.0F, 24.0F) * this.climbBlend;
-        float targetPitch = -slopePitchMag;
-        float targetPelvis = Mth.lerp(this.climbBlend, -0.22F, -0.52F);
+        // 先把重量交给对侧支点，再伸肩找手点；换脚时由支撑腿顶起骨盆。
+        float reach = supportLoad(this.rightHand) - supportLoad(this.leftHand);
+        float step = supportLoad(this.rightFoot) - supportLoad(this.leftFoot);
+        float targetShiftX = reach * 0.68F + step * 0.96F;
+        float targetRoll = reach * 7.5F + step * 4.0F;
+        float slopePitchMag = Mth.clamp((this.smoothedSlopeAngleDeg - 18.0F) * 0.36F, 4.0F, 24.0F);
+        float targetPitch = (-slopePitchMag - 4.0F * Math.abs(reach) + 3.5F * Math.abs(step)) * this.climbBlend;
+        float targetPelvis = Mth.lerp(this.climbBlend, -0.22F, -0.68F - 0.55F * Math.abs(reach)
+                + 0.54F * Math.abs(step));
 
         this.smoothedPelvisPx = Mth.lerp(0.18F, this.smoothedPelvisPx, targetPelvis);
         this.smoothedShiftX = Mth.lerp(0.16F, this.smoothedShiftX, targetShiftX * this.climbBlend);
@@ -1042,17 +1039,19 @@ public class GiantessClimbController {
         );
     }
 
+    private static float supportLoad(LimbAnchor limb) {
+        return GiantessMotion.beat(limb.progress, 0.0F, 0.24F, 0.55F, 1.0F);
+    }
+
     private static boolean advanceLimbArc(LimbAnchor limb, float stepDelta,
                                           Vec3 wallForward, double outwardArc, double upArc) {
         limb.progress = Math.min(1.0F, limb.progress + stepDelta);
         float t = limb.progress;
-        float smooth = t * t * (3.0F - 2.0F * t);
-        float arcWave = Mth.sin(t * Mth.PI);
-        Vec3 base = limb.startPos.lerp(limb.targetPos, smooth);
-        limb.curPos = base.add(
-                -wallForward.x * outwardArc * arcWave,
-                upArc * arcWave,
-                -wallForward.z * outwardArc * arcWave);
+        float clear = GiantessMotion.beat(t, 0, 0.31F, 0.51F, 1);
+        float travel = GiantessMotion.ease(t, 0.06F, 0.94F);
+        Vec3 base = limb.startPos.lerp(limb.targetPos, travel);
+        limb.curPos = base.add(-wallForward.x * outwardArc * clear,
+                upArc * GiantessMotion.walkLift(t), -wallForward.z * outwardArc * clear);
         if (t >= 1.0F) {
             limb.curPos = limb.targetPos;
             return true;
