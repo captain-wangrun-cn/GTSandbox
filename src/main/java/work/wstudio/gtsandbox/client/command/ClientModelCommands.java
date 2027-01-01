@@ -25,6 +25,8 @@ import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
+import work.wstudio.gtsandbox.modelpack.ModelPackManifest;
+import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -32,11 +34,12 @@ import java.util.List;
 /**
  * 客户端扩展包管理与校验指令（仅在物理客户端注册，单机与联机均可用）：
  * <ul>
- *   <li>{@code /gtsaddons list} — 列出当前已安装的扩展包（仅扩展包，不含内置角色模型）</li>
+ *   <li>{@code /gtsaddons list} — 分别列出扩展包（{@code mods/}）与纯数据模型包（{@code data/gtsandbox/models/}）</li>
  *   <li>{@code /gtsaddons check} — 查看本机与服务器扩展包校验状态（仅联机生效）</li>
- *   <li>{@code /gtsaddons reload} — 重新烘焙内置精模与扩展包模型资源</li>
+ *   <li>{@code /gtsaddons reload} — 重新烘焙内置精模、纯数据模型包与扩展包模型资源</li>
  *   <li>{@code /gtsaddons inspect <modelId>} — 查看模型骨骼映射与 32px OBB 对齐详情</li>
  *   <li>{@code /gtsaddons mods} — 输出扩展包 {@code mods/} 目录路径</li>
+ *   <li>{@code /gtsaddons packs} — 输出模型包 {@code data/gtsandbox/models/} 目录路径</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
@@ -54,6 +57,7 @@ public final class ClientModelCommands {
                 .then(Commands.literal("check").executes(ctx -> executeCheck(ctx.getSource())))
                 .then(Commands.literal("reload").executes(ctx -> executeReload(ctx.getSource())))
                 .then(Commands.literal("mods").executes(ctx -> executeModsFolder(ctx.getSource())))
+                .then(Commands.literal("packs").executes(ctx -> executePacksFolder(ctx.getSource())))
                 .then(Commands.literal("inspect")
                         .then(Commands.argument("modelId", StringArgumentType.greedyString())
                                 .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -68,11 +72,14 @@ public final class ClientModelCommands {
     private static int executeReload(CommandSourceStack source) {
         GiantessRenderRegistry.getInstance().reloadNow();
         int total = GiantessModelCatalog.getAllModels().size();
-        int ext = GiantessModelCatalog.getExternalModelCount();
+        int packCount = GiantessModelCatalog.getModelPackModelCount();
+        int addonCount = GiantessModelCatalog.getAddonModelCount();
+        int builtinCount = Math.max(0, total - packCount - addonCount);
         source.sendSuccess(() -> Component.translatable(
-                "gtsandbox.command.addon.reloaded",
-                String.valueOf(Math.max(0, total - ext)),
-                String.valueOf(ext),
+                "gtsandbox.command.addon.reloaded_split",
+                String.valueOf(builtinCount),
+                String.valueOf(packCount),
+                String.valueOf(addonCount),
                 String.valueOf(total)
         ), false);
         return 1;
@@ -81,79 +88,115 @@ public final class ClientModelCommands {
     private static int executeList(CommandSourceStack source) {
         GtsandboxAddonRegistry registry = GtsandboxAddonRegistry.getInstance();
         List<GtsandboxAddonRegistry.LocalAddonRecord> addons = registry.getLocalAddons();
-        if (addons.isEmpty()) {
+        List<ModelPackRegistry.LoadedPack> packs = ModelPackRegistry.getInstance().getLoadedPacks();
+        if (addons.isEmpty() && packs.isEmpty()) {
             source.sendSuccess(() -> Component.translatable("gtsandbox.command.addon.list_empty"), false);
             return 1;
         }
 
-        int activeCount = 0;
-        for (GtsandboxAddonRegistry.LocalAddonRecord record : addons) {
-            if (registry.isAddonActive(record.meta().addonId())) {
-                activeCount++;
+        // 1. 列出代码扩展包（mods/ 下 Forge 附属 .jar）
+        if (!addons.isEmpty()) {
+            int activeCount = 0;
+            for (GtsandboxAddonRegistry.LocalAddonRecord record : addons) {
+                if (registry.isAddonActive(record.meta().addonId())) {
+                    activeCount++;
+                }
+            }
+            int finalActiveCount = activeCount;
+            source.sendSuccess(() -> Component.translatable(
+                    "gtsandbox.command.addon.list_header",
+                    String.valueOf(addons.size()),
+                    String.valueOf(finalActiveCount)
+            ), false);
+
+            for (GtsandboxAddonRegistry.LocalAddonRecord record : addons) {
+                String addonId = record.meta().addonId();
+                boolean active = registry.isAddonActive(addonId);
+                Component statusTag = Component.translatable(active
+                        ? "gtsandbox.command.addon.tag_active"
+                        : "gtsandbox.command.addon.tag_disabled");
+                List<AddonModelDefinition> addonModels = registry.getModelsForAddon(addonId);
+                MutableComponent addonLine = Component.literal("  ")
+                        .append(statusTag)
+                        .append(Component.literal(" §f" + record.meta().displayName()))
+                        .append(Component.literal(" §7(" + addonId + " v" + record.meta().version() + ")"));
+                if (!record.meta().description().isBlank()) {
+                    addonLine.withStyle(style -> style.withHoverEvent(new HoverEvent(
+                            HoverEvent.Action.SHOW_TEXT,
+                            Component.literal(record.meta().description()))));
+                }
+                source.sendSuccess(() -> addonLine, false);
+
+                if (active && !addonModels.isEmpty()) {
+                    for (AddonModelDefinition modelDef : addonModels) {
+                        sendModelEntryLine(source, modelDef.displayName(), modelDef.modelId(), modelDef.rigSummary());
+                    }
+                }
             }
         }
-        int finalActiveCount = activeCount;
-        source.sendSuccess(() -> Component.translatable(
-                "gtsandbox.command.addon.list_header",
-                String.valueOf(addons.size()),
-                String.valueOf(finalActiveCount)
-        ), false);
 
-        for (GtsandboxAddonRegistry.LocalAddonRecord record : addons) {
-            String addonId = record.meta().addonId();
-            boolean active = registry.isAddonActive(addonId);
-            Component statusTag = Component.translatable(active
-                    ? "gtsandbox.command.addon.tag_active"
-                    : "gtsandbox.command.addon.tag_disabled");
-            List<AddonModelDefinition> addonModels = registry.getModelsForAddon(addonId);
-            MutableComponent addonLine = Component.literal("  ")
-                    .append(statusTag)
-                    .append(Component.literal(" §f" + record.meta().displayName()))
-                    .append(Component.literal(" §7(" + addonId + " v" + record.meta().version() + ")"));
-            if (!record.meta().description().isBlank()) {
-                addonLine.withStyle(style -> style.withHoverEvent(new HoverEvent(
-                        HoverEvent.Action.SHOW_TEXT,
-                        Component.literal(record.meta().description()))));
-            }
-            source.sendSuccess(() -> addonLine, false);
-
-            // 若该扩展包额外注册了角色模型，缩进附带展示其外置模型入口（绝不显示内置模型）
-            if (active && !addonModels.isEmpty()) {
-                for (AddonModelDefinition modelDef : addonModels) {
-                    Component modelName = Component.literal(modelDef.displayName());
-                    MutableComponent modelLine = Component.literal("    §8└ §7")
-                            .append(modelName)
-                            .append(Component.literal(" §8(" + modelDef.modelId() + ") "));
-
-                    MutableComponent applyBtn = Component.translatable("gtsandbox.command.model.apply_btn")
-                            .withStyle(style -> style
-                                    .withColor(ChatFormatting.GREEN)
-                                    .withClickEvent(new ClickEvent(
-                                            ClickEvent.Action.RUN_COMMAND,
-                                            "/gtsandbox model set " + modelDef.modelId()))
-                                    .withHoverEvent(new HoverEvent(
-                                            HoverEvent.Action.SHOW_TEXT,
-                                            Component.translatable(
-                                                    "gtsandbox.command.model.apply_hover",
-                                                    modelName,
-                                                    Component.literal(modelDef.rigSummary())))));
-
-                    MutableComponent inspectBtn = Component.literal(" ")
-                            .append(Component.translatable("gtsandbox.command.model.inspect_btn"))
-                            .withStyle(style -> style
-                                    .withColor(ChatFormatting.YELLOW)
-                                    .withClickEvent(new ClickEvent(
-                                            ClickEvent.Action.RUN_COMMAND,
-                                            "/gtsaddons inspect " + modelDef.modelId()))
-                                    .withHoverEvent(new HoverEvent(
-                                            HoverEvent.Action.SHOW_TEXT,
-                                            Component.translatable("gtsandbox.command.model.inspect_hover"))));
-
-                    source.sendSuccess(() -> modelLine.append(applyBtn).append(inspectBtn), false);
+        // 2. 列出纯数据模型包（data/gtsandbox/models/ 下零代码 .zip 或目录）
+        if (!packs.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable(
+                    "gtsandbox.command.modelpack.list_header",
+                    String.valueOf(packs.size())
+            ), false);
+            for (ModelPackRegistry.LoadedPack pack : packs) {
+                ModelPackManifest manifest = pack.manifest();
+                MutableComponent packLine = Component.literal("  ")
+                        .append(Component.translatable("gtsandbox.command.addon.tag_active"))
+                        .append(Component.literal(" §f" + manifest.displayName()))
+                        .append(Component.literal(" §7(" + manifest.packId() + " v" + manifest.version() + ")"));
+                if (!manifest.description().isBlank()) {
+                    packLine.withStyle(style -> style.withHoverEvent(new HoverEvent(
+                            HoverEvent.Action.SHOW_TEXT,
+                            Component.literal(manifest.description()))));
+                }
+                source.sendSuccess(() -> packLine, false);
+                for (ModelPackManifest.ModelEntry modelEntry : manifest.models()) {
+                    sendModelEntryLine(source, modelEntry.displayName(), modelEntry.modelId(), modelEntry.rigSummary());
                 }
             }
         }
         return 1;
+    }
+
+    private static void sendModelEntryLine(
+            CommandSourceStack source,
+            String displayNameText,
+            String modelId,
+            String rigSummary
+    ) {
+        Component modelName = Component.literal(displayNameText);
+        MutableComponent modelLine = Component.literal("    §8└ §7")
+                .append(modelName)
+                .append(Component.literal(" §8(" + modelId + ") "));
+
+        MutableComponent applyBtn = Component.translatable("gtsandbox.command.model.apply_btn")
+                .withStyle(style -> style
+                        .withColor(ChatFormatting.GREEN)
+                        .withClickEvent(new ClickEvent(
+                                ClickEvent.Action.RUN_COMMAND,
+                                "/gtsandbox model set " + modelId))
+                        .withHoverEvent(new HoverEvent(
+                                HoverEvent.Action.SHOW_TEXT,
+                                Component.translatable(
+                                        "gtsandbox.command.model.apply_hover",
+                                        modelName,
+                                        Component.literal(rigSummary)))));
+
+        MutableComponent inspectBtn = Component.literal(" ")
+                .append(Component.translatable("gtsandbox.command.model.inspect_btn"))
+                .withStyle(style -> style
+                        .withColor(ChatFormatting.YELLOW)
+                        .withClickEvent(new ClickEvent(
+                                ClickEvent.Action.RUN_COMMAND,
+                                "/gtsaddons inspect " + modelId))
+                        .withHoverEvent(new HoverEvent(
+                                HoverEvent.Action.SHOW_TEXT,
+                                Component.translatable("gtsandbox.command.model.inspect_hover"))));
+
+        source.sendSuccess(() -> modelLine.append(applyBtn).append(inspectBtn), false);
     }
 
     private static int executeCheck(CommandSourceStack source) {
@@ -184,8 +227,7 @@ public final class ClientModelCommands {
         if (!diff.versionMismatch().isEmpty()) {
             source.sendSuccess(() -> Component.translatable("gtsandbox.command.addon.check_mismatch_header"), false);
             for (AddonManifestEntry entry : diff.versionMismatch()) {
-                GtsandboxAddonRegistry.LocalAddonRecord local = registry.getLocalAddon(entry.addonId());
-                String localVer = local != null ? local.meta().version() : "?";
+                String localVer = resolveLocalVersion(registry, entry.addonId());
                 source.sendSuccess(() -> Component.literal(
                         "§e  - " + entry.displayName() + " §7(本地 v" + localVer
                                 + " -> 服务器 v" + entry.version() + ")"
@@ -212,9 +254,11 @@ public final class ClientModelCommands {
         GiantessRenderProvider provider = GiantessRenderRegistry.getInstance().resolveProvider(id);
         SkeletonRigProfile profile = provider != null ? provider.getRigProfile(id) : SkeletonRigProfile.NATIVE_PROFILE;
         Component displayName = GiantessModelCatalog.getDisplayNameComponent(desc.modelId());
-        Component sourceComp = desc.external()
-                ? Component.translatable("gtsandbox.gui.gallery.source.external")
-                : Component.translatable("gtsandbox.model.source_builtin");
+        Component sourceComp = switch (desc.source()) {
+            case MODEL_PACK -> Component.translatable("gtsandbox.gui.gallery.source.model_pack");
+            case ADDON -> Component.translatable("gtsandbox.gui.gallery.source.external");
+            case BUILTIN -> Component.translatable("gtsandbox.model.source_builtin");
+        };
 
         source.sendSuccess(() -> Component.translatable(
                 "gtsandbox.command.model.inspect_header", displayName, desc.modelId()), false);
@@ -226,6 +270,20 @@ public final class ClientModelCommands {
         return 1;
     }
 
+    private static String resolveLocalVersion(GtsandboxAddonRegistry registry, String entryId) {
+        if (entryId != null && entryId.startsWith(GiantessModelCatalog.MODEL_PACK_PREFIX)) {
+            String packId = entryId.substring(GiantessModelCatalog.MODEL_PACK_PREFIX.length());
+            for (ModelPackRegistry.LoadedPack pack : ModelPackRegistry.getInstance().getLoadedPacks()) {
+                if (pack.manifest().packId().equals(packId)) {
+                    return pack.manifest().version();
+                }
+            }
+            return "?";
+        }
+        GtsandboxAddonRegistry.LocalAddonRecord local = registry.getLocalAddon(entryId);
+        return local != null ? local.meta().version() : "?";
+    }
+
     private static int executeModsFolder(CommandSourceStack source) {
         Path dir = ClientAddonSyncState.getModsDirectory().toAbsolutePath();
         MutableComponent msg = Component.translatable("gtsandbox.command.addon.mods_folder", dir.toString())
@@ -234,6 +292,18 @@ public final class ClientModelCommands {
                         .withHoverEvent(new HoverEvent(
                                 HoverEvent.Action.SHOW_TEXT,
                                 Component.translatable("gtsandbox.command.addon.mods_folder_hover"))));
+        source.sendSuccess(() -> msg, false);
+        return 1;
+    }
+
+    private static int executePacksFolder(CommandSourceStack source) {
+        Path dir = ModelPackRegistry.getModelPacksDirectory().toAbsolutePath();
+        MutableComponent msg = Component.translatable("gtsandbox.command.modelpack.folder", dir.toString())
+                .withStyle(style -> style
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, dir.toString()))
+                        .withHoverEvent(new HoverEvent(
+                                HoverEvent.Action.SHOW_TEXT,
+                                Component.translatable("gtsandbox.command.modelpack.folder_hover"))));
         source.sendSuccess(() -> msg, false);
         return 1;
     }

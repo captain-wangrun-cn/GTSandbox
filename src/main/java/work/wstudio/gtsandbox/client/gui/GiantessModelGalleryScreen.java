@@ -701,9 +701,11 @@ public class GiantessModelGalleryScreen extends Screen {
                     .append(SilverKeyIcons.text(badge, ChatFormatting.GREEN));
             graphics.drawString(this.font, nameLine, textX, cardY + 5, 0xFFFFFF);
 
-            String tagLine = I18n.get(desc.external()
-                    ? "gtsandbox.gui.gallery.tag_external"
-                    : "gtsandbox.gui.gallery.tag_builtin") + " §8· " + desc.author();
+            String tagLine = I18n.get(switch (desc.source()) {
+                case MODEL_PACK -> "gtsandbox.gui.gallery.tag_model_pack";
+                case ADDON -> "gtsandbox.gui.gallery.tag_external";
+                case BUILTIN -> "gtsandbox.gui.gallery.tag_builtin";
+            }) + " §8· " + desc.author();
             graphics.drawString(this.font, this.font.plainSubstrByWidth(tagLine, textW),
                     textX, cardY + 17, 0x99A6C0);
 
@@ -865,12 +867,19 @@ public class GiantessModelGalleryScreen extends Screen {
                         : I18n.get("gtsandbox.gui.gallery.license_unspecified");
                 cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom,
                         I18n.get("gtsandbox.gui.gallery.field.license"), lic, 0xFFE070);
+                int sourceColor = switch (desc.source()) {
+                    case MODEL_PACK -> 0xFFB855;
+                    case ADDON -> 0x55D8FF;
+                    case BUILTIN -> 0x55F0A8;
+                };
                 cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom,
                         I18n.get("gtsandbox.gui.gallery.field.source"),
-                        I18n.get(desc.external()
-                                ? "gtsandbox.gui.gallery.source.external"
-                                : "gtsandbox.gui.gallery.source.builtin"),
-                        desc.external() ? 0x55D8FF : 0x55F0A8);
+                        I18n.get(switch (desc.source()) {
+                            case MODEL_PACK -> "gtsandbox.gui.gallery.source.model_pack";
+                            case ADDON -> "gtsandbox.gui.gallery.source.external";
+                            case BUILTIN -> "gtsandbox.gui.gallery.source.builtin";
+                        }),
+                        sourceColor);
                 cy = this.drawKeyValueWrapped(graphics, tx, cy, tw, infoBottom, "ID", desc.modelId(), 0x8A96B0);
                 cy += 2;
 
@@ -948,10 +957,6 @@ public class GiantessModelGalleryScreen extends Screen {
     private String resolveAnimationFeatureText(String modelId) {
         if (GiantessModelCatalog.MODEL_SHALIN.equals(modelId)) {
             return I18n.get("gtsandbox.gui.gallery.anim.shalin");
-        }
-        if (GiantessModelCatalog.MODEL_AILEEN_COAT.equals(modelId)
-                || GiantessModelCatalog.MODEL_AILEEN_NOCOAT.equals(modelId)) {
-            return I18n.get("gtsandbox.gui.gallery.anim.aileen");
         }
         if (GiantessModelCatalog.MODEL_ANIME.equals(modelId)) {
             return I18n.get("gtsandbox.gui.gallery.anim.anime");

@@ -12,19 +12,20 @@ import java.util.Map;
 
 /**
  * 巨大娘模型统一目录（双端安全，无任何 net.minecraft.client.* 引用）：
- * - 始终内置 {@code dummy}（体素白模）、{@code anime}（秦弦）、{@code aileen_coat}（艾琳白外套）与 {@code aileen_nocoat}（艾琳无外套）；
- * - 客户端热加载 {@code data/gtsandbox/models/} 外置模型包后，将外置模型描述符注册到此目录；
- * - 服务端不强制拦截外置模型 ID，确保任意合法外置 ID 可正常写入 NBT 并在联机时透传同步，
- *   未安装该外置包的客户端会自动回退至内置模型渲染而不崩溃。
+ * <ul>
+ *   <li>内置模型（{@code BUILTIN}）：{@code dummy}、{@code anime}、{@code shalin}；</li>
+ *   <li>纯数据模型包（{@code MODEL_PACK}，前缀 {@code pack:}）：来自 {@code data/gtsandbox/models/}，零代码、可热重载；</li>
+ *   <li>代码扩展包模型（{@code ADDON}，前缀 {@code ext:}）：来自 Forge 附属 Mod {@code .jar}，严格服务器权威；</li>
+ *   <li>支持模型 ID 别名表（{@link #registerModelAlias(String, String)}），便于未来将内置角色迁出至模型包时兼容旧存档 NBT。</li>
+ * </ul>
  */
 public final class GiantessModelCatalog {
 
     public static final String MODEL_DUMMY = "dummy";
     public static final String MODEL_ANIME = "anime";
-    public static final String MODEL_AILEEN_COAT = "aileen_coat";
-    public static final String MODEL_AILEEN_NOCOAT = "aileen_nocoat";
     public static final String MODEL_SHALIN = "shalin";
     public static final String DEFAULT_MODEL_ID = MODEL_DUMMY;
+    public static final String MODEL_PACK_PREFIX = "pack:";
     public static final String EXTERNAL_PREFIX = "ext:";
     public static final int MAX_MODEL_ID_LENGTH = 96;
 
@@ -56,34 +57,6 @@ public final class GiantessModelCatalog {
             "原生 14/14 核心骨 + 11 次级物理骨"
     );
 
-    public static final GiantessModelDescriptor BUILTIN_AILEEN_COAT = new GiantessModelDescriptor(
-            MODEL_AILEEN_COAT,
-            "艾琳",
-            "WR",
-            "All Rights Reserved",
-            "白色露肩战术风衣版，含衣摆次级物理与原创眨眼呼吸动画",
-            false,
-            true,
-            GiantessModelDescriptor.HorizonPalette.AILEEN_COAT_DEFAULT,
-            ModelAlignmentMetrics.IDENTITY,
-            GiantessRigProportions.STANDARD,
-            "内置 16/16 双段 IK + 脚踝贴地 + 衣摆/发丝物理"
-    );
-
-    public static final GiantessModelDescriptor BUILTIN_AILEEN_NOCOAT = new GiantessModelDescriptor(
-            MODEL_AILEEN_NOCOAT,
-            "艾琳（无外套）",
-            "WR",
-            "All Rights Reserved",
-            "战术常服无外套版，含腰间飘带与原创眨眼呼吸动画",
-            false,
-            true,
-            GiantessModelDescriptor.HorizonPalette.AILEEN_NOCOAT_DEFAULT,
-            ModelAlignmentMetrics.IDENTITY,
-            GiantessRigProportions.STANDARD,
-            "内置 16/16 双段 IK + 脚踝贴地 + 发丝/飘带物理"
-    );
-
     public static final GiantessModelDescriptor BUILTIN_SHALIN = new GiantessModelDescriptor(
             MODEL_SHALIN,
             "沙林（素体测试）",
@@ -100,7 +73,9 @@ public final class GiantessModelCatalog {
 
     private static final Map<String, GiantessModelDescriptor> BUILTIN_DEFAULTS = createDefaultBuiltinMap();
     private static volatile Map<String, GiantessModelDescriptor> builtinOverrides = new LinkedHashMap<>(BUILTIN_DEFAULTS);
-    private static volatile List<GiantessModelDescriptor> externalCache = List.of();
+    private static volatile List<GiantessModelDescriptor> modelPackCache = List.of();
+    private static volatile List<GiantessModelDescriptor> addonCache = List.of();
+    private static volatile Map<String, String> modelAliases = Collections.emptyMap();
     private static volatile Map<String, GiantessModelDescriptor> catalogById = Collections.unmodifiableMap(new LinkedHashMap<>(BUILTIN_DEFAULTS));
     private static volatile List<GiantessModelDescriptor> orderedCatalog = List.copyOf(BUILTIN_DEFAULTS.values());
 
@@ -111,8 +86,6 @@ public final class GiantessModelCatalog {
         Map<String, GiantessModelDescriptor> map = new LinkedHashMap<>();
         map.put(MODEL_DUMMY, BUILTIN_DUMMY);
         map.put(MODEL_ANIME, BUILTIN_ANIME);
-        map.put(MODEL_AILEEN_COAT, BUILTIN_AILEEN_COAT);
-        map.put(MODEL_AILEEN_NOCOAT, BUILTIN_AILEEN_NOCOAT);
         map.put(MODEL_SHALIN, BUILTIN_SHALIN);
         return Collections.unmodifiableMap(map);
     }
@@ -148,11 +121,32 @@ public final class GiantessModelCatalog {
             rebuildCatalogLocked();
             return;
         }
-        List<GiantessModelDescriptor> nextExternal = new ArrayList<>(externalCache.size());
+        List<GiantessModelDescriptor> nextPacks = updateListRigData(modelPackCache, normalized, alignment, proportions, rigSummary);
+        if (nextPacks != null) {
+            modelPackCache = nextPacks;
+            rebuildCatalogLocked();
+            return;
+        }
+        List<GiantessModelDescriptor> nextAddons = updateListRigData(addonCache, normalized, alignment, proportions, rigSummary);
+        if (nextAddons != null) {
+            addonCache = nextAddons;
+            rebuildCatalogLocked();
+        }
+    }
+
+    @Nullable
+    private static List<GiantessModelDescriptor> updateListRigData(
+            List<GiantessModelDescriptor> sourceList,
+            String normalizedId,
+            ModelAlignmentMetrics alignment,
+            GiantessRigProportions proportions,
+            String rigSummary
+    ) {
+        List<GiantessModelDescriptor> nextList = new ArrayList<>(sourceList.size());
         boolean changed = false;
-        for (GiantessModelDescriptor ext : externalCache) {
-            if (normalizeModelId(ext.modelId()).equals(normalized)) {
-                nextExternal.add(new GiantessModelDescriptor(
+        for (GiantessModelDescriptor ext : sourceList) {
+            if (normalizeModelId(ext.modelId()).equals(normalizedId)) {
+                nextList.add(new GiantessModelDescriptor(
                         ext.modelId(),
                         ext.displayName(),
                         ext.author(),
@@ -163,17 +157,15 @@ public final class GiantessModelCatalog {
                         ext.horizonPalette(),
                         alignment != null ? alignment : ext.alignment(),
                         proportions != null ? proportions : ext.rigProportions(),
-                        rigSummary != null && !rigSummary.isBlank() ? rigSummary : ext.rigSummary()
+                        rigSummary != null && !rigSummary.isBlank() ? rigSummary : ext.rigSummary(),
+                        ext.source()
                 ));
                 changed = true;
             } else {
-                nextExternal.add(ext);
+                nextList.add(ext);
             }
         }
-        if (changed) {
-            externalCache = List.copyOf(nextExternal);
-            rebuildCatalogLocked();
-        }
+        return changed ? List.copyOf(nextList) : null;
     }
 
     /**
@@ -189,6 +181,55 @@ public final class GiantessModelCatalog {
     }
 
     /**
+     * 更新纯数据模型包（{@code data/gtsandbox/models/}）激活目录。
+     */
+    public static synchronized void setModelPackDescriptors(
+            List<GiantessModelDescriptor> packList,
+            Map<String, String> aliasMap
+    ) {
+        List<GiantessModelDescriptor> safeList = new ArrayList<>();
+        if (packList != null) {
+            for (GiantessModelDescriptor descriptor : packList) {
+                if (descriptor == null) {
+                    continue;
+                }
+                String normalizedId = sanitizeRawId(descriptor.modelId());
+                if (BUILTIN_DEFAULTS.containsKey(normalizedId)) {
+                    continue;
+                }
+                safeList.add(descriptor);
+            }
+        }
+        Map<String, String> cleanAliases = new LinkedHashMap<>();
+        if (aliasMap != null) {
+            for (Map.Entry<String, String> entry : aliasMap.entrySet()) {
+                String from = sanitizeRawId(entry.getKey());
+                String to = sanitizeRawId(entry.getValue());
+                if (!from.isEmpty() && !to.isEmpty() && !from.equals(to)) {
+                    cleanAliases.put(from, to);
+                }
+            }
+        }
+        modelPackCache = List.copyOf(safeList);
+        modelAliases = Collections.unmodifiableMap(cleanAliases);
+        rebuildCatalogLocked();
+    }
+
+    /**
+     * 注册单个模型 ID 别名（如旧存档 {@code aileen_coat} 重定向至 {@code pack:aileen/coat}）。
+     */
+    public static synchronized void registerModelAlias(String oldId, String newId) {
+        String from = sanitizeRawId(oldId);
+        String to = sanitizeRawId(newId);
+        if (from.isEmpty() || to.isEmpty() || from.equals(to)) {
+            return;
+        }
+        Map<String, String> next = new LinkedHashMap<>(modelAliases);
+        next.put(from, to);
+        modelAliases = Collections.unmodifiableMap(next);
+    }
+
+    /**
      * 更新扩展包激活模型目录（由 {@code GtsandboxAddonRegistry} 同步调用）。
      */
     public static synchronized void setAddonDescriptors(List<GiantessModelDescriptor> addonList) {
@@ -198,22 +239,28 @@ public final class GiantessModelCatalog {
                 if (descriptor == null) {
                     continue;
                 }
-                String normalizedId = normalizeModelId(descriptor.modelId());
-                if (isBuiltin(normalizedId)) {
+                String normalizedId = sanitizeRawId(descriptor.modelId());
+                if (BUILTIN_DEFAULTS.containsKey(normalizedId)) {
                     continue;
                 }
                 safeList.add(descriptor);
             }
         }
-        externalCache = List.copyOf(safeList);
+        addonCache = List.copyOf(safeList);
         rebuildCatalogLocked();
     }
 
     private static void rebuildCatalogLocked() {
         Map<String, GiantessModelDescriptor> nextMap = new LinkedHashMap<>(builtinOverrides);
-        for (GiantessModelDescriptor descriptor : externalCache) {
-            String normalizedId = normalizeModelId(descriptor.modelId());
-            if (!isBuiltin(normalizedId)) {
+        for (GiantessModelDescriptor descriptor : modelPackCache) {
+            String normalizedId = sanitizeRawId(descriptor.modelId());
+            if (!BUILTIN_DEFAULTS.containsKey(normalizedId)) {
+                nextMap.put(normalizedId, descriptor);
+            }
+        }
+        for (GiantessModelDescriptor descriptor : addonCache) {
+            String normalizedId = sanitizeRawId(descriptor.modelId());
+            if (!BUILTIN_DEFAULTS.containsKey(normalizedId)) {
                 nextMap.put(normalizedId, descriptor);
             }
         }
@@ -222,9 +269,22 @@ public final class GiantessModelCatalog {
     }
 
     /**
-     * 校验并规范化模型 ID（允许内置 ID 与合法外置 ID，防 NBT / 指令注入非法字符）。
+     * 校验并规范化模型 ID（允许内置 ID 与合法模型包/扩展包 ID，自动解析已注册别名）。
      */
     public static String normalizeModelId(@Nullable String rawId) {
+        String cleaned = sanitizeRawId(rawId);
+        if (cleaned.isEmpty()) {
+            return DEFAULT_MODEL_ID;
+        }
+        // 仅在目标模型真实已加载时解析别名，避免未安装目标包时误改写原 ID
+        String aliased = modelAliases.get(cleaned);
+        if (aliased != null && catalogById.containsKey(aliased)) {
+            return aliased;
+        }
+        return cleaned;
+    }
+
+    private static String sanitizeRawId(@Nullable String rawId) {
         if (rawId == null || rawId.isBlank()) {
             return DEFAULT_MODEL_ID;
         }
@@ -301,6 +361,19 @@ public final class GiantessModelCatalog {
         return ids;
     }
 
+    public static boolean isModelPack(@Nullable String modelId) {
+        String normalized = normalizeModelId(modelId);
+        return normalized.startsWith(MODEL_PACK_PREFIX);
+    }
+
+    public static int getModelPackModelCount() {
+        return modelPackCache.size();
+    }
+
+    public static int getAddonModelCount() {
+        return addonCache.size();
+    }
+
     public static int getExternalModelCount() {
         int count = 0;
         for (GiantessModelDescriptor descriptor : orderedCatalog) {
@@ -320,13 +393,16 @@ public final class GiantessModelCatalog {
     }
 
     /**
-     * 获取面向玩家展示的模型名称；若本地未安装对应外置包，明确标注未安装以方便排查。
+     * 获取面向玩家展示的模型名称；若本地未安装对应模型包或扩展包，明确标注未安装以方便排查。
      */
     public static String getDisplayName(@Nullable String modelId) {
         String normalized = normalizeModelId(modelId);
         GiantessModelDescriptor descriptor = catalogById.get(normalized);
         if (descriptor != null) {
             return descriptor.displayName();
+        }
+        if (normalized.startsWith(MODEL_PACK_PREFIX)) {
+            return normalized.substring(MODEL_PACK_PREFIX.length()) + " (未安装)";
         }
         if (normalized.startsWith(EXTERNAL_PREFIX)) {
             return normalized.substring(EXTERNAL_PREFIX.length()) + " (未安装)";
@@ -374,6 +450,12 @@ public final class GiantessModelCatalog {
         GiantessModelDescriptor descriptor = catalogById.get(normalized);
         if (descriptor != null) {
             return Component.literal(descriptor.displayName());
+        }
+        if (normalized.startsWith(MODEL_PACK_PREFIX)) {
+            return Component.translatable(
+                    "gtsandbox.model.uninstalled",
+                    normalized.substring(MODEL_PACK_PREFIX.length())
+            );
         }
         if (normalized.startsWith(EXTERNAL_PREFIX)) {
             return Component.translatable(

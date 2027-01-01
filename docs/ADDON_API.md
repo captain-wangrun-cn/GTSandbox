@@ -7,6 +7,10 @@
 - **当前扩展 API 版本**：`GtsandboxAddonMeta.CURRENT_API_VERSION = 1`
 - **双端隔离原则**：`work.wstudio.gtsandbox.api.*` 双端安全；所有渲染与资源加载仅允许在 `Dist.CLIENT` 侧通过 `work.wstudio.gtsandbox.client.api.*` 注册。
 
+> **扩展包（Addon）与模型包（Model Pack）的界限**：
+> - **纯数据模型包（`data/gtsandbox/models/`）**：零代码、可热重载、联机默认宽松回退。仅负责角色外观（`.geo.json`/`.png`/`.animation.json`）、骨骼对齐、静态台词文本与已注册音效槽位映射。详见 [`MODEL_PACK_SPEC.md`](MODEL_PACK_SPEC.md)。
+> - **代码扩展包（本文档，`mods/` 下 Forge `.jar`）**：严格服务器权威。面向需要 Java 代码的新能力——如自定义 `.ogg` `SoundEvent` 注册、事件挂载（`StompEntityEvent`）、新对话触发逻辑/分支 UI、自定义渲染器（`GiantessRenderProvider`）与外部模组联动。
+
 ---
 
 ## 一、 系统架构与运行规则
@@ -247,7 +251,7 @@ event.register(GiantessDialogueSet.builder("my_addon", "alice_dialogue")
 
 ### 3.4 注册角色模型定义（`RegisterModelsEvent`）
 
-使用 `AddonModelDefinition.builder(addonId, modelName)`，最终生成的 `modelId` 为 `"ext:<addonId>/<modelName>"`（不可与内置 ID `dummy` / `anime` / `aileen_coat` / `aileen_nocoat` 冲突）。
+使用 `AddonModelDefinition.builder(addonId, modelName)`，最终生成的 `modelId` 为 `"ext:<addonId>/<modelName>"`（不可与内置 ID `dummy` / `anime` / `shalin` 冲突）。
 
 ```java
 event.register(AddonModelDefinition.builder("my_addon", "alice")

@@ -9,17 +9,25 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
 import org.slf4j.Logger;
 
+import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.api.AddonManifestEntry;
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 import work.wstudio.gtsandbox.network.AddonNetworkPackets;
 import work.wstudio.gtsandbox.network.ModNetwork;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 服务端扩展包权威校验管理器（双端安全）：
- * 玩家登录后下发服务器扩展包清单，若客户端缺失或版本不一致则直接提示并拒绝进入服务器。
+ * 服务端扩展包与可选模型包权威校验管理器（双端安全）：
+ * <ul>
+ *   <li>代码扩展包（Forge {@code .jar}）：始终严格校验，缺失或版本不符直接提示并拒绝进入；</li>
+ *   <li>纯数据模型包（{@code data/gtsandbox/models/}）：默认宽松模式不校验不踢人；
+ *       仅当 {@code Config.strictModelPacks = true} 时附加 {@code pack:} 前缀条目参与校验。</li>
+ * </ul>
  */
 @Mod.EventBusSubscriber(modid = Gtsandbox.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class AddonSyncManager {
@@ -38,10 +46,20 @@ public final class AddonSyncManager {
     }
 
     /**
-     * 向指定玩家发送服务端权威扩展包清单。
+     * 向指定玩家发送服务端权威扩展包清单（按配置决定是否纳入纯数据模型包）。
      */
     public static void sendManifestTo(ServerPlayer player) {
-        List<AddonManifestEntry> snapshot = GtsandboxAddonRegistry.getInstance().buildManifestSnapshot();
+        List<AddonManifestEntry> snapshot = new ArrayList<>(GtsandboxAddonRegistry.getInstance().buildManifestSnapshot());
+        if (Config.strictModelPacks) {
+            for (ModelPackRegistry.LoadedPack pack : ModelPackRegistry.getInstance().getLoadedPacks()) {
+                String packKey = GiantessModelCatalog.MODEL_PACK_PREFIX + pack.manifest().packId();
+                snapshot.add(new AddonManifestEntry(
+                        packKey,
+                        pack.manifest().displayName(),
+                        pack.manifest().version()
+                ));
+            }
+        }
         ModNetwork.CHANNEL.send(
                 PacketDistributor.PLAYER.with(() -> player),
                 new AddonNetworkPackets.S2CAddonManifestPacket(snapshot)

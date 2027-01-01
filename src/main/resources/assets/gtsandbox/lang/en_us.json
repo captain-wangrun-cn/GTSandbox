@@ -675,5 +675,11 @@
   "gtsandbox.command.addon.check_mismatch_header": "§e[GTSandbox][Addons] Version mismatch with server:",
   "gtsandbox.command.addon.client_only_disabled": "§7[GTSandbox][Addons] %s client-only addon(s) disabled under server-authoritative mode",
   "gtsandbox.command.addon.mods_folder": "§b[GTSandbox][Addons] mods directory: §f%s",
-  "gtsandbox.command.addon.mods_folder_hover": "Click to copy mods directory path"
+  "gtsandbox.command.addon.mods_folder_hover": "Click to copy mods directory path",
+  "gtsandbox.gui.gallery.tag_model_pack": "§6Pack",
+  "gtsandbox.gui.gallery.source.model_pack": "Model Pack",
+  "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] Re-baked: %s builtin + %s model pack + %s active addon (%s total models)",
+  "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][Model Packs] %s data-only model pack(s) loaded (no code / hot-reloadable):",
+  "gtsandbox.command.modelpack.folder": "§6[GTSandbox][Model Packs] data/gtsandbox/models directory: §f%s",
+  "gtsandbox.command.modelpack.folder_hover": "Click to copy data/gtsandbox/models directory path"
 }

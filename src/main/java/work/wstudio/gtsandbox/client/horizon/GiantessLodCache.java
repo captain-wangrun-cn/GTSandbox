@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 客户端巨大娘多级 LOD 资产缓存（按需自动烘焙 + 资源热重载自动失效）：
  * <ul>
  *   <li>通过 {@link GiantessRenderRegistry} 统一覆盖内置白模（{@code dummy}）、内置秦弦（{@code anime}）、
- *       内置艾琳双精模（{@code aileen_coat/nocoat}）以及所有通过扩展包 API 注册并经服务器权威激活的附属模型；</li>
+ *       内置沙林精模（{@code shalin}）、纯数据模型包（{@code pack:}）以及所有经服务器权威激活的附属模型（{@code ext:}）；</li>
  *   <li>联机环境中遇到未激活或缺失的扩展模型 ID 时，自动回退至与近景一致的内置模型 LOD，杜绝崩溃与退化色块；</li>
  *   <li>每个模型仅在首次进入中远距渲染时按需烘焙一次（通常 1～4ms），并随 {@code F3+T} 与扩展包同步重载自动重建。</li>
  * </ul>

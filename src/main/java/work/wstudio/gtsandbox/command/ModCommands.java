@@ -481,24 +481,6 @@ public class ModCommands {
                                                     GiantessDummyEntity.MODEL_ANIME)), false);
                                     return 1;
                                 })))
-                        .then(Commands.literal("aileen_coat").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_COAT);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_AILEEN_COAT)), false);
-                                    return 1;
-                                })))
-                        .then(Commands.literal("aileen_nocoat").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_NOCOAT);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_AILEEN_NOCOAT)), false);
-                                    return 1;
-                                })))
                         .then(Commands.literal("shalin").executes(ctx -> executeOnNearest(ctx.getSource(),
                                 (player, giantess) -> {
                                     giantess.setModelPreset(GiantessDummyEntity.MODEL_SHALIN);

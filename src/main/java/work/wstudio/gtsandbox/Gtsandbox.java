@@ -36,6 +36,7 @@ import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.item.GiantessSpawnEggItem;
 import work.wstudio.gtsandbox.item.SurvivalControllerItem;
+import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
 
@@ -132,9 +133,10 @@ public class Gtsandbox {
     private void commonSetup(final FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
             ModNetwork.register();
+            ModelPackRegistry.getInstance().reload();
             GtsandboxAddonRegistry.getInstance().bootstrap();
         });
-        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道与扩展包系统已注册");
+        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道、模型包与扩展包系统已注册");
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {

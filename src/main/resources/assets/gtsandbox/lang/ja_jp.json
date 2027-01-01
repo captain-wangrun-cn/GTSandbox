@@ -656,5 +656,11 @@
   "gtsandbox.gui.radial.contract.owned": "契約済み",
   "gtsandbox.gui.radial.contract.claim": "契約する",
   "gtsandbox.gui.radial.contract.owned.desc": "あなたは既に契約主人です",
-  "gtsandbox.gui.radial.contract.claim.desc": "目の前の主人なし巨人と契約"
+  "gtsandbox.gui.radial.contract.claim.desc": "目の前の主人なし巨人と契約",
+  "gtsandbox.gui.gallery.tag_model_pack": "§6パック",
+  "gtsandbox.gui.gallery.source.model_pack": "モデルパック",
+  "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] 再ベイク完了：内蔵 %s + モデルパック %s + 有効アドオン %s（合計 %s）",
+  "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][モデルパック] %s 個のデータモデルパックを読込済（コード不要 / ホットリロード対応）：",
+  "gtsandbox.command.modelpack.folder": "§6[GTSandbox][モデルパック] data/gtsandbox/models フォルダ：§f%s",
+  "gtsandbox.command.modelpack.folder_hover": "クリックして data/gtsandbox/models のパスをコピー"
 }

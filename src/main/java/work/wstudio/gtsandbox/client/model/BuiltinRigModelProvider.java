@@ -36,7 +36,7 @@ import java.util.Optional;
 /**
  * 模组内置高精骨架模型提供者（仅客户端）：
  * <ul>
- *   <li>为随模组内置分发的非 32px 精模（如艾琳白外套版与无外套版）直接从 {@code assets/gtsandbox/} 加载几何、贴图与原创动画；</li>
+ *   <li>为随模组内置分发的非 32px 精模（当前为沙林素体版）直接从 {@code assets/gtsandbox/} 加载几何、贴图与原创动画；</li>
  *   <li>复用 {@link SkeletonBoneMapper} 自动完成 16 根核心/脚掌骨映射、外套衣摆/发丝次级物理绑定、
  *       32px 脚底贴地归一化与 12 块精确 3D OBB 比例烘焙，并将烘焙结果回写至 {@link GiantessModelCatalog}；</li>
  *   <li>原生使用标准内置纹理 {@link ResourceLocation}，无需额外 {@code DynamicTexture} 显存且支持资源包覆盖。</li>
@@ -47,8 +47,6 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final BuiltinRigModelProvider INSTANCE = new BuiltinRigModelProvider();
 
-    private static final ResourceLocation AILEEN_ANIMATION_RES =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_aileen.animation.json");
     private static final ResourceLocation SHALIN_ANIMATION_RES =
             ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_shalin.animation.json");
     private static final String DEFAULT_IDLE_ANIM_NAME = "animation.giantess_dummy.idle";
@@ -72,20 +70,6 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
 
     private static final List<BuiltinModelSpec> SPECS = List.of(
             new BuiltinModelSpec(
-                    GiantessModelCatalog.MODEL_AILEEN_COAT,
-                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_aileen_coat.geo.json"),
-                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_aileen_coat.png"),
-                    AILEEN_ANIMATION_RES,
-                    buildAileenOverrides(true)
-            ),
-            new BuiltinModelSpec(
-                    GiantessModelCatalog.MODEL_AILEEN_NOCOAT,
-                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_aileen_nocoat.geo.json"),
-                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_aileen_nocoat.png"),
-                    AILEEN_ANIMATION_RES,
-                    buildAileenOverrides(false)
-            ),
-            new BuiltinModelSpec(
                     GiantessModelCatalog.MODEL_SHALIN,
                     ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_shalin.geo.json"),
                     ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_shalin.png"),
@@ -103,19 +87,6 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
 
     public static BuiltinRigModelProvider getInstance() {
         return INSTANCE;
-    }
-
-    private static Map<GiantessBoneSlot, String> buildAileenOverrides(boolean withCoat) {
-        EnumMap<GiantessBoneSlot, String> map = new EnumMap<>(GiantessBoneSlot.class);
-        map.put(GiantessBoneSlot.HAIR_BACK, "LongHair");
-        map.put(GiantessBoneSlot.HAIR_BANGS, "front_h1");
-        if (withCoat) {
-            // 将白外套三片下摆绑定到裙摆物理槽位，走路抬腿自动顶起防穿模并伴随空气摆动
-            map.put(GiantessBoneSlot.SKIRT_BACK, "CoatSkirtBack");
-            map.put(GiantessBoneSlot.SKIRT_LEFT, "CoatSkirtLeft");
-            map.put(GiantessBoneSlot.SKIRT_RIGHT, "CoatSkirtRight");
-        }
-        return Collections.unmodifiableMap(map);
     }
 
     private static Map<GiantessBoneSlot, String> buildShalinOverrides() {
@@ -297,7 +268,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
             return loaded.spec().animationResource();
         }
         BuiltinModelSpec spec = findSpec(modelId);
-        return spec != null ? spec.animationResource() : AILEEN_ANIMATION_RES;
+        return spec != null ? spec.animationResource() : SHALIN_ANIMATION_RES;
     }
 
     @Override

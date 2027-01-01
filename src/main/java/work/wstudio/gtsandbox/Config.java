@@ -110,6 +110,13 @@ public class Config {
             .comment("Footstep entity avoidance mode: 0=CAUTIOUS(default), 1=ALLY_ONLY, 2=UNCONSCIOUS")
             .defineInRange("footstepAvoidanceMode", FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId(), 0, 2);
 
+    private static final ForgeConfigSpec.BooleanValue STRICT_MODEL_PACKS = BUILDER
+            .comment("Whether multiplayer servers require matching data-only model packs (default false = lenient fallback to dummy; code addons are always strict)")
+            .define("strictModelPacks", false);
+
+    /** 纯数据模型包是否启用严格联机校验（默认 false：宽松模式，缺失时客户端回退默认外观不踢人）。 */
+    public static volatile boolean strictModelPacks = false;
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -137,6 +144,7 @@ public class Config {
         // 同步真实视觉与落脚点避让默认模式
         GiantessVisionSystem.enabled = ENABLE_VISION_SYSTEM.get();
         FootstepSafetyAvoidance.globalMode = FootstepSafetyAvoidance.AvoidanceMode.byId(FOOTSTEP_AVOIDANCE_MODE.get());
+        strictModelPacks = STRICT_MODEL_PACKS.get();
 
         StompDamageRules.enableStompDamage = ENABLE_STOMP_DAMAGE.get();
         StompDamageRules.damageOwner = STOMP_DAMAGE_OWNER.get();

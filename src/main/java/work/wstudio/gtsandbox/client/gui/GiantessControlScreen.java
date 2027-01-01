@@ -1757,9 +1757,11 @@ public class GiantessControlScreen extends Screen {
         String descText = descKey != null ? I18n.get(descKey) : desc.description();
         String rigKey = GiantessModelCatalog.getRigSummaryTranslationKey(desc.modelId());
         String rigText = rigKey != null ? I18n.get(rigKey) : desc.rigSummary();
-        String sourceText = I18n.get(desc.external()
-                ? "gtsandbox.gui.gallery.source.external"
-                : "gtsandbox.gui.gallery.source.builtin");
+        String sourceText = I18n.get(switch (desc.source()) {
+            case MODEL_PACK -> "gtsandbox.gui.gallery.source.model_pack";
+            case ADDON -> "gtsandbox.gui.gallery.source.external";
+            case BUILTIN -> "gtsandbox.gui.gallery.source.builtin";
+        });
         return Component.translatable(
                 "gtsandbox.gui.control.model.tooltip_detail",
                 name,

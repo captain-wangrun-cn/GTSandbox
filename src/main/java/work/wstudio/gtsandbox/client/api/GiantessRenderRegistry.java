@@ -16,6 +16,7 @@ import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
 import work.wstudio.gtsandbox.client.horizon.GiantessLodCache;
 import work.wstudio.gtsandbox.client.model.BuiltinRigModelProvider;
 import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
+import work.wstudio.gtsandbox.client.modelpack.ModelPackRenderProvider;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 
 import java.util.ArrayList;
@@ -82,7 +83,8 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
 
     /**
      * 按优先级解析接管指定 modelId 的渲染提供者：
-     * 内置高精模型 -> 服务器允许激活的自定义扩展后端 -> 服务器允许激活的规格型扩展模型 -> null（经典内置模型）。
+     * 内置高精模型 -> 纯数据模型包（pack:，联机宽松回退） -> 服务器允许激活的扩展包自定义后端 ->
+     * 服务器允许激活的规格型扩展模型 -> null（经典内置模型）。
      */
     @Nullable
     public GiantessRenderProvider resolveProvider(@Nullable String rawModelId) {
@@ -94,7 +96,15 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
         if (GiantessModelCatalog.isBuiltin(modelId)) {
             return null;
         }
-        // 严格遵循服务器权威：未在当前服务器清单中激活的扩展包模型一律不生效
+        // 纯数据模型包（零代码）不受扩展包严格白名单拦截，客户端缺失时自然回退默认外观
+        ModelPackRenderProvider packProvider = ModelPackRenderProvider.getInstance();
+        if (packProvider.supports(modelId)) {
+            return packProvider;
+        }
+        if (GiantessModelCatalog.isModelPack(modelId)) {
+            return null;
+        }
+        // 代码扩展包严格遵循服务器权威：未在当前服务器清单中激活的扩展包模型一律不生效
         if (!GtsandboxAddonRegistry.getInstance().isModelActive(modelId)) {
             return null;
         }
@@ -117,6 +127,10 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
         BakedGeoModel builtinRig = BuiltinRigModelProvider.getInstance().resolveBakedModelByLocation(modelLocation);
         if (builtinRig != null) {
             return builtinRig;
+        }
+        BakedGeoModel packBaked = ModelPackRenderProvider.getInstance().resolveBakedModelByLocation(modelLocation);
+        if (packBaked != null) {
+            return packBaked;
         }
         BakedGeoModel addonBaked = this.addonSpecProvider.resolveBakedModelByLocation(modelLocation);
         if (addonBaked != null) {
@@ -150,6 +164,7 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
 
     private void reloadInternal(@Nullable ResourceManager resourceManager) {
         BuiltinRigModelProvider.getInstance().reload(resourceManager);
+        ModelPackRenderProvider.getInstance().reload();
         GtsandboxAddonRegistry.getInstance().syncActiveModelsToCatalog();
         this.addonSpecProvider.reload(resourceManager);
         GiantessLodCache.invalidateAll();

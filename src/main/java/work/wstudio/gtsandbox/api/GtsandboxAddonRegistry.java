@@ -195,9 +195,14 @@ public final class GtsandboxAddonRegistry {
         } else {
             Set<String> allowed = new LinkedHashSet<>();
             for (AddonManifestEntry entry : serverManifest) {
-                if (entry != null && entry.addonId() != null && !entry.addonId().isBlank()) {
-                    allowed.add(normalizeId(entry.addonId()));
+                if (entry == null || entry.addonId() == null || entry.addonId().isBlank()) {
+                    continue;
                 }
+                String normalized = normalizeId(entry.addonId());
+                if (normalized.startsWith(GiantessModelCatalog.MODEL_PACK_PREFIX)) {
+                    continue;
+                }
+                allowed.add(normalized);
             }
             this.serverActiveAddonIds = Collections.unmodifiableSet(allowed);
         }

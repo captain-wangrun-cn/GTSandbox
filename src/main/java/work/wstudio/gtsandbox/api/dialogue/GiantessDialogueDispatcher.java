@@ -8,6 +8,7 @@ import net.minecraft.world.entity.LivingEntity;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 
 import java.util.List;
 import java.util.Map;
@@ -42,7 +43,10 @@ public final class GiantessDialogueDispatcher {
         if (speaker.level().isClientSide() || trigger == null) {
             return;
         }
-        GiantessDialogueSet set = GtsandboxAddonRegistry.getInstance().getDialogueSetForModel(modelId);
+        GiantessDialogueSet set = ModelPackRegistry.getInstance().getDialogueSetForModel(modelId);
+        if (set == null) {
+            set = GtsandboxAddonRegistry.getInstance().getDialogueSetForModel(modelId);
+        }
         if (set == null) {
             return;
         }

@@ -675,5 +675,11 @@
   "gtsandbox.command.addon.check_mismatch_header": "§e[GTSandbox][扩展包] 以下扩展包版本与服务器不一致：",
   "gtsandbox.command.addon.client_only_disabled": "§7[GTSandbox][扩展包] 检测到 %s 个仅本机存在的扩展包，已按服务器权威规则禁用",
   "gtsandbox.command.addon.mods_folder": "§b[GTSandbox][扩展包] mods 目录：§f%s",
-  "gtsandbox.command.addon.mods_folder_hover": "点击复制 mods 目录路径"
+  "gtsandbox.command.addon.mods_folder_hover": "点击复制 mods 目录路径",
+  "gtsandbox.gui.gallery.tag_model_pack": "§6模型包",
+  "gtsandbox.gui.gallery.source.model_pack": "纯数据模型包",
+  "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] 已重新烘焙：内置 %s + 模型包 %s + 激活扩展 %s（共 %s 个模型）",
+  "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][模型包] 当前已加载 %s 个纯数据模型包（零代码 / 可热重载）：",
+  "gtsandbox.command.modelpack.folder": "§6[GTSandbox][模型包] data/gtsandbox/models 目录：§f%s",
+  "gtsandbox.command.modelpack.folder_hover": "点击复制 data/gtsandbox/models 目录路径"
 }
