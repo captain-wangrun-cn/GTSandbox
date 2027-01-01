@@ -179,6 +179,7 @@ public class GiantessControlScreen extends Screen {
 
     @Nullable
     private TerminalButton quickModeButton;
+    private TerminalButton poseStudioButton;
     @Nullable
     private TerminalButton soundSelectorButton;
     @Nullable
@@ -408,6 +409,7 @@ public class GiantessControlScreen extends Screen {
         this.listPage = Mth.clamp(this.listPage, 0, this.getMaxPage());
 
         this.quickModeButton = null;
+        this.poseStudioButton = null;
         this.soundSelectorButton = null;
         this.shakeSelectorButton = null;
         this.damageSelectorButton = null;
@@ -915,6 +917,23 @@ public class GiantessControlScreen extends Screen {
         );
         openGalleryBtn.active = !allModels.isEmpty();
         this.addRenderableWidget(openGalleryBtn);
+
+        // 在模型库按钮正下方（或预览框底部悬浮条）提供 Pose Studio 摆拍编辑器快捷入口
+        int poseBtnY = this.previewY + this.previewH - 20;
+        TerminalButton openPoseStudioBtn = TerminalButton.of(
+                mInnerX, poseBtnY, mInnerW, 17,
+                SilverKeyIcons.translatable("gtsandbox.gui.pose_studio.title", ChatFormatting.AQUA),
+                btn -> {
+                    if (selected != null && this.minecraft != null) {
+                        this.minecraft.setScreen(new GiantessPoseStudioScreen(selected.uuid(), this));
+                    }
+                },
+                TerminalButton.Variant.ACCENT_AQUA,
+                Tooltip.create(Component.translatable("gtsandbox.gui.pose_studio.tip"))
+        );
+        openPoseStudioBtn.active = (selected != null && selected.loaded());
+        this.poseStudioButton = openPoseStudioBtn;
+        this.addRenderableWidget(openPoseStudioBtn);
     }
 
     private Component buildModelMenuButtonLabel(int buttonWidth, boolean isExternalModel, String text) {
@@ -1832,6 +1851,9 @@ public class GiantessControlScreen extends Screen {
     }
 
     private boolean isInsidePreview(double mouseX, double mouseY) {
+        if (this.poseStudioButton != null && this.poseStudioButton.isMouseOver(mouseX, mouseY)) {
+            return false;
+        }
         return this.activePage == PAGE_MAIN
                 && mouseX >= this.previewX && mouseX <= this.previewX + this.previewW
                 && mouseY >= this.previewY && mouseY <= this.previewY + this.previewH;
@@ -2161,13 +2183,9 @@ public class GiantessControlScreen extends Screen {
                     px + pw / 2, py + ph / 2 - 4, 0x778096);
         }
 
-        // 底部提示：创造模式正下方已有模型外观卡，预览底部仅保留简洁“拖拽旋转”；生存模式展示“模型名 · 拖拽旋转”
+        // 底部提示：创造模式底部已放置 Pose Studio 按钮，不再重叠绘制“拖拽旋转”；生存模式展示“模型名 · 拖拽旋转”
         if (selected != null) {
-            if (!this.survivalMode && this.mainModelH > 0) {
-                graphics.drawCenteredString(this.font,
-                        I18n.get("gtsandbox.gui.control.preview.drag_rotate"),
-                        px + pw / 2, py + ph - 12, 0x8F9BB5);
-            } else {
+            if (this.survivalMode || this.mainModelH <= 0) {
                 String modelName = GiantessModelCatalog.getDisplayNameComponent(selected.modelPreset()).getString();
                 String suffix = " · " + I18n.get("gtsandbox.gui.control.preview.drag_short");
                 int maxNameW = Math.max(16, pw - 8 - this.font.width(suffix));

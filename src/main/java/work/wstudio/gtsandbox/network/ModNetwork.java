@@ -221,6 +221,7 @@ public final class ModNetwork {
                 Optional.of(NetworkDirection.PLAY_TO_SERVER));
 
         nextPacketId = AddonNetworkPackets.registerAll(CHANNEL, nextPacketId);
+        nextPacketId = PoseStudioPackets.registerAll(CHANNEL, nextPacketId);
     }
 
     public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId,
@@ -964,19 +965,33 @@ public final class ModNetwork {
             boolean climbing,
             float phase,
             float surfaceYawDeg,
+            float surfacePitchDeg,
+            float moveIntensity,
+            float lateralRatio,
             boolean hasMantlePos,
             double mantleX,
             double mantleY,
             double mantleZ
     ) {
-        public C2SBodyClimbStatePacket(boolean climbing, float phase, float surfaceYawDeg) {
-            this(climbing, phase, surfaceYawDeg, false, 0.0D, 0.0D, 0.0D);
+        public C2SBodyClimbStatePacket(
+                boolean climbing,
+                float phase,
+                float surfaceYawDeg,
+                float surfacePitchDeg,
+                float moveIntensity,
+                float lateralRatio
+        ) {
+            this(climbing, phase, surfaceYawDeg, surfacePitchDeg, moveIntensity, lateralRatio,
+                    false, 0.0D, 0.0D, 0.0D);
         }
 
         public static void encode(C2SBodyClimbStatePacket msg, FriendlyByteBuf buf) {
             buf.writeBoolean(msg.climbing);
             buf.writeFloat(msg.phase);
             buf.writeFloat(msg.surfaceYawDeg);
+            buf.writeFloat(msg.surfacePitchDeg);
+            buf.writeFloat(msg.moveIntensity);
+            buf.writeFloat(msg.lateralRatio);
             buf.writeBoolean(msg.hasMantlePos);
             if (msg.hasMantlePos) {
                 buf.writeDouble(msg.mantleX);
@@ -989,6 +1004,9 @@ public final class ModNetwork {
             boolean climbing = buf.readBoolean();
             float phase = buf.readFloat();
             float yaw = buf.readFloat();
+            float pitch = buf.readFloat();
+            float moveIntensity = buf.readFloat();
+            float lateralRatio = buf.readFloat();
             boolean hasMantle = buf.readBoolean();
             double mx = 0.0D;
             double my = 0.0D;
@@ -998,7 +1016,8 @@ public final class ModNetwork {
                 my = buf.readDouble();
                 mz = buf.readDouble();
             }
-            return new C2SBodyClimbStatePacket(climbing, phase, yaw, hasMantle, mx, my, mz);
+            return new C2SBodyClimbStatePacket(
+                    climbing, phase, yaw, pitch, moveIntensity, lateralRatio, hasMantle, mx, my, mz);
         }
 
         public static void handle(C2SBodyClimbStatePacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -1029,7 +1048,14 @@ public final class ModNetwork {
                     }
                 }
                 CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> player),
-                        new S2CBodyClimbStatePacket(player.getUUID(), msg.climbing, msg.phase, msg.surfaceYawDeg));
+                        new S2CBodyClimbStatePacket(
+                                player.getUUID(),
+                                msg.climbing,
+                                msg.phase,
+                                msg.surfaceYawDeg,
+                                msg.surfacePitchDeg,
+                                msg.moveIntensity,
+                                msg.lateralRatio));
             });
             ctx.setPacketHandled(true);
         }
@@ -1042,24 +1068,43 @@ public final class ModNetwork {
             UUID playerUuid,
             boolean climbing,
             float phase,
-            float surfaceYawDeg
+            float surfaceYawDeg,
+            float surfacePitchDeg,
+            float moveIntensity,
+            float lateralRatio
     ) {
         public static void encode(S2CBodyClimbStatePacket msg, FriendlyByteBuf buf) {
             buf.writeUUID(msg.playerUuid);
             buf.writeBoolean(msg.climbing);
             buf.writeFloat(msg.phase);
             buf.writeFloat(msg.surfaceYawDeg);
+            buf.writeFloat(msg.surfacePitchDeg);
+            buf.writeFloat(msg.moveIntensity);
+            buf.writeFloat(msg.lateralRatio);
         }
 
         public static S2CBodyClimbStatePacket decode(FriendlyByteBuf buf) {
-            return new S2CBodyClimbStatePacket(buf.readUUID(), buf.readBoolean(), buf.readFloat(), buf.readFloat());
+            return new S2CBodyClimbStatePacket(
+                    buf.readUUID(),
+                    buf.readBoolean(),
+                    buf.readFloat(),
+                    buf.readFloat(),
+                    buf.readFloat(),
+                    buf.readFloat(),
+                    buf.readFloat());
         }
 
         public static void handle(S2CBodyClimbStatePacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
             NetworkEvent.Context ctx = ctxSupplier.get();
             ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                     () -> () -> BodyClimbStateRegistry.setClientState(
-                            msg.playerUuid, msg.climbing, msg.phase, msg.surfaceYawDeg)));
+                            msg.playerUuid,
+                            msg.climbing,
+                            msg.phase,
+                            msg.surfaceYawDeg,
+                            msg.surfacePitchDeg,
+                            msg.moveIntensity,
+                            msg.lateralRatio)));
             ctx.setPacketHandled(true);
         }
     }

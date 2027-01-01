@@ -333,18 +333,35 @@ public final class GiantessObbCollisionManager {
     }
 
     /**
-     * 核心实体碰撞钩子：在原版方块/实体碰撞得出 {@code resolvedMove} 后，
-     * 再对附近全部巨大娘的 12 块真·3D 旋转 OBB 执行连续子步 SAT 碰撞与斜坡攀行解算。
+     * OBB 碰撞解算结果：除修正后的位移向量外，还携带斜向 OBB 水平滑动时的切向保留速度，
+     * 供 {@code EntityObbCollisionMixin} 避免原版 {@code Entity.move} 因 X/Z 同时变化而把水平速度误清零。
+     */
+    public record ObbCollideResult(
+            Vec3 movement,
+            @Nullable Vec3 horizontalSlideVelocity
+    ) {
+    }
+
+    /**
+     * 核心实体碰撞钩子（兼容旧调用方）：仅返回经 OBB 修正后的位移向量。
      */
     public static Vec3 collideWithGiantessObbs(Entity entity, AABB startBox, Vec3 resolvedMove) {
+        return collideWithGiantessObbsDetailed(entity, startBox, resolvedMove).movement();
+    }
+
+    /**
+     * 核心实体碰撞钩子：在原版方块/实体碰撞得出 {@code resolvedMove} 后，
+     * 再对附近全部巨大娘的真·3D 旋转 OBB 执行连续子步 SAT 碰撞、斜坡攀行与斜向切面滑动解算。
+     */
+    public static ObbCollideResult collideWithGiantessObbsDetailed(Entity entity, AABB startBox, Vec3 resolvedMove) {
         if (entity == null || entity.noPhysics
                 || entity instanceof GiantessDummyEntity
                 || (entity instanceof Player p && BodyClimbStateRegistry.isClimbCollisionExempt(p))) {
-            return resolvedMove;
+            return new ObbCollideResult(resolvedMove, null);
         }
         Level level = entity.level();
         if (level == null) {
-            return resolvedMove;
+            return new ObbCollideResult(resolvedMove, null);
         }
 
         // 直接检索本维度活跃巨大娘 OBB 外包盒（O(活跃数量) 零区块扫描，500x 下全图实体碰撞依然近似零开销）
@@ -352,7 +369,7 @@ public final class GiantessObbCollisionManager {
         AABB queryArea = startBox.minmax(movedBox).inflate(0.5D);
         List<GiantessDummyEntity> giantesses = collectActiveGiantessesIntersecting(level, queryArea, 1.2D, null);
         if (giantesses.isEmpty()) {
-            return resolvedMove;
+            return new ObbCollideResult(resolvedMove, null);
         }
 
         double moveLen = resolvedMove.length();
@@ -365,6 +382,8 @@ public final class GiantessObbCollisionManager {
         boolean fallingFast = resolvedMove.y < -0.10D || fallingDown;
         double topQueryPadMul = fallingDown ? 0.0D : 1.0D;
         double horizMoveSq = resolvedMove.x * resolvedMove.x + resolvedMove.z * resolvedMove.z;
+        boolean supportedBelow = entity.onGround()
+                || !level.noCollision(entity, startBox.move(0.0D, -0.08D, 0.0D));
 
         AABB curBox = startBox;
         boolean anyCollision = false;
@@ -372,6 +391,9 @@ public final class GiantessObbCollisionManager {
         boolean modifiedY = false;
         boolean modifiedZ = false;
         boolean touchedStandableSurface = false;
+        double wallNormalSumX = 0.0D;
+        double wallNormalSumZ = 0.0D;
+        boolean hitHorizontalWall = false;
 
         for (int s = 0; s < subSteps; s++) {
             curBox = curBox.move(stepVec);
@@ -405,12 +427,21 @@ public final class GiantessObbCollisionManager {
                         if (onHoldingPlatform && rig.isLowerArmBox(obb)) {
                             continue;
                         }
-                        // 若实体在本次移动前就已被旋转部件（如转头/脚掌）挤入，且本帧正在朝外/朝上挣脱，则放行逃逸绝不死锁！
+                        // 若实体在本次移动前就与该 OBB 存在贴边/轻微穿透（如呼吸微晃或旋转部件/脚掌扫入），
+                        // 且本帧移动方向明确朝外或朝上挣脱，则立即放行逃逸，杜绝贴边粘滞死锁！
                         OrientedBox.SatContact startPen = obb.intersectAABB(startBox);
-                        if (startPen != null && startPen.depth() > 0.02D) {
-                            boolean escapingUp = (obb.region == OrientedBox.BodyRegion.HEAD
-                                    || obb.region == OrientedBox.BodyRegion.SHOULDER) && resolvedMove.y > 0.02D;
-                            boolean escapingOut = resolvedMove.dot(startPen.normal()) > 0.01D;
+                        if (startPen != null && startPen.depth() > 1.0E-4D) {
+                            boolean escapingUp = startPen.depth() > 0.02D
+                                    && (obb.region == OrientedBox.BodyRegion.HEAD
+                                    || obb.region == OrientedBox.BodyRegion.SHOULDER)
+                                    && resolvedMove.y > 0.02D;
+                            double outDot = resolvedMove.x * startPen.normal().x
+                                    + resolvedMove.y * startPen.normal().y
+                                    + resolvedMove.z * startPen.normal().z;
+                            double horizOutDot = resolvedMove.x * startPen.normal().x
+                                    + resolvedMove.z * startPen.normal().z;
+                            boolean escapingOut = outDot > 1.0E-4D
+                                    || (!startPen.standable() && horizOutDot > 1.0E-4D);
                             if (escapingUp || escapingOut) {
                                 continue;
                             }
@@ -452,17 +483,21 @@ public final class GiantessObbCollisionManager {
                                 touchedStandableSurface = true;
                                 curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
                                 modifiedY = true;
-                            } else if (contact.normal().y > 0.0D && resolvedMove.y < 0.0D) {
-                                // 下坠擦碰非站立陡斜壁（normal.y ∈ (0, 0.52]）时，仅沿水平方向推离，
-                                // 绝不施加伪 +Y 托举触发原版 Entity.move 的 verticalCollision/onGround 导致反复清零 vy（缓降）！
+                            } else if ((contact.normal().y > 0.0D && resolvedMove.y < 0.0D)
+                                    || (contact.normal().y < -0.05D && supportedBelow)) {
+                                // 1) 下坠擦碰非站立陡斜壁（normal.y > 0）时不施加伪 +Y 托举（防缓降）；
+                                // 2) 站在地面上蹭到臀部/裙摆/手臂下沿（normal.y < -0.05）时改用纯水平推离，
+                                //    绝不把玩家往下硬压进草地方块导致上下卡死！
                                 double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
-                                if (horizLen > 1.0E-4D) {
-                                    double pushDist = (contact.depth() / horizLen) + 1.0E-4D;
-                                    Vec3 push = new Vec3(
-                                            (contact.normal().x / horizLen) * pushDist,
-                                            0.0D,
-                                            (contact.normal().z / horizLen) * pushDist);
+                                if (horizLen > 0.12D) {
+                                    double pushDist = Math.min(contact.depth() / horizLen, contact.depth() * 2.5D) + 1.0E-4D;
+                                    double hnx = contact.normal().x / horizLen;
+                                    double hnz = contact.normal().z / horizLen;
+                                    Vec3 push = new Vec3(hnx * pushDist, 0.0D, hnz * pushDist);
                                     curBox = curBox.move(push);
+                                    wallNormalSumX += hnx;
+                                    wallNormalSumZ += hnz;
+                                    hitHorizontalWall = true;
                                     if (Math.abs(push.x) > 1.0E-9D) {
                                         modifiedX = true;
                                     }
@@ -485,6 +520,12 @@ public final class GiantessObbCollisionManager {
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                 curBox = curBox.move(push);
+                                double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+                                if (horizLen > 0.12D) {
+                                    wallNormalSumX += contact.normal().x / horizLen;
+                                    wallNormalSumZ += contact.normal().z / horizLen;
+                                    hitHorizontalWall = true;
+                                }
                                 if (Math.abs(push.x) > 1.0E-9D) {
                                     modifiedX = true;
                                 }
@@ -507,7 +548,7 @@ public final class GiantessObbCollisionManager {
         // 零碰撞时严格原样返回原引用：杜绝浮点加减误差导致原版 Entity.move 精确 != 比较误判 verticalCollision/onGround（半空缓降！），
         // 同时确保不对原版及其他模组的飞行/鞘翅/跳跃/摔伤物理产生任何副作用！
         if (!anyCollision) {
-            return resolvedMove;
+            return new ObbCollideResult(resolvedMove, null);
         }
 
         // 仅在真正被修改的轴上返回新分量，未修改的轴位级原样保留（例如擦撞垂直侧壁时绝不改变 Y 位移！）
@@ -522,7 +563,28 @@ public final class GiantessObbCollisionManager {
                 && entity instanceof Mob mob && !(mob instanceof GiantessDummyEntity)) {
             onMobHorizontalObbBlock(mob, giantesses);
         }
-        return new Vec3(finalDx, finalDy, finalDz);
+
+        // 计算斜向旋转 OBB 侧壁碰撞后的切向保留速度：
+        // 原版 Entity.move 看到 X 与 Z 同时变化时会误判为撞进 90° 墙角并将水平速度彻底清零，
+        // 这里仅消去入墙法向分量、完整保留切向滑动分量，彻底解决贴近旋转碰撞箱转视角/走开时粘死的问题！
+        Vec3 slideVel = null;
+        if (hitHorizontalWall && (modifiedX || modifiedZ)) {
+            double nLen = Math.hypot(wallNormalSumX, wallNormalSumZ);
+            if (nLen > 1.0E-4D) {
+                double nx = wallNormalSumX / nLen;
+                double nz = wallNormalSumZ / nLen;
+                Vec3 vel = entity.getDeltaMovement();
+                double intoDot = vel.x * nx + vel.z * nz;
+                if (intoDot < 0.0D) {
+                    double svx = vel.x - intoDot * nx;
+                    double svz = vel.z - intoDot * nz;
+                    slideVel = new Vec3(svx, vel.y, svz);
+                } else {
+                    slideVel = vel;
+                }
+            }
+        }
+        return new ObbCollideResult(new Vec3(finalDx, finalDy, finalDz), slideVel);
     }
 
     /**
@@ -910,11 +972,11 @@ public final class GiantessObbCollisionManager {
                 Vec3 appliedPush = null;
                 if (level.noCollision(entity, targetBox)) {
                     appliedPush = push;
-                } else if (push.y < 0.0D) {
-                    // 脚掌贴地时若 SAT 推出方向含向下分量会被地面挡死，改为纯水平推出脱困
+                } else if (push.y < 0.0D || contact.normal().y < -0.05D) {
+                    // 脚掌贴地或被臀部/裙摆/手臂下沿往地面压入被地形挡死时，改为纯水平方向安全滑出
                     double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
-                    if (horizLen > 1.0E-4D) {
-                        double hDist = (contact.depth() / horizLen) + 0.04D;
+                    if (horizLen > 0.12D) {
+                        double hDist = Math.min(contact.depth() / horizLen, contact.depth() * 2.5D) + 0.04D;
                         Vec3 hPush = new Vec3(
                                 (contact.normal().x / horizLen) * hDist,
                                 0.0D,

@@ -169,6 +169,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         this.resetMappedBones(this.resolveRigProfile(animatable), false);
         this.resetSingleBoneToInitialSnapshot("LeftEyelid");
         this.resetSingleBoneToInitialSnapshot("RightEyelid");
+        this.resetSingleBoneToInitialSnapshot("LeftEyesBase");
+        this.resetSingleBoneToInitialSnapshot("RightEyesBase");
         this.resetSingleBoneToInitialSnapshot("LeftEyebrow");
         this.resetSingleBoneToInitialSnapshot("RightEyebrow");
         this.resetSingleBoneToInitialSnapshot("LeftPupil");
@@ -221,6 +223,12 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         float invVisualScale = align.visualScale() > 0.05F ? (1.0F / align.visualScale()) : 1.0F;
         float pelvisShiftX = s.get(GiantessClientPoseSmoother.CH_PELVIS_SHIFT_X) * invVisualScale;
         float pelvisOffsetY = s.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET) * invVisualScale;
+        float pelvisShiftZ = s.get(GiantessClientPoseSmoother.CH_PELVIS_SHIFT_Z) * invVisualScale;
+        float pelvisPitchDeg = s.get(GiantessClientPoseSmoother.CH_PELVIS_PITCH);
+        float pelvisYawDeg = s.get(GiantessClientPoseSmoother.CH_PELVIS_YAW);
+        float pelvisRollDeg = s.get(GiantessClientPoseSmoother.CH_PELVIS_ROLL);
+        float torsoYawDeg = s.get(GiantessClientPoseSmoother.CH_TORSO_YAW);
+        float headExtraRollDeg = s.get(GiantessClientPoseSmoother.CH_HEAD_ROLL);
 
         // 1. 头部注视（高精度 32-bit 浮点朝向 + 满帧平滑，彻底消除原版 1.4° 旋转包量化锯齿）与低头看路平滑融合
         CoreGeoBone head = this.getSlotBone(rig, GiantessBoneSlot.HEAD);
@@ -237,7 +245,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
             float finalHeadPitch = Mth.lerp(watchW, basePitchDeg, watchPitchDeg);
             float finalHeadYaw = Mth.lerp(watchW, baseYawDeg, watchYawDeg);
-            float finalHeadRoll = -torsoRollDeg * 0.45F;
+            float finalHeadRoll = -torsoRollDeg * 0.45F + headExtraRollDeg;
 
             // 若外置模型的 head 未嵌套在 torso 下，叠加躯干俯仰与侧倾，避免俯身/坐下时头部悬空脱节
             if (!rig.isHeadParentedToTorso()) {
@@ -251,7 +259,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
         // 1.5 猫咪蜷缩睡眠态温柔闭眼；睁眼时驱动独立瞳孔/高光骨骼跟随视线目标微动
         if (animatable.areEyesClosed()) {
-            this.applyClosedEyesPose(rig);
+            this.applyClosedEyesPose(rig, modelId);
             this.eyeOffsetState.remove(animatable.getUUID());
         } else {
             this.applyEyeTrackingPose(animatable, s);
@@ -267,44 +275,50 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone rightArmUpper = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_ARM_UPPER);
 
         if (pelvis != null) {
-            addBoneTranslation(pelvis, pelvisShiftX, pelvisOffsetY);
+            addBoneTranslation(pelvis, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
+            if (pelvisPitchDeg != 0.0F || pelvisYawDeg != 0.0F || pelvisRollDeg != 0.0F) {
+                pelvis.setRotX(pelvis.getRotX() + pelvisPitchDeg * Mth.DEG_TO_RAD);
+                pelvis.setRotY(pelvis.getRotY() - pelvisYawDeg * Mth.DEG_TO_RAD);
+                pelvis.setRotZ(pelvis.getRotZ() + pelvisRollDeg * Mth.DEG_TO_RAD);
+            }
             if (torso != null && !rig.isTorsoParentedToPelvis()) {
-                addBoneTranslation(torso, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(torso, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
             if (!rig.areLegsParentedToPelvis()) {
-                addBoneTranslation(leftLegUpper, pelvisShiftX, pelvisOffsetY);
-                addBoneTranslation(rightLegUpper, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(leftLegUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
+                addBoneTranslation(rightLegUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
             if (head != null && !rig.isHeadParentedToTorso()) {
-                addBoneTranslation(head, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(head, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
             if (!rig.isLeftArmParentedToTorso()) {
-                addBoneTranslation(leftArmUpper, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(leftArmUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
             if (!rig.isRightArmParentedToTorso()) {
-                addBoneTranslation(rightArmUpper, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(rightArmUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
         } else if (root != null) {
             // 无独立 pelvis 骨但有 root 骨：由 root 整体承接重心起伏与侧移，全身协调不撕裂
-            addBoneTranslation(root, pelvisShiftX, pelvisOffsetY);
+            addBoneTranslation(root, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
         } else {
             // 既无 pelvis 也无 root（典型平级 Steve / 旧版 TLM 骨架）：同步施加到全部顶层肢体与躯干
-            addBoneTranslation(torso, pelvisShiftX, pelvisOffsetY);
+            addBoneTranslation(torso, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             if (!rig.isHeadParentedToTorso()) {
-                addBoneTranslation(head, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(head, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
             if (!rig.isLeftArmParentedToTorso()) {
-                addBoneTranslation(leftArmUpper, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(leftArmUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
             if (!rig.isRightArmParentedToTorso()) {
-                addBoneTranslation(rightArmUpper, pelvisShiftX, pelvisOffsetY);
+                addBoneTranslation(rightArmUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
             }
-            addBoneTranslation(leftLegUpper, pelvisShiftX, pelvisOffsetY);
-            addBoneTranslation(rightLegUpper, pelvisShiftX, pelvisOffsetY);
+            addBoneTranslation(leftLegUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
+            addBoneTranslation(rightLegUpper, pelvisShiftX, pelvisOffsetY, pelvisShiftZ);
         }
 
         if (torso != null) {
             torso.setRotX(torso.getRotX() + torsoPitchDeg * Mth.DEG_TO_RAD);
+            torso.setRotY(torso.getRotY() - torsoYawDeg * Mth.DEG_TO_RAD);
             torso.setRotZ(torso.getRotZ() + torsoRollDeg * Mth.DEG_TO_RAD);
         }
 
@@ -346,17 +360,23 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (leftFoot != null && leftLegLower != null && rig.isLeftFootParentedToLegLower()) {
             float lGroundW = s.get(GiantessClientPoseSmoother.CH_L_FOOT_GROUND_W);
             float lSwingPitch = s.get(GiantessClientPoseSmoother.CH_L_FOOT_SWING_PITCH);
+            float lFootYaw = s.get(GiantessClientPoseSmoother.CH_L_FOOT_YAW);
+            float lFootRoll = s.get(GiantessClientPoseSmoother.CH_L_FOOT_ROLL);
             GiantessKinematics.FootAnkleResult leftAnkle = GiantessKinematics.computeAnkleCompensation(
                     lLegX, lLegY, lLegZ, lLegLowX, lGroundW, lSwingPitch);
-            setBoneRotationDeg(leftFoot, leftAnkle.rotXDeg(), 0.0F, leftAnkle.rotZDeg(), preserveRestPose);
+            setBoneRotationDeg(leftFoot, leftAnkle.rotXDeg(), -lFootYaw, leftAnkle.rotZDeg() + lFootRoll,
+                    preserveRestPose);
         }
         CoreGeoBone rightFoot = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_FOOT);
         if (rightFoot != null && rightLegLower != null && rig.isRightFootParentedToLegLower()) {
             float rGroundW = s.get(GiantessClientPoseSmoother.CH_R_FOOT_GROUND_W);
             float rSwingPitch = s.get(GiantessClientPoseSmoother.CH_R_FOOT_SWING_PITCH);
+            float rFootYaw = s.get(GiantessClientPoseSmoother.CH_R_FOOT_YAW);
+            float rFootRoll = s.get(GiantessClientPoseSmoother.CH_R_FOOT_ROLL);
             GiantessKinematics.FootAnkleResult rightAnkle = GiantessKinematics.computeAnkleCompensation(
                     rLegX, rLegY, rLegZ, rLegLowX, rGroundW, rSwingPitch);
-            setBoneRotationDeg(rightFoot, rightAnkle.rotXDeg(), 0.0F, rightAnkle.rotZDeg(), preserveRestPose);
+            setBoneRotationDeg(rightFoot, rightAnkle.rotXDeg(), -rFootYaw, rightAnkle.rotZDeg() + rFootRoll,
+                    preserveRestPose);
         }
 
         // 3.5 分片百褶裙：满帧大腿顶起防穿模 + 轻柔空气次级微摆（始终基于 getInitialSnapshot 绝对赋值，绝不累加飞舞！）
@@ -461,6 +481,22 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (rightArmLower != null) {
             setBoneRotationDeg(rightArmLower, rArmLowX, 0.0F, 0.0F, false);
         }
+
+        // 4.2 可选手腕精细旋转（缺骨模型静默跳过）
+        CoreGeoBone leftHand = this.getSlotBone(rig, GiantessBoneSlot.LEFT_HAND);
+        if (leftHand != null) {
+            float lHandX = s.get(GiantessClientPoseSmoother.CH_L_HAND_X);
+            float lHandY = s.get(GiantessClientPoseSmoother.CH_L_HAND_Y);
+            float lHandZ = s.get(GiantessClientPoseSmoother.CH_L_HAND_Z);
+            setBoneRotationDeg(leftHand, lHandX, -lHandY, lHandZ, preserveRestPose);
+        }
+        CoreGeoBone rightHand = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_HAND);
+        if (rightHand != null) {
+            float rHandX = s.get(GiantessClientPoseSmoother.CH_R_HAND_X);
+            float rHandY = s.get(GiantessClientPoseSmoother.CH_R_HAND_Y);
+            float rHandZ = s.get(GiantessClientPoseSmoother.CH_R_HAND_Z);
+            setBoneRotationDeg(rightHand, rHandX, -rHandY, rHandZ, preserveRestPose);
+        }
     }
 
     /**
@@ -562,15 +598,16 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
      *   将其纵向压扁至闭合线并轻降眉毛，避免误前推 {@code Eyelid} 父骨导致眼球凸出；
      * - 否则回退为单片闭眼贴片逻辑（如内置秦弦的 {@code eyelids}）。
      */
-    private void applyClosedEyesPose(SkeletonRigProfile rig) {
+    private void applyClosedEyesPose(SkeletonRigProfile rig, String modelId) {
         CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
         CoreGeoBone rightEyelid = this.getAnimationProcessor().getBone("RightEyelid");
         if (leftEyelid != null || rightEyelid != null) {
+            float closedScaleY = GiantessModelCatalog.MODEL_SHALIN.equals(modelId) ? 0.0F : 0.05F;
             if (leftEyelid != null) {
-                leftEyelid.setScaleY(0.05F);
+                leftEyelid.setScaleY(closedScaleY);
             }
             if (rightEyelid != null) {
-                rightEyelid.setScaleY(0.05F);
+                rightEyelid.setScaleY(closedScaleY);
             }
             CoreGeoBone leftEyebrow = this.getAnimationProcessor().getBone("LeftEyebrow");
             if (leftEyebrow != null && leftEyebrow.getInitialSnapshot() != null) {
@@ -671,7 +708,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         }
     }
 
-    private static void addBoneTranslation(@Nullable CoreGeoBone bone, float dxPx, float dyPx) {
+    private static void addBoneTranslation(@Nullable CoreGeoBone bone, float dxPx, float dyPx, float dzPx) {
         if (bone == null) {
             return;
         }
@@ -680,6 +717,9 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         }
         if (dyPx != 0.0F) {
             bone.setPosY(bone.getPosY() + dyPx);
+        }
+        if (dzPx != 0.0F) {
+            bone.setPosZ(bone.getPosZ() + dzPx);
         }
     }
 

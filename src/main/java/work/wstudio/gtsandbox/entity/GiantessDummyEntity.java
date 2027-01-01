@@ -100,8 +100,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final String MODEL_ANIME = "anime";
     public static final String MODEL_AILEEN_COAT = "aileen_coat";
     public static final String MODEL_AILEEN_NOCOAT = "aileen_nocoat";
+    public static final String MODEL_SHALIN = "shalin";
     public static final String DEFAULT_MODEL_PRESET = MODEL_DUMMY;
-    public static final String[] MODEL_PRESETS = {MODEL_DUMMY, MODEL_ANIME, MODEL_AILEEN_COAT, MODEL_AILEEN_NOCOAT};
+    public static final String[] MODEL_PRESETS = {MODEL_DUMMY, MODEL_ANIME, MODEL_AILEEN_COAT, MODEL_AILEEN_NOCOAT, MODEL_SHALIN};
 
     // 步伐模式：日常默认 AUTO（平缓中远距自动触发 B 类轻快直立跑），A 类压迫感大步跑仅由指令触发！
     public static final int PACE_AUTO = 0;
@@ -185,6 +186,38 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private static final EntityDataAccessor<Float> DATA_TORSO_ROLL =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_PELVIS_SHIFT_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_PELVIS_SHIFT_Z =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_PELVIS_PITCH =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_PELVIS_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_PELVIS_ROLL =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_TORSO_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_HEAD_ROLL =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_FOOT_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_FOOT_ROLL =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_FOOT_YAW =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_FOOT_ROLL =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_HAND_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_HAND_Y =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_LEFT_HAND_Z =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_HAND_X =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_HAND_Y =
+            SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_RIGHT_HAND_Z =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_BALANCE_ARM_LEVEL =
             SynchedEntityData.defineId(GiantessDummyEntity.class, EntityDataSerializers.FLOAT);
@@ -291,6 +324,8 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     private final GiantessClimbController climbController = new GiantessClimbController();
     private final GiantessPostureController postureController = new GiantessPostureController();
     private final GiantessDirectedAttackController directedAttackController = new GiantessDirectedAttackController();
+    private final GiantessActionPlayer actionPlayer = new GiantessActionPlayer();
+    private final GiantessActionPlayer.LayerState actionLayerState = new GiantessActionPlayer.LayerState();
     private final GiantessObbRig obbRig = new GiantessObbRig();
     private GiantessRigProportions cachedRigProportions = GiantessRigProportions.STANDARD;
     private GiantessObbCollisionManager.OccupancyInfo lastOccupancy = GiantessObbCollisionManager.OccupancyInfo.EMPTY;
@@ -523,6 +558,22 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.entityData.define(DATA_TORSO_PITCH, 0.0F);
         this.entityData.define(DATA_TORSO_ROLL, 0.0F);
         this.entityData.define(DATA_PELVIS_SHIFT_X, 0.0F);
+        this.entityData.define(DATA_PELVIS_SHIFT_Z, 0.0F);
+        this.entityData.define(DATA_PELVIS_PITCH, 0.0F);
+        this.entityData.define(DATA_PELVIS_YAW, 0.0F);
+        this.entityData.define(DATA_PELVIS_ROLL, 0.0F);
+        this.entityData.define(DATA_TORSO_YAW, 0.0F);
+        this.entityData.define(DATA_HEAD_ROLL, 0.0F);
+        this.entityData.define(DATA_LEFT_FOOT_YAW, 0.0F);
+        this.entityData.define(DATA_LEFT_FOOT_ROLL, 0.0F);
+        this.entityData.define(DATA_RIGHT_FOOT_YAW, 0.0F);
+        this.entityData.define(DATA_RIGHT_FOOT_ROLL, 0.0F);
+        this.entityData.define(DATA_LEFT_HAND_X, 0.0F);
+        this.entityData.define(DATA_LEFT_HAND_Y, 0.0F);
+        this.entityData.define(DATA_LEFT_HAND_Z, 0.0F);
+        this.entityData.define(DATA_RIGHT_HAND_X, 0.0F);
+        this.entityData.define(DATA_RIGHT_HAND_Y, 0.0F);
+        this.entityData.define(DATA_RIGHT_HAND_Z, 0.0F);
         this.entityData.define(DATA_BALANCE_ARM_LEVEL, 0.0F);
         this.entityData.define(DATA_HEAD_WATCH_WEIGHT, 0.0F);
         this.entityData.define(DATA_HEAD_WATCH_PITCH, 0.0F);
@@ -593,6 +644,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         tag.put("RigProportions", this.cachedRigProportions.toNbt());
         tag.putInt("PaceMode", this.getPaceMode());
         tag.putInt("Posture", this.getPosture());
+        tag.put("ActionPlayer", this.actionPlayer.saveToNbt());
         if (this.ownerUuid != null) {
             tag.putUUID("OwnerUUID", this.ownerUuid);
         }
@@ -661,6 +713,9 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         }
         if (tag.contains("Posture")) {
             this.setPosture(tag.getInt("Posture"));
+        }
+        if (tag.contains("ActionPlayer", Tag.TAG_COMPOUND)) {
+            this.actionPlayer.loadFromNbt(tag.getCompound("ActionPlayer"));
         }
         if (tag.hasUUID("OwnerUUID")) {
             this.ownerUuid = tag.getUUID("OwnerUUID");
@@ -1271,6 +1326,70 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
 
     public float getPelvisShiftXPx() {
         return this.entityData.get(DATA_PELVIS_SHIFT_X);
+    }
+
+    public float getPelvisShiftZPx() {
+        return this.entityData.get(DATA_PELVIS_SHIFT_Z);
+    }
+
+    public float getPelvisPitchDeg() {
+        return this.entityData.get(DATA_PELVIS_PITCH);
+    }
+
+    public float getPelvisYawDeg() {
+        return this.entityData.get(DATA_PELVIS_YAW);
+    }
+
+    public float getPelvisRollDeg() {
+        return this.entityData.get(DATA_PELVIS_ROLL);
+    }
+
+    public float getTorsoYawDeg() {
+        return this.entityData.get(DATA_TORSO_YAW);
+    }
+
+    public float getHeadRollDeg() {
+        return this.entityData.get(DATA_HEAD_ROLL);
+    }
+
+    public float getLeftFootYawDeg() {
+        return this.entityData.get(DATA_LEFT_FOOT_YAW);
+    }
+
+    public float getLeftFootRollDeg() {
+        return this.entityData.get(DATA_LEFT_FOOT_ROLL);
+    }
+
+    public float getRightFootYawDeg() {
+        return this.entityData.get(DATA_RIGHT_FOOT_YAW);
+    }
+
+    public float getRightFootRollDeg() {
+        return this.entityData.get(DATA_RIGHT_FOOT_ROLL);
+    }
+
+    public float getLeftHandRotXDeg() {
+        return this.entityData.get(DATA_LEFT_HAND_X);
+    }
+
+    public float getLeftHandRotYDeg() {
+        return this.entityData.get(DATA_LEFT_HAND_Y);
+    }
+
+    public float getLeftHandRotZDeg() {
+        return this.entityData.get(DATA_LEFT_HAND_Z);
+    }
+
+    public float getRightHandRotXDeg() {
+        return this.entityData.get(DATA_RIGHT_HAND_X);
+    }
+
+    public float getRightHandRotYDeg() {
+        return this.entityData.get(DATA_RIGHT_HAND_Y);
+    }
+
+    public float getRightHandRotZDeg() {
+        return this.entityData.get(DATA_RIGHT_HAND_Z);
     }
 
     public float getBalanceArmLevel() {
@@ -2942,8 +3061,11 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 this.commandIdleHoldTicks--;
             }
             this.tryRestorePendingGrabServer();
-            this.tickClimbAndGaitServer();
-            this.tickGrabSystemServer();
+            if (!this.actionPlayer.isPoseStudioFrozen()) {
+                this.tickClimbAndGaitServer();
+                this.tickGrabSystemServer();
+            }
+            this.applyActionLayerServer();
             this.applyVisionLookControlServer();
             this.applyHeavyTurningInertiaServer();
             this.applyUnifiedJointInertiaServer();
@@ -2966,6 +3088,160 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         this.syncGrabbedEntityPosition();
     }
 
+    public GiantessActionPlayer getActionPlayer() {
+        return this.actionPlayer;
+    }
+
+    /**
+     * 将 Layer 1 动作播放器（{@link GiantessActionPlayer}）叠加到当前服务端目标姿态通道，并同步新增 DoF。
+     */
+    private void applyActionLayerServer() {
+        if (!this.actionPlayer.hasActiveClip() && !this.actionPlayer.isPoseStudioFrozen()) {
+            this.entityData.set(DATA_PELVIS_SHIFT_Z, 0.0F);
+            this.entityData.set(DATA_PELVIS_PITCH, 0.0F);
+            this.entityData.set(DATA_PELVIS_YAW, 0.0F);
+            this.entityData.set(DATA_PELVIS_ROLL, 0.0F);
+            this.entityData.set(DATA_TORSO_YAW, 0.0F);
+            this.entityData.set(DATA_HEAD_ROLL, 0.0F);
+            this.entityData.set(DATA_LEFT_FOOT_YAW, 0.0F);
+            this.entityData.set(DATA_LEFT_FOOT_ROLL, 0.0F);
+            this.entityData.set(DATA_RIGHT_FOOT_YAW, 0.0F);
+            this.entityData.set(DATA_RIGHT_FOOT_ROLL, 0.0F);
+            this.entityData.set(DATA_LEFT_HAND_X, 0.0F);
+            this.entityData.set(DATA_LEFT_HAND_Y, 0.0F);
+            this.entityData.set(DATA_LEFT_HAND_Z, 0.0F);
+            this.entityData.set(DATA_RIGHT_HAND_X, 0.0F);
+            this.entityData.set(DATA_RIGHT_HAND_Y, 0.0F);
+            this.entityData.set(DATA_RIGHT_HAND_Z, 0.0F);
+            return;
+        }
+
+        // 1. 采集 Layer 0 现有期望姿态
+        GiantessActionPlayer.LayerState s = this.actionLayerState;
+        s.pelvisOffsetY = this.getPelvisOffsetPx();
+        s.pelvisShiftX = this.getPelvisShiftXPx();
+        s.pelvisShiftZ = 0.0F;
+        s.pelvisPitch = 0.0F;
+        s.pelvisYaw = 0.0F;
+        s.pelvisRoll = 0.0F;
+        s.torsoPitch = this.desiredTorsoPitch;
+        s.torsoYaw = 0.0F;
+        s.torsoRoll = this.desiredTorsoRoll;
+        s.headRelYaw = Float.isNaN(this.getSyncedHeadYawDeg()) || Float.isNaN(this.getSyncedBodyYawDeg())
+                ? 0.0F
+                : Mth.wrapDegrees(this.getSyncedHeadYawDeg() - this.getSyncedBodyYawDeg());
+        s.headPitch = Float.isNaN(this.getSyncedHeadPitchDeg()) ? this.getXRot() : this.getSyncedHeadPitchDeg();
+        s.headRoll = 0.0F;
+
+        s.leftLegUpX = this.desiredLeftLegUpX;
+        s.leftLegUpY = this.desiredLeftLegUpY;
+        s.leftLegUpZ = this.desiredLeftLegUpZ;
+        s.leftLegLowX = this.desiredLeftLegLowX;
+        s.rightLegUpX = this.desiredRightLegUpX;
+        s.rightLegUpY = this.desiredRightLegUpY;
+        s.rightLegUpZ = this.desiredRightLegUpZ;
+        s.rightLegLowX = this.desiredRightLegLowX;
+
+        s.leftArmUpX = Mth.lerp(this.desiredLeftArmIkWeight, this.desiredLeftArmWalkX, this.desiredLeftArmIkX);
+        s.leftArmUpY = Mth.lerp(this.desiredLeftArmIkWeight, 0.0F, this.desiredLeftArmIkY);
+        s.leftArmUpZ = Mth.lerp(this.desiredLeftArmIkWeight, this.desiredLeftArmWalkZ, 0.0F);
+        s.leftArmLowX = Mth.lerp(this.desiredLeftArmIkWeight, this.desiredLeftArmWalkLowX, this.desiredLeftArmIkLowX);
+        s.rightArmUpX = Mth.lerp(this.desiredRightArmIkWeight, this.desiredRightArmWalkX, this.desiredRightArmIkX);
+        s.rightArmUpY = Mth.lerp(this.desiredRightArmIkWeight, 0.0F, this.desiredRightArmIkY);
+        s.rightArmUpZ = Mth.lerp(this.desiredRightArmIkWeight, this.desiredRightArmWalkZ, 0.0F);
+        s.rightArmLowX = Mth.lerp(this.desiredRightArmIkWeight, this.desiredRightArmWalkLowX, this.desiredRightArmIkLowX);
+
+        s.leftFootYaw = 0.0F;
+        s.leftFootRoll = 0.0F;
+        s.rightFootYaw = 0.0F;
+        s.rightFootRoll = 0.0F;
+        s.leftHandX = 0.0F;
+        s.leftHandY = 0.0F;
+        s.leftHandZ = 0.0F;
+        s.rightHandX = 0.0F;
+        s.rightHandY = 0.0F;
+        s.rightHandZ = 0.0F;
+
+        // 2. 执行 Layer 1 混合与 Layer 2 解剖限位
+        this.actionPlayer.tickAndApply(s);
+
+        // 3. 回写核心期望值（继续走统一二阶弹簧惯性）
+        this.entityData.set(DATA_PELVIS_OFFSET_PX, s.pelvisOffsetY);
+        this.entityData.set(DATA_PELVIS_SHIFT_X, s.pelvisShiftX);
+        this.entityData.set(DATA_PELVIS_SHIFT_Z, s.pelvisShiftZ);
+        this.entityData.set(DATA_PELVIS_PITCH, s.pelvisPitch);
+        this.entityData.set(DATA_PELVIS_YAW, s.pelvisYaw);
+        this.entityData.set(DATA_PELVIS_ROLL, s.pelvisRoll);
+
+        this.desiredTorsoPitch = s.torsoPitch;
+        this.entityData.set(DATA_TORSO_YAW, s.torsoYaw);
+        this.desiredTorsoRoll = s.torsoRoll;
+        this.entityData.set(DATA_HEAD_ROLL, s.headRoll);
+
+        this.desiredLeftLegUpX = s.leftLegUpX;
+        this.desiredLeftLegUpY = s.leftLegUpY;
+        this.desiredLeftLegUpZ = s.leftLegUpZ;
+        this.desiredLeftLegLowX = s.leftLegLowX;
+        this.desiredRightLegUpX = s.rightLegUpX;
+        this.desiredRightLegUpY = s.rightLegUpY;
+        this.desiredRightLegUpZ = s.rightLegUpZ;
+        this.desiredRightLegLowX = s.rightLegLowX;
+
+        this.desiredLeftArmWalkX = s.leftArmUpX;
+        this.desiredLeftArmIkX = s.leftArmUpX;
+        this.desiredLeftArmIkY = s.leftArmUpY;
+        this.desiredLeftArmWalkZ = s.leftArmUpZ;
+        this.desiredLeftArmWalkLowX = s.leftArmLowX;
+        this.desiredLeftArmIkLowX = s.leftArmLowX;
+
+        this.desiredRightArmWalkX = s.rightArmUpX;
+        this.desiredRightArmIkX = s.rightArmUpX;
+        this.desiredRightArmIkY = s.rightArmUpY;
+        this.desiredRightArmWalkZ = s.rightArmUpZ;
+        this.desiredRightArmWalkLowX = s.rightArmLowX;
+        this.desiredRightArmIkLowX = s.rightArmLowX;
+
+        this.entityData.set(DATA_LEFT_FOOT_YAW, s.leftFootYaw);
+        this.entityData.set(DATA_LEFT_FOOT_ROLL, s.leftFootRoll);
+        this.entityData.set(DATA_RIGHT_FOOT_YAW, s.rightFootYaw);
+        this.entityData.set(DATA_RIGHT_FOOT_ROLL, s.rightFootRoll);
+
+        this.entityData.set(DATA_LEFT_HAND_X, s.leftHandX);
+        this.entityData.set(DATA_LEFT_HAND_Y, s.leftHandY);
+        this.entityData.set(DATA_LEFT_HAND_Z, s.leftHandZ);
+        this.entityData.set(DATA_RIGHT_HAND_X, s.rightHandX);
+        this.entityData.set(DATA_RIGHT_HAND_Y, s.rightHandY);
+        this.entityData.set(DATA_RIGHT_HAND_Z, s.rightHandZ);
+
+        // 4. 若请求立即定格（snap），同步弹簧初值避免拖尾
+        if (this.actionPlayer.consumePendingSnap()) {
+            this.jTorsoPitch.snap(this.desiredTorsoPitch);
+            this.jTorsoRoll.snap(this.desiredTorsoRoll);
+            this.jLeftLegUpX.snap(this.desiredLeftLegUpX);
+            this.jLeftLegUpY.snap(this.desiredLeftLegUpY);
+            this.jLeftLegUpZ.snap(this.desiredLeftLegUpZ);
+            this.jLeftLegLowX.snap(this.desiredLeftLegLowX);
+            this.jRightLegUpX.snap(this.desiredRightLegUpX);
+            this.jRightLegUpY.snap(this.desiredRightLegUpY);
+            this.jRightLegUpZ.snap(this.desiredRightLegUpZ);
+            this.jRightLegLowX.snap(this.desiredRightLegLowX);
+            this.jLeftArmUpX.snap(s.leftArmUpX);
+            this.jLeftArmUpY.snap(s.leftArmUpY);
+            this.jLeftArmUpZ.snap(s.leftArmUpZ);
+            this.jLeftArmLowX.snap(s.leftArmLowX);
+            this.jRightArmUpX.snap(s.rightArmUpX);
+            this.jRightArmUpY.snap(s.rightArmUpY);
+            this.jRightArmUpZ.snap(s.rightArmUpZ);
+            this.jRightArmLowX.snap(s.rightArmLowX);
+        }
+        if (this.actionPlayer.isSuppressingLookAt()) {
+            float bodyYaw = Float.isNaN(this.getSyncedBodyYawDeg()) ? this.yBodyRot : this.getSyncedBodyYawDeg();
+            this.entityData.set(DATA_HEAD_YAW, bodyYaw + s.headRelYaw);
+            this.entityData.set(DATA_HEAD_PITCH, s.headPitch);
+            this.entityData.set(DATA_HEAD_WATCH_WEIGHT, 0.0F);
+        }
+    }
+
     /**
      * 真实视觉系统接管主动转头注视（替代旧全图雷达锁人）：
      * - 看见脚下风险目标、主人、余光移动实体、丢失主人张望或视野内兴趣方块时自然平滑转头；
@@ -2979,6 +3255,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
                 || this.getClimbState() != CLIMB_NONE
                 || this.isDirectedAttackActive()
                 || this.getPosture() == POSTURE_CURL_SLEEP
+                || this.actionPlayer.isSuppressingLookAt()
                 || this.isHeadLookSuppressed()) {
             return;
         }

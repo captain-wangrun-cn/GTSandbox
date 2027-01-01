@@ -49,6 +49,8 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
 
     private static final ResourceLocation AILEEN_ANIMATION_RES =
             ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_aileen.animation.json");
+    private static final ResourceLocation SHALIN_ANIMATION_RES =
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_shalin.animation.json");
     private static final String DEFAULT_IDLE_ANIM_NAME = "animation.giantess_dummy.idle";
 
     private record BuiltinModelSpec(
@@ -82,6 +84,13 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
                     ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_aileen_nocoat.png"),
                     AILEEN_ANIMATION_RES,
                     buildAileenOverrides(false)
+            ),
+            new BuiltinModelSpec(
+                    GiantessModelCatalog.MODEL_SHALIN,
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_shalin.geo.json"),
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_shalin.png"),
+                    SHALIN_ANIMATION_RES,
+                    buildShalinOverrides()
             )
     );
 
@@ -107,6 +116,26 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
             map.put(GiantessBoneSlot.SKIRT_RIGHT, "CoatSkirtRight");
         }
         return Collections.unmodifiableMap(map);
+    }
+
+    private static Map<GiantessBoneSlot, String> buildShalinOverrides() {
+        EnumMap<GiantessBoneSlot, String> map = new EnumMap<>(GiantessBoneSlot.class);
+        map.put(GiantessBoneSlot.HAIR_BACK, "HairBack");
+        map.put(GiantessBoneSlot.HAIR_SIDE_LEFT, "HairSideLeft");
+        map.put(GiantessBoneSlot.HAIR_SIDE_RIGHT, "HairSideRight");
+        map.put(GiantessBoneSlot.HAIR_BANGS, "HairBangs");
+        return Collections.unmodifiableMap(map);
+    }
+
+    @Nullable
+    private static BuiltinModelSpec findSpec(@Nullable String modelId) {
+        String normalized = GiantessModelCatalog.normalizeModelId(modelId);
+        for (BuiltinModelSpec spec : SPECS) {
+            if (spec.modelId().equals(normalized)) {
+                return spec;
+            }
+        }
+        return null;
     }
 
     /**
@@ -238,9 +267,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
 
     @Override
     public boolean supports(String modelId) {
-        String normalized = GiantessModelCatalog.normalizeModelId(modelId);
-        return GiantessModelCatalog.MODEL_AILEEN_COAT.equals(normalized)
-                || GiantessModelCatalog.MODEL_AILEEN_NOCOAT.equals(normalized);
+        return findSpec(modelId) != null;
     }
 
     @Override
@@ -249,9 +276,8 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
         if (loaded != null) {
             return loaded.spec().modelResource();
         }
-        return GiantessModelCatalog.MODEL_AILEEN_NOCOAT.equals(GiantessModelCatalog.normalizeModelId(modelId))
-                ? SPECS.get(1).modelResource()
-                : SPECS.get(0).modelResource();
+        BuiltinModelSpec spec = findSpec(modelId);
+        return spec != null ? spec.modelResource() : SPECS.get(0).modelResource();
     }
 
     @Override
@@ -260,14 +286,18 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
         if (loaded != null) {
             return loaded.spec().textureResource();
         }
-        return GiantessModelCatalog.MODEL_AILEEN_NOCOAT.equals(GiantessModelCatalog.normalizeModelId(modelId))
-                ? SPECS.get(1).textureResource()
-                : SPECS.get(0).textureResource();
+        BuiltinModelSpec spec = findSpec(modelId);
+        return spec != null ? spec.textureResource() : SPECS.get(0).textureResource();
     }
 
     @Override
     public ResourceLocation getAnimationResource(GiantessDummyEntity animatable, String modelId) {
-        return AILEEN_ANIMATION_RES;
+        LoadedBuiltinModel loaded = this.getLoaded(modelId);
+        if (loaded != null) {
+            return loaded.spec().animationResource();
+        }
+        BuiltinModelSpec spec = findSpec(modelId);
+        return spec != null ? spec.animationResource() : AILEEN_ANIMATION_RES;
     }
 
     @Override

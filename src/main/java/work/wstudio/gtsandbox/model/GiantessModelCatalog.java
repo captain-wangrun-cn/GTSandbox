@@ -23,6 +23,7 @@ public final class GiantessModelCatalog {
     public static final String MODEL_ANIME = "anime";
     public static final String MODEL_AILEEN_COAT = "aileen_coat";
     public static final String MODEL_AILEEN_NOCOAT = "aileen_nocoat";
+    public static final String MODEL_SHALIN = "shalin";
     public static final String DEFAULT_MODEL_ID = MODEL_DUMMY;
     public static final String EXTERNAL_PREFIX = "ext:";
     public static final int MAX_MODEL_ID_LENGTH = 96;
@@ -83,6 +84,20 @@ public final class GiantessModelCatalog {
             "内置 16/16 双段 IK + 脚踝贴地 + 发丝/飘带物理"
     );
 
+    public static final GiantessModelDescriptor BUILTIN_SHALIN = new GiantessModelDescriptor(
+            MODEL_SHALIN,
+            "沙林（素体测试）",
+            "GTSandbox",
+            "All Rights Reserved",
+            "看板娘沙林第一阶段 YSM 风格素体测试版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
+            false,
+            true,
+            GiantessModelDescriptor.HorizonPalette.SHALIN_DEFAULT,
+            ModelAlignmentMetrics.IDENTITY,
+            GiantessRigProportions.STANDARD,
+            "内置 16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画"
+    );
+
     private static final Map<String, GiantessModelDescriptor> BUILTIN_DEFAULTS = createDefaultBuiltinMap();
     private static volatile Map<String, GiantessModelDescriptor> builtinOverrides = new LinkedHashMap<>(BUILTIN_DEFAULTS);
     private static volatile List<GiantessModelDescriptor> externalCache = List.of();
@@ -98,6 +113,7 @@ public final class GiantessModelCatalog {
         map.put(MODEL_ANIME, BUILTIN_ANIME);
         map.put(MODEL_AILEEN_COAT, BUILTIN_AILEEN_COAT);
         map.put(MODEL_AILEEN_NOCOAT, BUILTIN_AILEEN_NOCOAT);
+        map.put(MODEL_SHALIN, BUILTIN_SHALIN);
         return Collections.unmodifiableMap(map);
     }
 

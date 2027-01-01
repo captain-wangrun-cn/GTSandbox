@@ -18,9 +18,13 @@ public final class BodyClimbStateRegistry {
             boolean climbing,
             float phase,
             float surfaceYawDeg,
+            float surfacePitchDeg,
+            float moveIntensity,
+            float lateralRatio,
             long lastUpdateMs
     ) {
-        public static final ClimbVisualState IDLE = new ClimbVisualState(false, 0.0F, 0.0F, 0L);
+        public static final ClimbVisualState IDLE = new ClimbVisualState(
+                false, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0L);
     }
 
     private static final Map<UUID, ClimbVisualState> CLIENT_STATES = new ConcurrentHashMap<>();
@@ -33,10 +37,29 @@ public final class BodyClimbStateRegistry {
     }
 
     public static void setClientState(UUID playerUuid, boolean climbing, float phase, float surfaceYawDeg) {
+        setClientState(playerUuid, climbing, phase, surfaceYawDeg, 0.0F, 0.0F, 0.0F);
+    }
+
+    public static void setClientState(
+            UUID playerUuid,
+            boolean climbing,
+            float phase,
+            float surfaceYawDeg,
+            float surfacePitchDeg,
+            float moveIntensity,
+            float lateralRatio
+    ) {
         if (!climbing) {
             CLIENT_STATES.remove(playerUuid);
         } else {
-            CLIENT_STATES.put(playerUuid, new ClimbVisualState(true, phase, surfaceYawDeg, System.currentTimeMillis()));
+            CLIENT_STATES.put(playerUuid, new ClimbVisualState(
+                    true,
+                    phase,
+                    surfaceYawDeg,
+                    surfacePitchDeg,
+                    moveIntensity,
+                    lateralRatio,
+                    System.currentTimeMillis()));
         }
     }
 

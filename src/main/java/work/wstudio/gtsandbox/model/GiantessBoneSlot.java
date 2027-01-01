@@ -7,6 +7,7 @@ import java.util.Locale;
 /**
  * 巨大娘标准骨骼槽位枚举：
  * - 前 14 项为核心躯体 / 2-Bone IK / 12 块 3D OBB 驱动槽位；
+ * - 中间 4 项为可选脚掌与手腕精细自由度槽位；
  * - 后 11 项为可选二次元发丝 / 百褶裙 / 眨眼次级物理槽位。
  */
 public enum GiantessBoneSlot {
@@ -27,9 +28,11 @@ public enum GiantessBoneSlot {
     RIGHT_LEG_UPPER("right_leg_upper", "右大腿", true),
     RIGHT_LEG_LOWER("right_leg_lower", "右小腿", true),
 
-    // ==================== 可选脚掌接地补偿槽位（2，兼容外置带脚骨精模与未来内置模型） ====================
+    // ==================== 可选脚掌与手腕槽位（4，兼容外置精模与未来内置模型） ====================
     LEFT_FOOT("left_foot", "左脚掌", false),
     RIGHT_FOOT("right_foot", "右脚掌", false),
+    LEFT_HAND("left_hand", "左手腕", false),
+    RIGHT_HAND("right_hand", "右手腕", false),
 
     // ==================== 可选次级物理槽位（11） ====================
     EYELIDS("eyelids", "眼睑", false),

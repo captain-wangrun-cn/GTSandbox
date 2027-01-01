@@ -65,6 +65,10 @@ public final class GiantessBodyClimbManager {
     private static float climbPhase = 0.0F;
     private static float lastSoundPhase = 0.0F;
     private static float climbSurfaceYaw = 0.0F;
+    private static float climbSurfacePitch = 0.0F;
+    private static float climbMoveIntensity = 0.0F;
+    private static float climbLateralRatio = 0.0F;
+    private static Vec3 smoothedNormal = new Vec3(0.0D, 0.0D, -1.0D);
     private static boolean prevShiftDown = false;
     private static boolean prevJumpDown = false;
     private static long lastJumpTapMs = 0L;
@@ -89,6 +93,10 @@ public final class GiantessBodyClimbManager {
         climbedPartId = null;
         relatchCooldown = 0;
         lostSurfaceTicks = 0;
+        climbSurfacePitch = 0.0F;
+        climbMoveIntensity = 0.0F;
+        climbLateralRatio = 0.0F;
+        smoothedNormal = new Vec3(0.0D, 0.0D, -1.0D);
         prevShiftDown = false;
         prevJumpDown = false;
         lastJumpTapMs = 0L;
@@ -350,7 +358,11 @@ public final class GiantessBodyClimbManager {
         lostSurfaceTicks = 0;
         climbPhase = 0.0F;
         lastSoundPhase = 0.0F;
+        smoothedNormal = hit.contact().normal().normalize();
         climbSurfaceYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
+        climbSurfacePitch = computeSurfacePitchDeg(smoothedNormal);
+        climbMoveIntensity = 0.0F;
+        climbLateralRatio = 0.0F;
         syncTickCounter = 0;
 
         player.setDeltaMovement(Vec3.ZERO);
@@ -437,7 +449,15 @@ public final class GiantessBodyClimbManager {
         }
         lostSurfaceTicks = 0;
 
-        Vec3 wallNormal = hit.contact().normal();
+        // 将邻近多块 OBB 表面法线做距离加权混合与帧间球面平滑，使绕腿/翻腰/爬胸时顺着曲面弧度连续过渡
+        Vec3 blendedNormal = sampleBlendedSurfaceNormal(chestPos, giantess, hit);
+        Vec3 nextNormal = smoothedNormal.lerp(blendedNormal, 0.38D);
+        if (nextNormal.lengthSqr() > 1.0E-5D) {
+            smoothedNormal = nextNormal.normalize();
+        } else {
+            smoothedNormal = blendedNormal;
+        }
+        Vec3 wallNormal = smoothedNormal;
         Vec3 horizNormal = new Vec3(wallNormal.x, 0.0D, wallNormal.z);
         Vec3 intoWall;
         if (horizNormal.lengthSqr() < 0.04D) {
@@ -447,8 +467,11 @@ public final class GiantessBodyClimbManager {
         } else {
             horizNormal = horizNormal.normalize();
             intoWall = horizNormal.scale(-1.0D);
-            climbSurfaceYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
+            float targetYaw = (float) (Mth.atan2(intoWall.z, intoWall.x) * Mth.RAD_TO_DEG) - 90.0F;
+            climbSurfaceYaw = approachAngleDeg(climbSurfaceYaw, targetYaw, 26.0F);
         }
+        float targetPitch = computeSurfacePitchDeg(wallNormal);
+        climbSurfacePitch = Mth.lerp(0.32F, climbSurfacePitch, targetPitch);
 
         // 3. 解析玩家攀爬输入（松开方向键自动稳稳停驻；打开 GUI / 聊天框时暂停响应）
         boolean screenOpen = mc.screen != null;
@@ -611,11 +634,18 @@ public final class GiantessBodyClimbManager {
         player.fallDistance = 0.0F;
         player.setOnGround(false);
 
-        // 7. 推进攀爬动画相位与柔和脚步/衣物摩擦音效
+        // 7. 推进攀爬动画相位、平滑运动强度与横移占比，并柔和对齐玩家躯干朝向（不锁定相机视角）
         double movedDist = Math.hypot(verticalMove, lateralMove);
+        float targetIntensity = (float) Mth.clamp(movedDist / 0.175D, 0.0D, 1.0D);
+        climbMoveIntensity = Mth.lerp(targetIntensity > climbMoveIntensity ? 0.42F : 0.24F,
+                climbMoveIntensity, targetIntensity);
         if (movedDist > 0.01D) {
-            climbPhase += (float) (movedDist * 3.8D);
-            if (climbPhase - lastSoundPhase >= Mth.PI) {
+            float targetLat = (float) Mth.clamp(lateralMove / movedDist, -1.0D, 1.0D);
+            climbLateralRatio = Mth.lerp(0.35F, climbLateralRatio, targetLat);
+            // 下爬时相位小幅反转，动作更贴合重力发力方向
+            double phaseDir = (verticalMove < -0.02D && Math.abs(lateralMove) < Math.abs(verticalMove)) ? -0.85D : 1.0D;
+            climbPhase += (float) (movedDist * 3.6D * phaseDir);
+            if (Math.abs(climbPhase - lastSoundPhase) >= Mth.PI) {
                 lastSoundPhase = climbPhase;
                 boolean softCloth = GiantessModelCatalog.isSoftClothStyle(giantess.getModelPreset());
                 GiantessSoundResolver.playForPlayer(
@@ -625,11 +655,18 @@ public final class GiantessBodyClimbManager {
                         softCloth ? SoundEvents.WOOL_STEP : SoundEvents.LADDER_STEP,
                         0.42F, 0.92F + player.getRandom().nextFloat() * 0.18F);
             }
+        } else {
+            climbLateralRatio = Mth.lerp(0.22F, climbLateralRatio, 0.0F);
         }
 
-        BodyClimbStateRegistry.setClientState(player.getUUID(), true, climbPhase, climbSurfaceYaw);
+        // 仅平滑对齐躯干朝向（yBodyRot）面向壁面，保持玩家头部/相机视角完全自由环顾
+        player.yBodyRot = approachAngleDeg(player.yBodyRot, climbSurfaceYaw, 28.0F);
+
+        BodyClimbStateRegistry.setClientState(
+                player.getUUID(), true, climbPhase, climbSurfaceYaw,
+                climbSurfacePitch, climbMoveIntensity, climbLateralRatio);
         syncTickCounter++;
-        if (syncTickCounter >= 4) {
+        if (syncTickCounter >= 3) {
             syncTickCounter = 0;
             syncClimbState(player, true);
         }
@@ -845,6 +882,62 @@ public final class GiantessBodyClimbManager {
         return best;
     }
 
+    /**
+     * 对玩家胸口附近的临近 OBB 表面法线执行反距离加权混合，形成连续曲面法线，
+     * 消除多块 OBB 接缝与腿/腰棱角处的法线突变。
+     */
+    private static Vec3 sampleBlendedSurfaceNormal(Vec3 chestPos, GiantessDummyEntity giantess, BestObbHit primaryHit) {
+        Vec3 primaryNormal = primaryHit.contact().normal();
+        GiantessObbRig rig = giantess.getObbRig();
+        if (!rig.isInitialized()) {
+            return primaryNormal;
+        }
+        double baseDist = primaryHit.contact().distance();
+        double blendRadius = baseDist + 0.48D;
+        double sumX = primaryNormal.x * 2.2D;
+        double sumY = primaryNormal.y * 2.2D;
+        double sumZ = primaryNormal.z * 2.2D;
+
+        for (OrientedBox obb : rig.getCurrentBoxes()) {
+            if (obb.partId.equals(primaryHit.box().partId)) {
+                continue;
+            }
+            OrientedBox.SurfaceContact c = obb.queryClosestSurface(chestPos, blendRadius);
+            if (c == null) {
+                continue;
+            }
+            // 排除与主法线反向的背面/天花板，避免在薄片双面间互相抵消
+            if (c.normal().dot(primaryNormal) < 0.15D) {
+                continue;
+            }
+            double deltaDist = Math.max(0.0D, c.distance() - baseDist);
+            double weight = 1.0D / Math.pow(0.18D + deltaDist * 2.2D, 2.0D);
+            sumX += c.normal().x * weight;
+            sumY += c.normal().y * weight;
+            sumZ += c.normal().z * weight;
+        }
+
+        Vec3 blended = new Vec3(sumX, sumY, sumZ);
+        return blended.lengthSqr() > 1.0E-5D ? blended.normalize() : primaryNormal;
+    }
+
+    /**
+     * 将表面外法线转换为贴面坡度角（度）：0° 为垂直墙，正值为前倾斜面，负值为倒挂挑檐。
+     */
+    private static float computeSurfacePitchDeg(Vec3 normal) {
+        double horizLen = Math.hypot(normal.x, normal.z);
+        float pitchDeg = (float) (Mth.atan2(normal.y, Math.max(0.08D, horizLen)) * Mth.RAD_TO_DEG);
+        return Mth.clamp(pitchDeg, -38.0F, 62.0F);
+    }
+
+    /**
+     * 角度安全平滑插值（自动处理 ±180° 跨越，单步限幅避免急甩）。
+     */
+    private static float approachAngleDeg(float current, float target, float maxStepDeg) {
+        float delta = Mth.wrapDegrees(target - current);
+        return current + Mth.clamp(delta, -maxStepDeg, maxStepDeg);
+    }
+
     private static void stopClimbing(LocalPlayer player, int cooldownTicks) {
         clearLocalClimbState(player, cooldownTicks);
         syncClimbState(player, false);
@@ -853,9 +946,9 @@ public final class GiantessBodyClimbManager {
     private static void stopClimbingAndSyncMantle(LocalPlayer player, int cooldownTicks,
                                                   double mantleX, double mantleY, double mantleZ) {
         clearLocalClimbState(player, cooldownTicks);
-        BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F);
+        BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
         ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SBodyClimbStatePacket(
-                false, 0.0F, 0.0F, true, mantleX, mantleY, mantleZ));
+                false, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, true, mantleX, mantleY, mantleZ));
     }
 
     private static void clearLocalClimbState(LocalPlayer player, int cooldownTicks) {
@@ -864,13 +957,21 @@ public final class GiantessBodyClimbManager {
         climbedPartId = null;
         relatchCooldown = cooldownTicks;
         lostSurfaceTicks = 0;
+        climbSurfacePitch = 0.0F;
+        climbMoveIntensity = 0.0F;
+        climbLateralRatio = 0.0F;
+        smoothedNormal = new Vec3(0.0D, 0.0D, -1.0D);
         prevShiftDown = false;
         resetJumpTapState(player);
-        BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F);
+        BodyClimbStateRegistry.setClientState(player.getUUID(), false, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F);
     }
 
     private static void syncClimbState(LocalPlayer player, boolean active) {
-        BodyClimbStateRegistry.setClientState(player.getUUID(), active, climbPhase, climbSurfaceYaw);
-        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SBodyClimbStatePacket(active, climbPhase, climbSurfaceYaw));
+        BodyClimbStateRegistry.setClientState(
+                player.getUUID(), active, climbPhase, climbSurfaceYaw,
+                climbSurfacePitch, climbMoveIntensity, climbLateralRatio);
+        ModNetwork.CHANNEL.sendToServer(new ModNetwork.C2SBodyClimbStatePacket(
+                active, climbPhase, climbSurfaceYaw,
+                climbSurfacePitch, climbMoveIntensity, climbLateralRatio));
     }
 }

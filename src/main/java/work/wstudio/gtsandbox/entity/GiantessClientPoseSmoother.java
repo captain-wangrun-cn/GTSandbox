@@ -53,7 +53,27 @@ public final class GiantessClientPoseSmoother {
     public static final int CH_L_FOOT_SWING_PITCH = 27;
     public static final int CH_R_FOOT_SWING_PITCH = 28;
 
-    private static final int CHANNEL_COUNT = 29;
+    // ==================== Block 1 新增完整人体扭转 DoF 通道（14） ====================
+    public static final int CH_PELVIS_SHIFT_Z = 29;
+    public static final int CH_PELVIS_PITCH = 30;
+    public static final int CH_PELVIS_YAW = 31;
+    public static final int CH_PELVIS_ROLL = 32;
+    public static final int CH_TORSO_YAW = 33;
+    public static final int CH_HEAD_ROLL = 34;
+
+    public static final int CH_L_FOOT_YAW = 35;
+    public static final int CH_L_FOOT_ROLL = 36;
+    public static final int CH_R_FOOT_YAW = 37;
+    public static final int CH_R_FOOT_ROLL = 38;
+
+    public static final int CH_L_HAND_X = 39;
+    public static final int CH_L_HAND_Y = 40;
+    public static final int CH_L_HAND_Z = 41;
+    public static final int CH_R_HAND_X = 42;
+    public static final int CH_R_HAND_Y = 43;
+    public static final int CH_R_HAND_Z = 44;
+
+    private static final int CHANNEL_COUNT = 45;
 
     /**
      * 主骨骼临界阻尼自然频率（rad/s）：
@@ -237,6 +257,25 @@ public final class GiantessClientPoseSmoother {
         out[CH_R_FOOT_GROUND_W] = e.getRightFootGroundWeight();
         out[CH_L_FOOT_SWING_PITCH] = e.getLeftFootSwingPitchDeg();
         out[CH_R_FOOT_SWING_PITCH] = e.getRightFootSwingPitchDeg();
+
+        out[CH_PELVIS_SHIFT_Z] = e.getPelvisShiftZPx();
+        out[CH_PELVIS_PITCH] = e.getPelvisPitchDeg();
+        out[CH_PELVIS_YAW] = e.getPelvisYawDeg();
+        out[CH_PELVIS_ROLL] = e.getPelvisRollDeg();
+        out[CH_TORSO_YAW] = e.getTorsoYawDeg();
+        out[CH_HEAD_ROLL] = e.getHeadRollDeg();
+
+        out[CH_L_FOOT_YAW] = e.getLeftFootYawDeg();
+        out[CH_L_FOOT_ROLL] = e.getLeftFootRollDeg();
+        out[CH_R_FOOT_YAW] = e.getRightFootYawDeg();
+        out[CH_R_FOOT_ROLL] = e.getRightFootRollDeg();
+
+        out[CH_L_HAND_X] = e.getLeftHandRotXDeg();
+        out[CH_L_HAND_Y] = e.getLeftHandRotYDeg();
+        out[CH_L_HAND_Z] = e.getLeftHandRotZDeg();
+        out[CH_R_HAND_X] = e.getRightHandRotXDeg();
+        out[CH_R_HAND_Y] = e.getRightHandRotYDeg();
+        out[CH_R_HAND_Z] = e.getRightHandRotZDeg();
     }
 
     // ==================== 模型画廊演示动画预设（纯客户端预览实体驱动） ====================
@@ -436,7 +475,7 @@ public final class GiantessClientPoseSmoother {
     }
 
     private static float resolveChannelOmega(int channel, boolean leftLegStance, boolean rightLegStance) {
-        if (channel == CH_PELVIS_OFFSET || channel == CH_PELVIS_SHIFT_X) {
+        if (channel == CH_PELVIS_OFFSET || channel == CH_PELVIS_SHIFT_X || channel == CH_PELVIS_SHIFT_Z) {
             return STANCE_OMEGA;
         }
         if (leftLegStance && channel >= CH_L_LEG_UP_X && channel <= CH_L_LEG_LOW_X) {

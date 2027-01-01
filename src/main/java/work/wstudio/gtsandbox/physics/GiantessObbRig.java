@@ -129,9 +129,14 @@ public final class GiantessObbRig {
         GiantessRigProportions p = entity.getRigProportions();
         double pelvisPx = entity.getPelvisOffsetPx();
         double shiftX = entity.getPelvisShiftXPx();
+        double shiftZ = entity.getPelvisShiftZPx();
         double pelvisPivotY = p.torsoPivotY() + pelvisPx;
-        float torsoPitch = entity.getTorsoPitchDeg();
-        float torsoRoll = entity.getTorsoRollDeg();
+        float pelvisPitch = entity.getPelvisPitchDeg();
+        float pelvisYaw = entity.getPelvisYawDeg();
+        float pelvisRoll = entity.getPelvisRollDeg();
+        float torsoPitch = entity.getTorsoPitchDeg() + pelvisPitch;
+        float torsoYaw = entity.getTorsoYawDeg() + pelvisYaw;
+        float torsoRoll = entity.getTorsoRollDeg() + pelvisRoll;
 
         // 计算头部真实渲染俯仰与相对偏航（与 GiantessDummyModel 100% 同步！）
         float syncedHeadYaw = entity.getSyncedHeadYawDeg();
@@ -147,17 +152,24 @@ public final class GiantessObbRig {
         float watchYaw = entity.getHeadWatchYawDeg();
         float finalHeadPitch = Mth.lerp(watchW, baseHeadPitch, watchPitch);
         float finalHeadYaw = Mth.lerp(watchW, baseHeadYaw, watchYaw);
-        float finalHeadRoll = -torsoRoll * 0.45F;
+        float finalHeadRoll = -torsoRoll * 0.45F + entity.getHeadRollDeg();
 
         // ==================== 1. 躯干与头部核心刚体坐标系 ====================
-        Vec3 torsoAxisX = dirTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), torsoPitch, torsoRoll);
-        Vec3 torsoAxisY = dirTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), torsoPitch, torsoRoll);
-        Vec3 torsoAxisZ = dirTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), torsoPitch, torsoRoll);
+        Vec3 torsoAxisX = dirTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), torsoPitch, torsoYaw, torsoRoll);
+        Vec3 torsoAxisY = dirTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), torsoPitch, torsoYaw, torsoRoll);
+        Vec3 torsoAxisZ = dirTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), torsoPitch, torsoYaw, torsoRoll);
 
-        Vec3 neckPx = pointFromTorsoPx(0.0D, p.neckY() + pelvisPx, p.neckZ(), shiftX, pelvisPivotY, torsoPitch, torsoRoll);
-        Vec3 headAxisX = OrientedBox.modelDirToWorld(bodyYaw, applyHeadRot(new Vec3(1, 0, 0), finalHeadPitch, finalHeadYaw, finalHeadRoll, torsoPitch, torsoRoll));
-        Vec3 headAxisY = OrientedBox.modelDirToWorld(bodyYaw, applyHeadRot(new Vec3(0, 1, 0), finalHeadPitch, finalHeadYaw, finalHeadRoll, torsoPitch, torsoRoll));
-        Vec3 headAxisZ = OrientedBox.modelDirToWorld(bodyYaw, applyHeadRot(new Vec3(0, 0, 1), finalHeadPitch, finalHeadYaw, finalHeadRoll, torsoPitch, torsoRoll));
+        Vec3 neckPx = pointFromTorsoPx(0.0D, p.neckY() + pelvisPx, p.neckZ(), shiftX, shiftZ, pelvisPivotY,
+                torsoPitch, torsoYaw, torsoRoll);
+        Vec3 headAxisX = OrientedBox.modelDirToWorld(bodyYaw,
+                applyHeadRot(new Vec3(1, 0, 0), finalHeadPitch, finalHeadYaw, finalHeadRoll,
+                        torsoPitch, torsoYaw, torsoRoll));
+        Vec3 headAxisY = OrientedBox.modelDirToWorld(bodyYaw,
+                applyHeadRot(new Vec3(0, 1, 0), finalHeadPitch, finalHeadYaw, finalHeadRoll,
+                        torsoPitch, torsoYaw, torsoRoll));
+        Vec3 headAxisZ = OrientedBox.modelDirToWorld(bodyYaw,
+                applyHeadRot(new Vec3(0, 0, 1), finalHeadPitch, finalHeadYaw, finalHeadRoll,
+                        torsoPitch, torsoYaw, torsoRoll));
 
         // 左右肩台始终保留（用于稳固站肩携带与放肩互动）
         double shoulderOuterEdge = p.shoulderX() + p.armCenterOutX() + p.armUpperHalfW() * 0.65D;
@@ -169,7 +181,7 @@ public final class GiantessObbRig {
         double shoulderPlatformHalfD = Math.max(0.85D, Math.min(2.15D, Math.min(p.torsoHalfD(), p.armUpperHalfD() * 1.15D)));
 
         Vec3 leftShoulderPx = pointFromTorsoPx(shoulderPlatformX, shoulderPlatformY + pelvisPx, p.shoulderZ(),
-                shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
         this.currBoxes.add(new OrientedBox(
                 "shoulder_l", OrientedBox.BodyRegion.SHOULDER,
                 GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, leftShoulderPx.x, leftShoulderPx.y, leftShoulderPx.z),
@@ -178,7 +190,7 @@ public final class GiantessObbRig {
         ));
 
         Vec3 rightShoulderPx = pointFromTorsoPx(-shoulderPlatformX, shoulderPlatformY + pelvisPx, p.shoulderZ(),
-                shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
         this.currBoxes.add(new OrientedBox(
                 "shoulder_r", OrientedBox.BodyRegion.SHOULDER,
                 GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, rightShoulderPx.x, rightShoulderPx.y, rightShoulderPx.z),
@@ -190,14 +202,16 @@ public final class GiantessObbRig {
             // ==================== 仿 UE Physics Asset：逐骨原模型烘焙简易 OBB 直驱 ====================
             this.appendBakedBoneObbs(
                     entity, bodyYaw, unit, p,
-                    pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll,
+                    pelvisPx, shiftX, shiftZ, pelvisPivotY,
+                    pelvisPitch, pelvisYaw, pelvisRoll,
+                    torsoPitch, torsoYaw, torsoRoll,
                     torsoAxisX, torsoAxisY, torsoAxisZ,
                     neckPx, headAxisX, headAxisY, headAxisZ
             );
         } else {
             // ==================== 内置模型 / 回退路径：12~14 块参数化解剖 OBB ====================
             Vec3 torsoCenterPx = pointFromTorsoPx(0.0D, p.torsoCenterY() + pelvisPx, p.torsoCenterZ(),
-                    shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+                    shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
             this.currBoxes.add(new OrientedBox(
                     "torso", OrientedBox.BodyRegion.TORSO,
                     GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, torsoCenterPx.x, torsoCenterPx.y, torsoCenterPx.z),
@@ -207,7 +221,7 @@ public final class GiantessObbRig {
 
             Vec3 headOffsetLocal = applyHeadRot(
                     new Vec3(0.0D, p.headCenterOffsetY(), p.headCenterOffsetZ()),
-                    finalHeadPitch, finalHeadYaw, finalHeadRoll, torsoPitch, torsoRoll);
+                    finalHeadPitch, finalHeadYaw, finalHeadRoll, torsoPitch, torsoYaw, torsoRoll);
             Vec3 headCenterPx = neckPx.add(headOffsetLocal);
             this.currBoxes.add(new OrientedBox(
                     "head", OrientedBox.BodyRegion.HEAD,
@@ -217,26 +231,28 @@ public final class GiantessObbRig {
             ));
 
             addArmObbs(entity, bodyYaw, unit, true,
-                    p, p.shoulderX(), pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll,
+                    p, p.shoulderX(), pelvisPx, shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll,
                     entity.getLeftArmIkUpperRotX(), entity.getLeftArmIkUpperRotY(),
                     entity.getLeftArmUpperRotZ(), entity.getLeftArmIkLowerRotX());
 
             addArmObbs(entity, bodyYaw, unit, false,
-                    p, -p.shoulderX(), pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll,
+                    p, -p.shoulderX(), pelvisPx, shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll,
                     entity.getRightArmIkUpperRotX(), entity.getRightArmIkUpperRotY(),
                     entity.getRightArmUpperRotZ(), entity.getRightArmIkLowerRotX());
 
             addLegObbs(entity, bodyYaw, unit, true,
-                    p, p.hipX() + shiftX, pelvisPx,
-                    entity.getLeftLegUpperRotX(), entity.getLeftLegUpperRotY(),
+                    p, p.hipX() + shiftX, shiftZ, pelvisPx,
+                    entity.getLeftLegUpperRotX(), entity.getLeftLegUpperRotY() + pelvisYaw,
                     entity.getLeftLegUpperRotZ(), entity.getLeftLegLowerRotX(),
-                    entity.getLeftFootGroundWeight(), entity.getLeftFootSwingPitchDeg());
+                    entity.getLeftFootGroundWeight(), entity.getLeftFootSwingPitchDeg(),
+                    entity.getLeftFootYawDeg(), entity.getLeftFootRollDeg());
 
             addLegObbs(entity, bodyYaw, unit, false,
-                    p, -p.hipX() + shiftX, pelvisPx,
-                    entity.getRightLegUpperRotX(), entity.getRightLegUpperRotY(),
+                    p, -p.hipX() + shiftX, shiftZ, pelvisPx,
+                    entity.getRightLegUpperRotX(), entity.getRightLegUpperRotY() + pelvisYaw,
                     entity.getRightLegUpperRotZ(), entity.getRightLegLowerRotX(),
-                    entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg());
+                    entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg(),
+                    entity.getRightFootYawDeg(), entity.getRightFootRollDeg());
         }
 
         // 双手捧持态（且非单手抓起、非右臂掌拍）：基于真实左右前臂/手掌世界坐标追加无缝闭合的水平「双掌托台 OBB」，彻底消除 100x~500x 手缝掉落与穿模！
@@ -276,20 +292,21 @@ public final class GiantessObbRig {
     private void appendBakedBoneObbs(
             GiantessDummyEntity entity, float bodyYaw, double unit,
             GiantessRigProportions p,
-            double pelvisPx, double shiftX, double pelvisPivotY,
-            float torsoPitch, float torsoRoll,
+            double pelvisPx, double shiftX, double shiftZ, double pelvisPivotY,
+            float pelvisPitch, float pelvisYaw, float pelvisRoll,
+            float torsoPitch, float torsoYaw, float torsoRoll,
             Vec3 torsoAxisX, Vec3 torsoAxisY, Vec3 torsoAxisZ,
             Vec3 neckPx, Vec3 headAxisX, Vec3 headAxisY, Vec3 headAxisZ
     ) {
         BoneFrame[] frames = new BoneFrame[BakedBoneObb.BONE_COUNT];
 
         // 0. PELVIS & 1. TORSO
-        Vec3 pelvisOriginWorld = GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, shiftX, pelvisPivotY, 0.0D);
+        Vec3 pelvisOriginWorld = GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, shiftX, pelvisPivotY, shiftZ);
         frames[BakedBoneObb.BONE_PELVIS] = new BoneFrame(
                 pelvisOriginWorld,
-                OrientedBox.modelDirToWorld(bodyYaw, new Vec3(1, 0, 0)),
-                OrientedBox.modelDirToWorld(bodyYaw, new Vec3(0, 1, 0)),
-                OrientedBox.modelDirToWorld(bodyYaw, new Vec3(0, 0, 1))
+                dirTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), pelvisPitch, pelvisYaw, pelvisRoll),
+                dirTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), pelvisPitch, pelvisYaw, pelvisRoll),
+                dirTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), pelvisPitch, pelvisYaw, pelvisRoll)
         );
         frames[BakedBoneObb.BONE_TORSO] = new BoneFrame(pelvisOriginWorld, torsoAxisX, torsoAxisY, torsoAxisZ);
 
@@ -298,22 +315,26 @@ public final class GiantessObbRig {
         frames[BakedBoneObb.BONE_HEAD] = new BoneFrame(neckWorld, headAxisX, headAxisY, headAxisZ);
 
         // 3~6. 左/右臂（上臂 + 前臂）
-        fillArmFrames(frames, entity, bodyYaw, true, p, p.shoulderX(), pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll,
+        fillArmFrames(frames, entity, bodyYaw, true, p, p.shoulderX(), pelvisPx, shiftX, shiftZ, pelvisPivotY,
+                torsoPitch, torsoYaw, torsoRoll,
                 entity.getLeftArmIkUpperRotX(), entity.getLeftArmIkUpperRotY(),
                 entity.getLeftArmUpperRotZ(), entity.getLeftArmIkLowerRotX());
-        fillArmFrames(frames, entity, bodyYaw, false, p, -p.shoulderX(), pelvisPx, shiftX, pelvisPivotY, torsoPitch, torsoRoll,
+        fillArmFrames(frames, entity, bodyYaw, false, p, -p.shoulderX(), pelvisPx, shiftX, shiftZ, pelvisPivotY,
+                torsoPitch, torsoYaw, torsoRoll,
                 entity.getRightArmIkUpperRotX(), entity.getRightArmIkUpperRotY(),
                 entity.getRightArmUpperRotZ(), entity.getRightArmIkLowerRotX());
 
         // 7~12. 左/右腿（大腿 + 小腿 + 独立踝关节脚掌/靴子）
-        fillLegFrames(frames, entity, bodyYaw, true, p, p.hipX() + shiftX, pelvisPx,
-                entity.getLeftLegUpperRotX(), entity.getLeftLegUpperRotY(),
+        fillLegFrames(frames, entity, bodyYaw, true, p, p.hipX() + shiftX, shiftZ, pelvisPx,
+                entity.getLeftLegUpperRotX(), entity.getLeftLegUpperRotY() + pelvisYaw,
                 entity.getLeftLegUpperRotZ(), entity.getLeftLegLowerRotX(),
-                entity.getLeftFootGroundWeight(), entity.getLeftFootSwingPitchDeg());
-        fillLegFrames(frames, entity, bodyYaw, false, p, -p.hipX() + shiftX, pelvisPx,
-                entity.getRightLegUpperRotX(), entity.getRightLegUpperRotY(),
+                entity.getLeftFootGroundWeight(), entity.getLeftFootSwingPitchDeg(),
+                entity.getLeftFootYawDeg(), entity.getLeftFootRollDeg());
+        fillLegFrames(frames, entity, bodyYaw, false, p, -p.hipX() + shiftX, shiftZ, pelvisPx,
+                entity.getRightLegUpperRotX(), entity.getRightLegUpperRotY() + pelvisYaw,
                 entity.getRightLegUpperRotZ(), entity.getRightLegLowerRotX(),
-                entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg());
+                entity.getRightFootGroundWeight(), entity.getRightFootSwingPitchDeg(),
+                entity.getRightFootYawDeg(), entity.getRightFootRollDeg());
 
         OrientedBox.BodyRegion[] regions = OrientedBox.BodyRegion.values();
         List<BakedBoneObb> baked = p.bakedObbs();
@@ -605,44 +626,47 @@ public final class GiantessObbRig {
 
     private static void fillArmFrames(
             BoneFrame[] frames, GiantessDummyEntity entity, float bodyYaw, boolean isLeft,
-            GiantessRigProportions p, double shoulderPxX, double pelvisPx, double shiftX, double pelvisPivotY,
-            float torsoPitch, float torsoRoll, float upX, float upY, float upZ, float lowX
+            GiantessRigProportions p, double shoulderPxX, double pelvisPx, double shiftX, double shiftZ,
+            double pelvisPivotY, float torsoPitch, float torsoYaw, float torsoRoll,
+            float upX, float upY, float upZ, float lowX
     ) {
         double sideSign = isLeft ? 1.0D : -1.0D;
         Vec3 elbowOffset = new Vec3(sideSign * p.armElbowOutX(), -p.armUpperLen(), p.armElbowOffsetZ());
         GiantessKinematics.LimbChainPx local = GiantessKinematics.solveLimbChain(
                 new Vec3(shoulderPxX, p.shoulderY() + pelvisPx, p.shoulderZ()),
                 elbowOffset, p.armLowerLen(), upX, upY, upZ, lowX);
-        Vec3 p0 = pointFromTorsoPx(local.pivotPx().x, local.pivotPx().y, local.pivotPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
-        Vec3 p1 = pointFromTorsoPx(local.midJointPx().x, local.midJointPx().y, local.midJointPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+        Vec3 p0 = pointFromTorsoPx(local.pivotPx().x, local.pivotPx().y, local.pivotPx().z,
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 p1 = pointFromTorsoPx(local.midJointPx().x, local.midJointPx().y, local.midJointPx().z,
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
 
         int upIdx = isLeft ? BakedBoneObb.BONE_LEFT_ARM_UPPER : BakedBoneObb.BONE_RIGHT_ARM_UPPER;
         int lowIdx = isLeft ? BakedBoneObb.BONE_LEFT_ARM_LOWER : BakedBoneObb.BONE_RIGHT_ARM_LOWER;
 
         frames[upIdx] = new BoneFrame(
                 GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, p0.x, p0.y, p0.z),
-                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX, upY, upZ, torsoPitch, torsoRoll),
-                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX, upY, upZ, torsoPitch, torsoRoll),
-                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX, upY, upZ, torsoPitch, torsoRoll)
+                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX, upY, upZ, torsoPitch, torsoYaw, torsoRoll),
+                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX, upY, upZ, torsoPitch, torsoYaw, torsoRoll),
+                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX, upY, upZ, torsoPitch, torsoYaw, torsoRoll)
         );
         frames[lowIdx] = new BoneFrame(
                 GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, p1.x, p1.y, p1.z),
-                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX + lowX, upY, upZ, torsoPitch, torsoRoll),
-                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX + lowX, upY, upZ, torsoPitch, torsoRoll),
-                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ, torsoPitch, torsoRoll)
+                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX + lowX, upY, upZ, torsoPitch, torsoYaw, torsoRoll),
+                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX + lowX, upY, upZ, torsoPitch, torsoYaw, torsoRoll),
+                dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ, torsoPitch, torsoYaw, torsoRoll)
         );
     }
 
     private static void fillLegFrames(
             BoneFrame[] frames, GiantessDummyEntity entity, float bodyYaw, boolean isLeft,
-            GiantessRigProportions p, double hipPxX, double pelvisPx,
+            GiantessRigProportions p, double hipPxX, double shiftZ, double pelvisPx,
             float upX, float upY, float upZ, float lowX,
-            float footGroundW, float footSwingPitch
+            float footGroundW, float footSwingPitch, float footYaw, float footRoll
     ) {
         double sideSign = isLeft ? 1.0D : -1.0D;
         Vec3 kneeOffset = new Vec3(sideSign * p.legKneeOutX(), -p.legUpperLen(), p.legKneeOffsetZ());
         GiantessKinematics.LimbChainPx chain = GiantessKinematics.solveLimbChain(
-                new Vec3(hipPxX, p.hipY() + pelvisPx, p.hipZ()),
+                new Vec3(hipPxX, p.hipY() + pelvisPx, p.hipZ() + shiftZ),
                 kneeOffset, p.legLowerLen(), upX, upY, upZ, lowX);
 
         int upIdx = isLeft ? BakedBoneObb.BONE_LEFT_LEG_UPPER : BakedBoneObb.BONE_RIGHT_LEG_UPPER;
@@ -662,7 +686,7 @@ public final class GiantessObbRig {
         Vec3 shinAxZ = dirLimbToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ);
         frames[lowIdx] = new BoneFrame(shinOriginWorld, shinAxX, shinAxY, shinAxZ);
 
-        // 独立脚掌/靴子驱动帧：从真实踝关节枢轴出发，叠加与渲染层 100% 同构的踝关节水平贴地补偿
+        // 独立脚掌/靴子驱动帧：从真实踝关节枢轴出发，叠加与渲染层 100% 同构的踝关节水平贴地补偿与手动脚踝旋转
         double unit = entity.getGiantessScale() / 16.0D;
         Vec3 ankleOriginWorld = shinOriginWorld
                 .add(shinAxX.scale(sideSign * p.ankleOffsetOutX() * unit))
@@ -672,9 +696,12 @@ public final class GiantessObbRig {
                 upX, upY, upZ, lowX, footGroundW, footSwingPitch);
         frames[footIdx] = new BoneFrame(
                 ankleOriginWorld,
-                dirFootToWorld(bodyYaw, new Vec3(1, 0, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ),
-                dirFootToWorld(bodyYaw, new Vec3(0, 1, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ),
-                dirFootToWorld(bodyYaw, new Vec3(0, 0, 1), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ)
+                dirFootToWorld(bodyYaw, new Vec3(1, 0, 0), ankle.rotXDeg(), footYaw, ankle.rotZDeg() + footRoll,
+                        upX + lowX, upY, upZ),
+                dirFootToWorld(bodyYaw, new Vec3(0, 1, 0), ankle.rotXDeg(), footYaw, ankle.rotZDeg() + footRoll,
+                        upX + lowX, upY, upZ),
+                dirFootToWorld(bodyYaw, new Vec3(0, 0, 1), ankle.rotXDeg(), footYaw, ankle.rotZDeg() + footRoll,
+                        upX + lowX, upY, upZ)
         );
     }
 
@@ -699,8 +726,8 @@ public final class GiantessObbRig {
 
     private void addArmObbs(GiantessDummyEntity entity, float bodyYaw, double unit, boolean isLeft,
                             GiantessRigProportions p,
-                            double shoulderPxX, double pelvisPx, double shiftX, double pelvisPivotY,
-                            float torsoPitch, float torsoRoll,
+                            double shoulderPxX, double pelvisPx, double shiftX, double shiftZ, double pelvisPivotY,
+                            float torsoPitch, float torsoYaw, float torsoRoll,
                             float upX, float upY, float upZ, float lowX) {
         String prefix = isLeft ? "arm_l" : "arm_r";
         double sideSign = isLeft ? 1.0D : -1.0D;
@@ -709,16 +736,19 @@ public final class GiantessObbRig {
                 new Vec3(shoulderPxX, p.shoulderY() + pelvisPx, p.shoulderZ()),
                 elbowOffset, p.armLowerLen(), upX, upY, upZ, lowX);
 
-        Vec3 p0 = pointFromTorsoPx(local.pivotPx().x, local.pivotPx().y, local.pivotPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
-        Vec3 p1 = pointFromTorsoPx(local.midJointPx().x, local.midJointPx().y, local.midJointPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
-        Vec3 p2 = pointFromTorsoPx(local.endPosPx().x, local.endPosPx().y, local.endPosPx().z, shiftX, pelvisPivotY, torsoPitch, torsoRoll);
+        Vec3 p0 = pointFromTorsoPx(local.pivotPx().x, local.pivotPx().y, local.pivotPx().z,
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 p1 = pointFromTorsoPx(local.midJointPx().x, local.midJointPx().y, local.midJointPx().z,
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 p2 = pointFromTorsoPx(local.endPosPx().x, local.endPosPx().y, local.endPosPx().z,
+                shiftX, shiftZ, pelvisPivotY, torsoPitch, torsoYaw, torsoRoll);
 
         double armOutWorld = sideSign * p.armCenterOutX() * unit;
 
         Vec3 uMid = p0.lerp(p1, 0.5D);
-        Vec3 uAxX = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX, upY, upZ, torsoPitch, torsoRoll);
-        Vec3 uAxY = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX, upY, upZ, torsoPitch, torsoRoll);
-        Vec3 uAxZ = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX, upY, upZ, torsoPitch, torsoRoll);
+        Vec3 uAxX = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX, upY, upZ, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 uAxY = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX, upY, upZ, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 uAxZ = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX, upY, upZ, torsoPitch, torsoYaw, torsoRoll);
         Vec3 uCenter = GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, uMid.x, uMid.y, uMid.z)
                 .add(uAxX.scale(armOutWorld));
         this.currBoxes.add(new OrientedBox(
@@ -729,9 +759,9 @@ public final class GiantessObbRig {
         ));
 
         Vec3 lMid = p1.lerp(p2, 0.5D);
-        Vec3 lAxX = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX + lowX, upY, upZ, torsoPitch, torsoRoll);
-        Vec3 lAxY = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX + lowX, upY, upZ, torsoPitch, torsoRoll);
-        Vec3 lAxZ = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ, torsoPitch, torsoRoll);
+        Vec3 lAxX = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(1, 0, 0), upX + lowX, upY, upZ, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 lAxY = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 1, 0), upX + lowX, upY, upZ, torsoPitch, torsoYaw, torsoRoll);
+        Vec3 lAxZ = dirLimbFromTorsoToWorld(bodyYaw, new Vec3(0, 0, 1), upX + lowX, upY, upZ, torsoPitch, torsoYaw, torsoRoll);
         Vec3 lCenter = GiantessKinematics.modelPxToWorldAtYaw(entity, bodyYaw, lMid.x, lMid.y, lMid.z)
                 .add(lAxX.scale(armOutWorld));
         OrientedBox lowerArmBox = new OrientedBox(
@@ -921,14 +951,14 @@ public final class GiantessObbRig {
 
     private void addLegObbs(GiantessDummyEntity entity, float bodyYaw, double unit, boolean isLeft,
                             GiantessRigProportions p,
-                            double hipPxX, double pelvisPx,
+                            double hipPxX, double shiftZ, double pelvisPx,
                             float upX, float upY, float upZ, float lowX,
-                            float footGroundW, float footSwingPitch) {
+                            float footGroundW, float footSwingPitch, float footYaw, float footRoll) {
         String prefix = isLeft ? "leg_l" : "leg_r";
         double sideSign = isLeft ? 1.0D : -1.0D;
         Vec3 kneeOffset = new Vec3(sideSign * p.legKneeOutX(), -p.legUpperLen(), p.legKneeOffsetZ());
         GiantessKinematics.LimbChainPx chain = GiantessKinematics.solveLimbChain(
-                new Vec3(hipPxX, p.hipY() + pelvisPx, p.hipZ()),
+                new Vec3(hipPxX, p.hipY() + pelvisPx, p.hipZ() + shiftZ),
                 kneeOffset, p.legLowerLen(), upX, upY, upZ, lowX);
 
         double legOutWorld = sideSign * p.legCenterOutX() * unit;
@@ -964,9 +994,12 @@ public final class GiantessObbRig {
         if (p.hasFootObb()) {
             GiantessKinematics.FootAnkleResult ankle = GiantessKinematics.computeAnkleCompensation(
                     upX, upY, upZ, lowX, footGroundW, footSwingPitch);
-            Vec3 fAxX = dirFootToWorld(bodyYaw, new Vec3(1, 0, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ);
-            Vec3 fAxY = dirFootToWorld(bodyYaw, new Vec3(0, 1, 0), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ);
-            Vec3 fAxZ = dirFootToWorld(bodyYaw, new Vec3(0, 0, 1), ankle.rotXDeg(), ankle.rotZDeg(), upX + lowX, upY, upZ);
+            Vec3 fAxX = dirFootToWorld(bodyYaw, new Vec3(1, 0, 0), ankle.rotXDeg(), footYaw, ankle.rotZDeg() + footRoll,
+                    upX + lowX, upY, upZ);
+            Vec3 fAxY = dirFootToWorld(bodyYaw, new Vec3(0, 1, 0), ankle.rotXDeg(), footYaw, ankle.rotZDeg() + footRoll,
+                    upX + lowX, upY, upZ);
+            Vec3 fAxZ = dirFootToWorld(bodyYaw, new Vec3(0, 0, 1), ankle.rotXDeg(), footYaw, ankle.rotZDeg() + footRoll,
+                    upX + lowX, upY, upZ);
             Vec3 footEndWorld = GiantessKinematics.modelPxToWorldAtYaw(
                     entity, bodyYaw, chain.endPosPx().x, chain.endPosPx().y, chain.endPosPx().z);
             Vec3 footCenter = footEndWorld
@@ -983,33 +1016,51 @@ public final class GiantessObbRig {
     }
 
     private static Vec3 dirFootToWorld(float bodyYaw, Vec3 localDir,
-                                       float footRotX, float footRotZ,
+                                       float footRotX, float footRotY, float footRotZ,
                                        float shinRotX, float shinRotY, float shinRotZ) {
-        Vec3 inShin = GiantessKinematics.rotateZGeo(GiantessKinematics.rotateX(localDir, footRotX), footRotZ);
+        Vec3 inShin = GiantessKinematics.rotateZGeo(
+                GiantessKinematics.rotateY(
+                        GiantessKinematics.rotateX(localDir, footRotX),
+                        footRotY),
+                footRotZ);
         return dirLimbToWorld(bodyYaw, inShin, shinRotX, shinRotY, shinRotZ);
     }
 
     private static Vec3 pointFromTorsoPx(double px, double py, double pz,
-                                         double shiftX, double pelvisPivotY,
-                                         float torsoPitch, float torsoRoll) {
-        Vec3 r = GiantessKinematics.rotateAroundPelvis(new Vec3(px, py, pz), pelvisPivotY, torsoPitch, torsoRoll);
-        return new Vec3(r.x + shiftX, r.y, r.z);
+                                         double shiftX, double shiftZ, double pelvisPivotY,
+                                         float torsoPitch, float torsoYaw, float torsoRoll) {
+        Vec3 rel = new Vec3(px, py - pelvisPivotY, pz);
+        Vec3 rotated = GiantessKinematics.rotateZGeo(
+                GiantessKinematics.rotateY(
+                        GiantessKinematics.rotateX(rel, torsoPitch),
+                        torsoYaw),
+                torsoRoll);
+        return new Vec3(rotated.x + shiftX, rotated.y + pelvisPivotY, rotated.z + shiftZ);
     }
 
-    private static Vec3 dirTorsoToWorld(float bodyYaw, Vec3 localDir, float torsoPitch, float torsoRoll) {
-        Vec3 r = GiantessKinematics.rotateZGeo(GiantessKinematics.rotateX(localDir, torsoPitch), torsoRoll);
+    private static Vec3 dirTorsoToWorld(float bodyYaw, Vec3 localDir,
+                                        float torsoPitch, float torsoYaw, float torsoRoll) {
+        Vec3 r = GiantessKinematics.rotateZGeo(
+                GiantessKinematics.rotateY(
+                        GiantessKinematics.rotateX(localDir, torsoPitch),
+                        torsoYaw),
+                torsoRoll);
         return OrientedBox.modelDirToWorld(bodyYaw, r);
     }
 
     private static Vec3 applyHeadRot(Vec3 localDir, float headPitch, float headYaw, float headRoll,
-                                     float torsoPitch, float torsoRoll) {
-        // GeckoLib 顺序 R_z(roll) * R_y(-yaw) * R_x(pitch)，再叠加父骨骼躯干 R_z(torsoRoll) * R_x(torsoPitch)
+                                     float torsoPitch, float torsoYaw, float torsoRoll) {
+        // GeckoLib 顺序 R_z(roll) * R_y(-yaw) * R_x(pitch)，再叠加父骨骼躯干 R_z(torsoRoll) * R_y(torsoYaw) * R_x(torsoPitch)
         Vec3 h = GiantessKinematics.rotateZGeo(
                 GiantessKinematics.rotateY(
                         GiantessKinematics.rotateX(localDir, headPitch),
                         -headYaw),
                 headRoll);
-        return GiantessKinematics.rotateZGeo(GiantessKinematics.rotateX(h, torsoPitch), torsoRoll);
+        return GiantessKinematics.rotateZGeo(
+                GiantessKinematics.rotateY(
+                        GiantessKinematics.rotateX(h, torsoPitch),
+                        torsoYaw),
+                torsoRoll);
     }
 
     private static Vec3 dirLimbToWorld(float bodyYaw, Vec3 localDir, float rotX, float rotY, float rotZ) {
@@ -1023,13 +1074,17 @@ public final class GiantessObbRig {
 
     private static Vec3 dirLimbFromTorsoToWorld(float bodyYaw, Vec3 localDir,
                                                 float rotX, float rotY, float rotZ,
-                                                float torsoPitch, float torsoRoll) {
+                                                float torsoPitch, float torsoYaw, float torsoRoll) {
         Vec3 limb = GiantessKinematics.rotateZGeo(
                 GiantessKinematics.rotateY(
                         GiantessKinematics.rotateX(localDir, rotX),
                         rotY),
                 rotZ);
-        Vec3 torso = GiantessKinematics.rotateZGeo(GiantessKinematics.rotateX(limb, torsoPitch), torsoRoll);
+        Vec3 torso = GiantessKinematics.rotateZGeo(
+                GiantessKinematics.rotateY(
+                        GiantessKinematics.rotateX(limb, torsoPitch),
+                        torsoYaw),
+                torsoRoll);
         return OrientedBox.modelDirToWorld(bodyYaw, torso);
     }
 }

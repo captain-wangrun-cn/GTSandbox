@@ -72,5 +72,16 @@ public record GiantessModelDescriptor(
                 0.88F, 0.91F, 0.96F,
                 true
         );
+
+        /** 内置沙林（素体测试版）剪影色 */
+        public static final HorizonPalette SHALIN_DEFAULT = new HorizonPalette(
+                0.98F, 0.91F, 0.86F,
+                0.98F, 0.98F, 1.00F,
+                0.98F, 0.98F, 1.00F,
+                0.98F, 0.91F, 0.86F,
+                0.99F, 0.93F, 0.88F,
+                0.83F, 0.85F, 0.89F,
+                true
+        );
     }
 }
