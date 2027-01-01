@@ -90,7 +90,14 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
                     ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_shalin.geo.json"),
                     ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_shalin.png"),
                     SHALIN_ANIMATION_RES,
-                    buildShalinOverrides()
+                    buildShalinOverrides(true)
+            ),
+            new BuiltinModelSpec(
+                    GiantessModelCatalog.MODEL_SHALIN_BASE,
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_shalin_base.geo.json"),
+                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_shalin.png"),
+                    SHALIN_ANIMATION_RES,
+                    buildShalinOverrides(false)
             )
     );
 
@@ -118,12 +125,18 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
         return Collections.unmodifiableMap(map);
     }
 
-    private static Map<GiantessBoneSlot, String> buildShalinOverrides() {
+    private static Map<GiantessBoneSlot, String> buildShalinOverrides(boolean withOutfit) {
         EnumMap<GiantessBoneSlot, String> map = new EnumMap<>(GiantessBoneSlot.class);
         map.put(GiantessBoneSlot.HAIR_BACK, "HairBack");
         map.put(GiantessBoneSlot.HAIR_SIDE_LEFT, "HairSideLeft");
         map.put(GiantessBoneSlot.HAIR_SIDE_RIGHT, "HairSideRight");
         map.put(GiantessBoneSlot.HAIR_BANGS, "HairBangs");
+        if (withOutfit) {
+            map.put(GiantessBoneSlot.SKIRT_FRONT, "SkirtFront");
+            map.put(GiantessBoneSlot.SKIRT_BACK, "SkirtBack");
+            map.put(GiantessBoneSlot.SKIRT_LEFT, "SkirtLeft");
+            map.put(GiantessBoneSlot.SKIRT_RIGHT, "SkirtRight");
+        }
         return Collections.unmodifiableMap(map);
     }
 

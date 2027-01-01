@@ -27,6 +27,7 @@ import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.StompDamageRules;
+import work.wstudio.gtsandbox.world.StoryStateSavedData;
 
 import java.util.Comparator;
 import java.util.Locale;
@@ -508,6 +509,15 @@ public class ModCommands {
                                                     GiantessDummyEntity.MODEL_SHALIN)), false);
                                     return 1;
                                 })))
+                        .then(Commands.literal("shalin_base").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_SHALIN_BASE);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.model.switched",
+                                            GiantessModelCatalog.getDisplayNameComponent(
+                                                    GiantessDummyEntity.MODEL_SHALIN_BASE)), false);
+                                    return 1;
+                                })))
                         .then(Commands.literal("set")
                                 .then(Commands.argument("modelId", StringArgumentType.greedyString())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -524,6 +534,54 @@ public class ModCommands {
                                                 return 1;
                                             });
                                         }))))
+                .then(Commands.literal("story")
+                        .then(Commands.literal("lock").executes(ctx -> {
+                            StoryStateSavedData.get(ctx.getSource().getLevel()).setStoryLocked(true);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.story.locked"), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("unlock").executes(ctx -> {
+                            StoryStateSavedData.get(ctx.getSource().getLevel()).setStoryLocked(false);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.story.unlocked"), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("mark").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    giantess.setStoryProtagonist(true);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.story.marked"), false);
+                                    return 1;
+                                })))
+                        .then(Commands.literal("unmark").executes(ctx -> executeOnNearest(ctx.getSource(),
+                                (player, giantess) -> {
+                                    giantess.setStoryProtagonist(false);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "gtsandbox.command.story.unmarked"), false);
+                                    return 1;
+                                })))
+                        .then(Commands.literal("status").executes(ctx -> {
+                            boolean locked = StoryStateSavedData.isStoryLocked(ctx.getSource().getLevel());
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    locked ? "gtsandbox.command.story.status_locked"
+                                            : "gtsandbox.command.story.status_unlocked"), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("incapacitate").executes(ctx -> executeOnNearest(ctx.getSource(),
+                        (player, giantess) -> {
+                            giantess.triggerIncapacitated(true);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.survival.incapacitated"), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("revive").executes(ctx -> executeOnNearest(ctx.getSource(),
+                        (player, giantess) -> {
+                            giantess.reviveFromIncapacitated(player);
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "gtsandbox.command.survival.revived"), false);
+                            return 1;
+                        })))
         );
     }
 

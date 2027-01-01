@@ -6,6 +6,7 @@ import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -142,6 +143,9 @@ public class GiantessControlScreen extends Screen {
     private int mainInteractH;
     private int mainTpY;
     private int mainTpH;
+    private boolean showStoryDeleteWarning = false;
+    @Nullable
+    private UUID pendingDeleteConfirmUuid = null;
 
     // 数值页与设置页共享双列宽度，各自保存独立卡片纵坐标
     private int setLeftX;
@@ -824,11 +828,43 @@ public class GiantessControlScreen extends Screen {
         // 卡片 3：创造模式为快捷传送，生存模式改为只读契约说明卡
         if (!this.survivalMode) {
             int tpHeader = this.mainTpH < 48 ? 12 : 14;
+            boolean storyProtected = selected != null && selected.storyDeleteProtected();
+            boolean confirmingDelete = selected != null && !storyProtected
+                    && selected.uuid().equals(this.pendingDeleteConfirmUuid);
+            Component deleteLabel = Component.literal(I18n.get(confirmingDelete
+                            ? "gtsandbox.gui.control.btn.delete_confirm"
+                            : "gtsandbox.gui.control.btn.delete"))
+                    .withStyle(storyProtected || confirmingDelete ? ChatFormatting.RED : ChatFormatting.WHITE);
+            String deleteTipKey = storyProtected
+                    ? "gtsandbox.gui.control.delete.story_hint"
+                    : (confirmingDelete
+                            ? "gtsandbox.gui.control.btn.delete_confirm.tip"
+                            : "gtsandbox.gui.control.btn.delete.tip");
+            Button.OnPress onDeletePress = btn -> {
+                if (selected == null) {
+                    return;
+                }
+                if (selected.storyDeleteProtected()) {
+                    this.pendingDeleteConfirmUuid = null;
+                    this.showStoryDeleteWarning = true;
+                    return;
+                }
+                if (!selected.uuid().equals(this.pendingDeleteConfirmUuid)) {
+                    this.pendingDeleteConfirmUuid = selected.uuid();
+                    this.rebuildWidgets();
+                    return;
+                }
+                this.pendingDeleteConfirmUuid = null;
+                this.sendAction(selected, ModNetwork.ACTION_DELETE, 0.0F, true, false);
+            };
+
             if (this.mainTpH >= 52) {
                 int tpRowH = Math.max(15, Math.min(19, (this.mainTpH - tpHeader - gap - 4) / 2));
                 int tpBodyH = tpRowH * 2 + gap;
                 int tpRow0Y = this.mainTpY + tpHeader + Math.max(0, (this.mainTpH - tpHeader - tpBodyH - 3) / 2);
                 int tpRow1Y = tpRow0Y + tpRowH + gap;
+                int delW = Math.max(46, Math.min(64, innerW / 3));
+                int tpHereW = innerW - delW - gap;
 
                 this.addActionButton(innerX, tpRow0Y, innerW, tpRowH,
                         UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE,
@@ -836,27 +872,47 @@ public class GiantessControlScreen extends Screen {
                         TerminalButton.Variant.ACCENT_PURPLE,
                         I18n.get("gtsandbox.gui.control.btn.tp_to_her.tip"),
                         selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
-                this.addActionButton(innerX, tpRow1Y, innerW, tpRowH,
+                this.addActionButton(innerX, tpRow1Y, tpHereW, tpRowH,
                         UiIcons.TP_HERE, ChatFormatting.AQUA,
                         I18n.get("gtsandbox.gui.control.btn.tp_her_here"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_AQUA,
                         I18n.get("gtsandbox.gui.control.btn.tp_her_here.tip"),
                         selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
+                TerminalButton delBtn = this.addRenderableWidget(new TerminalButton(
+                        innerX + tpHereW + gap, tpRow1Y, delW, tpRowH,
+                        deleteLabel,
+                        onDeletePress,
+                        TerminalButton.Variant.DANGER,
+                        storyProtected || confirmingDelete,
+                        Tooltip.create(Component.translatable(deleteTipKey))
+                ));
+                delBtn.active = hasSelection;
             } else {
                 int tpRowH = Math.max(14, Math.min(19, this.mainTpH - tpHeader - 4));
                 int tpRowY = this.mainTpY + tpHeader + Math.max(0, (this.mainTpH - tpHeader - tpRowH - 3) / 2);
-                this.addActionButton(innerX, tpRowY, w2, tpRowH,
+                int delW = Math.max(42, Math.min(54, innerW / 4));
+                int pairW = (innerW - delW - gap * 2) / 2;
+                this.addActionButton(innerX, tpRowY, pairW, tpRowH,
                         UiIcons.TP_THERE, ChatFormatting.LIGHT_PURPLE,
                         I18n.get("gtsandbox.gui.control.btn.tp_to_her"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_PURPLE,
                         I18n.get("gtsandbox.gui.control.btn.tp_to_her.tip"),
                         selected, ModNetwork.ACTION_TP_PLAYER_TO_HER, true, true);
-                this.addActionButton(innerX + w2 + gap, tpRowY, innerW - w2 - gap, tpRowH,
+                this.addActionButton(innerX + pairW + gap, tpRowY, pairW, tpRowH,
                         UiIcons.TP_HERE, ChatFormatting.AQUA,
                         I18n.get("gtsandbox.gui.control.btn.tp_her_here_short"), ChatFormatting.WHITE,
                         TerminalButton.Variant.ACCENT_AQUA,
                         I18n.get("gtsandbox.gui.control.btn.tp_her_here.tip"),
                         selected, ModNetwork.ACTION_TP_TO_PLAYER, true, true);
+                TerminalButton delBtn = this.addRenderableWidget(new TerminalButton(
+                        innerX + pairW * 2 + gap * 2, tpRowY, innerW - pairW * 2 - gap * 2, tpRowH,
+                        deleteLabel,
+                        onDeletePress,
+                        TerminalButton.Variant.DANGER,
+                        storyProtected || confirmingDelete,
+                        Tooltip.create(Component.translatable(deleteTipKey))
+                ));
+                delBtn.active = hasSelection;
             }
 
             // 左侧 3D 全身预览正下方：模型外观切换与热重载（所见即所得）
@@ -1861,6 +1917,10 @@ public class GiantessControlScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (this.showStoryDeleteWarning) {
+            this.showStoryDeleteWarning = false;
+            return true;
+        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && this.isInsidePreview(mouseX, mouseY)) {
             this.draggingPreview = true;
             return true;
@@ -1917,6 +1977,13 @@ public class GiantessControlScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this.showStoryDeleteWarning) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE || keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_SPACE) {
+                this.showStoryDeleteWarning = false;
+                return true;
+            }
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_1) {
             this.switchPage(PAGE_MAIN);
             return true;
@@ -2032,6 +2099,44 @@ public class GiantessControlScreen extends Screen {
         }
 
         super.render(graphics, mouseX, mouseY, partialTick);
+
+        if (this.showStoryDeleteWarning) {
+            this.renderStoryDeleteWarningOverlay(graphics);
+        }
+    }
+
+    /**
+     * 渲染剧情主角删除拦截的猩红魔女警示弹窗（高对比度居中覆盖层）。
+     */
+    private void renderStoryDeleteWarningOverlay(GuiGraphics graphics) {
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 400.0F);
+        graphics.fill(0, 0, this.width, this.height, 0xC4080204);
+
+        int boxW = Math.min(280, this.width - 24);
+        int boxH = 104;
+        int bx = (this.width - boxW) / 2;
+        int by = (this.height - boxH) / 2;
+
+        graphics.fill(bx, by, bx + boxW, by + boxH, 0xFA24070B);
+        graphics.renderOutline(bx, by, boxW, boxH, 0xFFFF2E44);
+        graphics.renderOutline(bx + 2, by + 2, boxW - 4, boxH - 4, 0x66FF2E44);
+        graphics.fill(bx + 1, by + 1, bx + boxW - 1, by + 4, 0xFFFF2E44);
+
+        String title = I18n.get("gtsandbox.gui.control.delete.story_title");
+        graphics.drawCenteredString(this.font, "§c§l" + title, bx + boxW / 2, by + 18, 0xFFFF4B5C);
+
+        String body = I18n.get("gtsandbox.gui.control.delete.story_body");
+        var lines = this.font.split(Component.literal(body), boxW - 26);
+        int lineY = by + 40;
+        for (var line : lines) {
+            graphics.drawCenteredString(this.font, line, bx + boxW / 2, lineY, 0xFFE8C6CA);
+            lineY += 11;
+        }
+
+        String dismiss = I18n.get("gtsandbox.gui.control.delete.story_dismiss");
+        graphics.drawCenteredString(this.font, dismiss, bx + boxW / 2, by + boxH - 18, 0xFFB88890);
+        graphics.pose().popPose();
     }
 
     private void renderMainPage(GuiGraphics graphics, @Nullable GiantessSummary selected, float partialTick) {

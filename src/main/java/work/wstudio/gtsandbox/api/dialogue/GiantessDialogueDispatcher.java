@@ -8,6 +8,8 @@ import net.minecraft.world.entity.LivingEntity;
 import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.api.sound.GiantessSoundResolver;
+import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 
 import java.util.List;
 import java.util.Map;
@@ -67,14 +69,25 @@ public final class GiantessDialogueDispatcher {
             serverPlayer.displayClientMessage(chosen.toComponent(), !chosen.sendToChat());
         }
         if (chosen.voiceSound() != null) {
-            speaker.level().playSound(
-                    null,
-                    speaker.getX(), speaker.getEyeY(), speaker.getZ(),
-                    chosen.voiceSound(),
-                    SoundSource.NEUTRAL,
-                    chosen.voiceVolume(),
-                    chosen.voicePitch()
-            );
+            if (speaker instanceof GiantessDummyEntity giantess) {
+                GiantessSoundResolver.playVoiceScaled(
+                        speaker.level(),
+                        chosen.voiceSound(),
+                        speaker.getX(), speaker.getEyeY(), speaker.getZ(),
+                        chosen.voiceVolume(),
+                        chosen.voicePitch(),
+                        giantess.getGiantessScale()
+                );
+            } else {
+                speaker.level().playSound(
+                        null,
+                        speaker.getX(), speaker.getEyeY(), speaker.getZ(),
+                        chosen.voiceSound(),
+                        SoundSource.NEUTRAL,
+                        chosen.voiceVolume(),
+                        chosen.voicePitch()
+                );
+            }
         }
     }
 

@@ -13,7 +13,8 @@ import work.wstudio.gtsandbox.model.GiantessBoneSlot;
 /**
  * 巨大娘三层动作混合播放器（Layer 1）与 {@code POSE_STUDIO} 摆拍冻结控制器。
  * <p>
- * 无激活 {@link ActionClip} 且未处于冻结态时零开销直通，实体行为与既有版本 100% 一致。
+ * 无激活 {@link ActionClip} 且未处于冻结态时零开销直通，实体行为与既有版本 100% 一致；
+ * 冻结态下自动缓存进入冻结瞬间的基础姿态，防止淡入指数叠乘、{@code ADDITIVE} 漂移与重置骨骼失效。
  */
 public final class GiantessActionPlayer {
 
@@ -63,6 +64,54 @@ public final class GiantessActionPlayer {
         public float rightHandX;
         public float rightHandY;
         public float rightHandZ;
+
+        /** 将另一个 {@link LayerState} 的全部通道复制到当前缓冲。 */
+        void copyFrom(LayerState src) {
+            this.pelvisOffsetY = src.pelvisOffsetY;
+            this.pelvisShiftX = src.pelvisShiftX;
+            this.pelvisShiftZ = src.pelvisShiftZ;
+            this.pelvisPitch = src.pelvisPitch;
+            this.pelvisYaw = src.pelvisYaw;
+            this.pelvisRoll = src.pelvisRoll;
+
+            this.torsoPitch = src.torsoPitch;
+            this.torsoYaw = src.torsoYaw;
+            this.torsoRoll = src.torsoRoll;
+
+            this.headRelYaw = src.headRelYaw;
+            this.headPitch = src.headPitch;
+            this.headRoll = src.headRoll;
+
+            this.leftLegUpX = src.leftLegUpX;
+            this.leftLegUpY = src.leftLegUpY;
+            this.leftLegUpZ = src.leftLegUpZ;
+            this.leftLegLowX = src.leftLegLowX;
+            this.rightLegUpX = src.rightLegUpX;
+            this.rightLegUpY = src.rightLegUpY;
+            this.rightLegUpZ = src.rightLegUpZ;
+            this.rightLegLowX = src.rightLegLowX;
+
+            this.leftArmUpX = src.leftArmUpX;
+            this.leftArmUpY = src.leftArmUpY;
+            this.leftArmUpZ = src.leftArmUpZ;
+            this.leftArmLowX = src.leftArmLowX;
+            this.rightArmUpX = src.rightArmUpX;
+            this.rightArmUpY = src.rightArmUpY;
+            this.rightArmUpZ = src.rightArmUpZ;
+            this.rightArmLowX = src.rightArmLowX;
+
+            this.leftFootYaw = src.leftFootYaw;
+            this.leftFootRoll = src.leftFootRoll;
+            this.rightFootYaw = src.rightFootYaw;
+            this.rightFootRoll = src.rightFootRoll;
+
+            this.leftHandX = src.leftHandX;
+            this.leftHandY = src.leftHandY;
+            this.leftHandZ = src.leftHandZ;
+            this.rightHandX = src.rightHandX;
+            this.rightHandY = src.rightHandY;
+            this.rightHandZ = src.rightHandZ;
+        }
     }
 
     @Nullable
@@ -76,6 +125,10 @@ public final class GiantessActionPlayer {
     private boolean poseStudioFrozen = false;
     private boolean suppressLookAtOverride = false;
     private boolean pendingSnap = false;
+
+    /** 进入冻结态瞬间捕获的 Layer 0 基础姿态，避免冻结期间反复读回上帧输出导致漂移或叠乘。 */
+    private final LayerState frozenBaseState = new LayerState();
+    private boolean hasFrozenBase = false;
 
     @Nullable
     public ActionClip getActiveClip() {
@@ -92,6 +145,14 @@ public final class GiantessActionPlayer {
 
     public boolean isPlaying() {
         return this.playing;
+    }
+
+    /** 判断当前是否正处于指定 ID 动作片段的活跃播放中（排除正在淡出停止的状态）。 */
+    public boolean isPlayingClip(@Nullable String clipId) {
+        if (clipId == null || clipId.isBlank() || this.activeClip == null || this.stopping) {
+            return false;
+        }
+        return this.activeClip.id().equals(ActionClip.normalizeId(clipId));
     }
 
     public boolean isPoseStudioFrozen() {
@@ -115,24 +176,66 @@ public final class GiantessActionPlayer {
     }
 
     public void setBlendWeight(float weight) {
+        if (!Float.isFinite(weight)) {
+            return;
+        }
         this.blendWeight = Mth.clamp(weight, 0.0F, 1.0F);
     }
 
     public void setPoseStudioFrozen(boolean frozen) {
         this.poseStudioFrozen = frozen;
+        if (!frozen && !this.isPoseStudioFrozen()) {
+            this.hasFrozenBase = false;
+        }
     }
 
     public void setSuppressLookAtOverride(boolean suppress) {
         this.suppressLookAtOverride = suppress;
     }
 
+    /**
+     * 按注册表 ID 查找并播放动作片段。
+     *
+     * @param clipId 动作 ID（如 {@link ActionClipCatalog#CLIP_INCAPACITATED}）
+     * @param loop   是否强制循环播放（为 {@code false} 时沿用片段自身的 {@code loop} 设置）
+     * @param snap   是否跳过淡入并立即定格弹簧
+     * @return 若在 {@link ActionClipCatalog} 中查找到并启动播放则返回 {@code true}，否则返回 {@code false}
+     */
+    public boolean playById(@Nullable String clipId, boolean loop, boolean snap) {
+        ActionClip clip = ActionClipCatalog.get(clipId);
+        if (clip == null) {
+            return false;
+        }
+        this.playClip(clip, loop, snap);
+        return true;
+    }
+
     /** 播放或切换至指定动作片段。 */
-    public void playClip(ActionClip clip, boolean loop, boolean snap) {
+    public void playClip(@Nullable ActionClip clip, boolean loop, boolean snap) {
+        if (clip == null) {
+            this.stop(snap);
+            return;
+        }
+        // 同一片段在尚未完全淡出时重新触发，平滑承接现有权重避免突兀回零跳变
+        boolean resumingSameClip = !snap
+                && this.activeClip != null
+                && this.activeClip.id().equals(clip.id())
+                && this.transitionAlpha > 1.0E-4F
+                && clip.transitionInTicks() > 0;
+
         this.activeClip = clip;
-        this.playbackTick = 0.0F;
         this.loopOverride = loop;
         this.playing = !clip.isStaticPose();
         this.stopping = false;
+
+        if (resumingSameClip) {
+            int maxTick = Math.max(0, clip.durationTicks());
+            this.playbackTick = Mth.clamp(this.playbackTick, 0.0F, maxTick);
+            this.pendingSnap = false;
+            return;
+        }
+
+        this.playbackTick = 0.0F;
         if (snap || clip.transitionInTicks() <= 0) {
             this.transitionAlpha = 1.0F;
             this.pendingSnap = snap;
@@ -144,14 +247,14 @@ public final class GiantessActionPlayer {
 
     /** 暂停或恢复播放当前多帧动作。 */
     public void setPlaying(boolean playing) {
-        if (this.activeClip != null && !this.activeClip.isStaticPose()) {
+        if (this.activeClip != null && !this.activeClip.isStaticPose() && !this.stopping) {
             this.playing = playing;
         }
     }
 
     /** 设置当前播放游标（支持时间轴拖拽预览）。 */
     public void seek(float tick, boolean snap) {
-        if (this.activeClip == null) {
+        if (this.activeClip == null || !Float.isFinite(tick)) {
             return;
         }
         int maxTick = Math.max(0, this.activeClip.durationTicks());
@@ -165,20 +268,24 @@ public final class GiantessActionPlayer {
     /** 停止当前动作（支持淡出或立即清除）。 */
     public void stop(boolean immediate) {
         if (this.activeClip == null) {
-            this.transitionAlpha = 0.0F;
-            this.stopping = false;
-            this.playing = false;
+            this.clearActiveClipState();
+            if (!this.poseStudioFrozen) {
+                this.hasFrozenBase = false;
+            }
             return;
         }
-        if (immediate || this.activeClip.transitionOutTicks() <= 0) {
-            this.activeClip = null;
-            this.transitionAlpha = 0.0F;
-            this.stopping = false;
-            this.playing = false;
-            this.playbackTick = 0.0F;
+        if (immediate || this.activeClip.transitionOutTicks() <= 0 || this.transitionAlpha <= 1.0E-4F) {
+            this.clearActiveClipState();
+            if (!this.poseStudioFrozen) {
+                this.hasFrozenBase = false;
+            }
         } else {
             this.stopping = true;
             this.playing = false;
+            this.pendingSnap = false;
+            if (!this.poseStudioFrozen) {
+                this.hasFrozenBase = false;
+            }
         }
     }
 
@@ -186,44 +293,67 @@ public final class GiantessActionPlayer {
      * 每服务端 tick 步进播放进度与淡入淡出权重，并将 Layer 1 混合至 {@link LayerState}。
      */
     public void tickAndApply(LayerState state) {
+        if (state == null) {
+            return;
+        }
+
+        // 0. 冻结态保护：首次冻结捕获 Layer 0 基准，后续帧先复原基准再叠加 Layer 1
+        boolean frozenNow = this.isPoseStudioFrozen();
+        if (frozenNow) {
+            if (!this.hasFrozenBase) {
+                this.frozenBaseState.copyFrom(state);
+                this.hasFrozenBase = true;
+            } else {
+                state.copyFrom(this.frozenBaseState);
+            }
+        } else {
+            this.hasFrozenBase = false;
+        }
+
         ActionClip clip = this.activeClip;
         if (clip == null) {
             return;
         }
 
-        // 1. 步进过渡权重
+        // 1. 步进过渡权重（严格防除零，淡出归零时彻底清空活动片段避免性能残留）
         if (this.stopping) {
-            float step = clip.transitionOutTicks() > 0 ? (1.0F / clip.transitionOutTicks()) : 1.0F;
+            int outTicks = clip.transitionOutTicks();
+            float step = outTicks > 0 ? (1.0F / (float) outTicks) : 1.0F;
             this.transitionAlpha = Math.max(0.0F, this.transitionAlpha - step);
             if (this.transitionAlpha <= 1.0E-4F) {
-                this.activeClip = null;
-                this.stopping = false;
-                this.playing = false;
-                this.playbackTick = 0.0F;
+                this.clearActiveClipState();
                 return;
             }
         } else if (this.transitionAlpha < 1.0F) {
-            float step = clip.transitionInTicks() > 0 ? (1.0F / clip.transitionInTicks()) : 1.0F;
+            int inTicks = clip.transitionInTicks();
+            float step = inTicks > 0 ? (1.0F / (float) inTicks) : 1.0F;
             this.transitionAlpha = Math.min(1.0F, this.transitionAlpha + step);
         }
 
         // 2. 步进多帧播放游标
         if (this.playing && !clip.isStaticPose()) {
-            this.playbackTick += 1.0F;
             int dur = clip.durationTicks();
-            if (this.playbackTick > dur) {
-                if (this.loopOverride || clip.loop()) {
-                    this.playbackTick = dur > 0 ? (this.playbackTick % dur) : 0.0F;
-                } else {
-                    this.playbackTick = dur;
-                    this.playing = false;
+            if (dur <= 0) {
+                this.playbackTick = 0.0F;
+                this.playing = false;
+            } else {
+                this.playbackTick += 1.0F;
+                if (this.playbackTick > dur) {
+                    if (this.loopOverride || clip.loop()) {
+                        this.playbackTick = this.playbackTick % dur;
+                    } else {
+                        this.playbackTick = dur;
+                        this.playing = false;
+                    }
                 }
             }
         }
 
-        // 3. 按 blendMode 与权重混合到 LayerState（随后在 Layer 2 做解剖限位钳位）
-        float globalW = Mth.clamp(this.blendWeight * this.transitionAlpha, 0.0F, 1.0F);
-        if (globalW <= 1.0E-4F) {
+        // 3. 按 smoothstep 过渡曲线与 blendMode 混合到 LayerState（随后在 Layer 2 做解剖限位钳位）
+        float alpha = Mth.clamp(this.transitionAlpha, 0.0F, 1.0F);
+        float easedAlpha = alpha * alpha * (3.0F - 2.0F * alpha);
+        float globalW = Mth.clamp(this.blendWeight * easedAlpha, 0.0F, 1.0F);
+        if (globalW <= 1.0E-5F) {
             return;
         }
         boolean additive = clip.blendMode() == ActionClip.BlendMode.ADDITIVE;
@@ -251,13 +381,23 @@ public final class GiantessActionPlayer {
         state.rightLegLowX = Mth.clamp(state.rightLegLowX, -152.0F, 0.0F);
     }
 
+    private void clearActiveClipState() {
+        this.activeClip = null;
+        this.transitionAlpha = 0.0F;
+        this.stopping = false;
+        this.playing = false;
+        this.playbackTick = 0.0F;
+        this.loopOverride = false;
+        this.pendingSnap = false;
+    }
+
     private void applyBone(LayerState s, ActionClip clip, GiantessBoneSlot slot, float globalW, boolean additive) {
         PoseBoneFrame f = clip.sampleBone(slot, this.playbackTick);
         if (f == null) {
             return;
         }
         float w = Mth.clamp(globalW * f.weight(), 0.0F, 1.0F);
-        if (w <= 1.0E-4F) {
+        if (w <= 1.0E-5F) {
             return;
         }
         switch (slot) {
@@ -371,7 +511,11 @@ public final class GiantessActionPlayer {
         return additive ? (base + target * weight) : Mth.lerp(weight, base, target);
     }
 
-    /** 写入实体 NBT（保证重载存档/区块卸载后摆拍姿态不丢失）。 */
+    /**
+     * 写入实体 NBT（保证重载存档/区块卸载后摆拍姿态与内置动作不丢失）。
+     * {@code builtin:} 片段仅保存 ID，重载时直接回查最新内置定义以节省实体 NBT 体积；
+     * 正在淡出停止的动作不再写入，避免重载后误恢复。
+     */
     public CompoundTag saveToNbt() {
         CompoundTag tag = new CompoundTag();
         tag.putBoolean("PoseStudioFrozen", this.poseStudioFrozen);
@@ -380,38 +524,57 @@ public final class GiantessActionPlayer {
         tag.putBoolean("Playing", this.playing);
         tag.putBoolean("Loop", this.loopOverride);
         tag.putFloat("BlendWeight", this.blendWeight);
-        if (this.activeClip != null) {
-            tag.putString("ActiveClipId", this.activeClip.id());
-            tag.putString("ActiveClipJson", ActionPackCodec.toJson(this.activeClip));
+        if (this.activeClip != null && !this.stopping) {
+            String id = this.activeClip.id();
+            tag.putString("ActiveClipId", id);
+            if (!ActionClipCatalog.isBuiltinId(id)) {
+                tag.putString("ActiveClipJson", ActionPackCodec.toJson(this.activeClip));
+            }
         }
         return tag;
     }
 
-    /** 从实体 NBT 恢复播放器状态。 */
-    public void loadFromNbt(CompoundTag tag) {
+    /** 从实体 NBT 恢复播放器状态（优先解析最新 {@code builtin:} 定义，其余回退内嵌 JSON 或目录查询）。 */
+    public void loadFromNbt(@Nullable CompoundTag tag) {
+        if (tag == null) {
+            return;
+        }
         this.poseStudioFrozen = tag.getBoolean("PoseStudioFrozen");
         this.suppressLookAtOverride = tag.getBoolean("SuppressLookAt");
-        this.playbackTick = Math.max(0.0F, tag.getFloat("PlaybackTick"));
+        float rawTick = tag.getFloat("PlaybackTick");
+        this.playbackTick = Float.isFinite(rawTick) ? Math.max(0.0F, rawTick) : 0.0F;
         this.playing = tag.getBoolean("Playing");
         this.loopOverride = tag.getBoolean("Loop");
-        this.blendWeight = tag.contains("BlendWeight") ? Mth.clamp(tag.getFloat("BlendWeight"), 0.0F, 1.0F) : 1.0F;
+        float rawWeight = tag.contains("BlendWeight") ? tag.getFloat("BlendWeight") : 1.0F;
+        this.blendWeight = Float.isFinite(rawWeight) ? Mth.clamp(rawWeight, 0.0F, 1.0F) : 1.0F;
         this.stopping = false;
         this.activeClip = null;
-        if (tag.contains("ActiveClipJson")) {
-            ActionClip decoded = ActionPackCodec.fromJson(tag.getString("ActiveClipJson"));
-            if (decoded != null) {
-                this.activeClip = decoded;
-                this.transitionAlpha = 1.0F;
-                this.pendingSnap = true;
-            }
+        this.transitionAlpha = 0.0F;
+        this.pendingSnap = false;
+        this.hasFrozenBase = false;
+
+        String clipId = tag.contains("ActiveClipId") ? tag.getString("ActiveClipId") : "";
+        if (ActionClipCatalog.isBuiltinId(clipId)) {
+            this.activeClip = ActionClipCatalog.get(clipId);
         }
-        if (this.activeClip == null && tag.contains("ActiveClipId")) {
-            ActionClip registered = ActionClipCatalog.get(tag.getString("ActiveClipId"));
-            if (registered != null) {
-                this.activeClip = registered;
-                this.transitionAlpha = 1.0F;
-                this.pendingSnap = true;
+        if (this.activeClip == null && tag.contains("ActiveClipJson")) {
+            this.activeClip = ActionPackCodec.fromJson(tag.getString("ActiveClipJson"));
+        }
+        if (this.activeClip == null && !clipId.isBlank()) {
+            this.activeClip = ActionClipCatalog.get(clipId);
+        }
+
+        if (this.activeClip != null) {
+            int maxTick = Math.max(0, this.activeClip.durationTicks());
+            this.playbackTick = Mth.clamp(this.playbackTick, 0.0F, maxTick);
+            if (this.activeClip.isStaticPose()) {
+                this.playing = false;
             }
+            this.transitionAlpha = 1.0F;
+            this.pendingSnap = true;
+        } else {
+            this.playbackTick = 0.0F;
+            this.playing = false;
         }
     }
 }

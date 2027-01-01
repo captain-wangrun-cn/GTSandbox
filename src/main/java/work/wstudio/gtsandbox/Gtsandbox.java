@@ -3,14 +3,10 @@ package work.wstudio.gtsandbox;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.world.food.FoodProperties;
-import net.minecraft.world.item.BlockItem;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.state.BlockBehaviour;
-import net.minecraft.world.level.material.MapColor;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
@@ -31,6 +27,7 @@ import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
 
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
+import work.wstudio.gtsandbox.api.pose.ActionClipCatalog;
 import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
 import work.wstudio.gtsandbox.client.renderer.GiantessDummyRenderer;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
@@ -40,7 +37,7 @@ import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
 
 /**
- * GTSandbox 模组主入口：负责注册方块、物品、实体、创造栏、网络通道与配置。
+ * GTSandbox 模组主入口：负责注册物品、实体、创造栏、网络通道与配置。
  */
 @Mod(Gtsandbox.MODID)
 public class Gtsandbox {
@@ -51,28 +48,9 @@ public class Gtsandbox {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     // 延迟注册器（命名空间统一为 gtsandbox）
-    public static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, MODID);
     public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MODID);
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
-
-    // 示例方块及其对应物品（gtsandbox:example_block）
-    public static final RegistryObject<Block> EXAMPLE_BLOCK = BLOCKS.register(
-            "example_block",
-            () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.STONE))
-    );
-    public static final RegistryObject<Item> EXAMPLE_BLOCK_ITEM = ITEMS.register(
-            "example_block",
-            () -> new BlockItem(EXAMPLE_BLOCK.get(), new Item.Properties())
-    );
-
-    // 示例食物物品（gtsandbox:example_item）
-    public static final RegistryObject<Item> EXAMPLE_ITEM = ITEMS.register(
-            "example_item",
-            () -> new Item(new Item.Properties().food(
-                    new FoodProperties.Builder().alwaysEat().nutrition(1).saturationMod(2f).build()
-            ))
-    );
 
     // 第一阶段巨大娘白模刷怪蛋（自动记录放置者为实体主人）
     public static final RegistryObject<Item> GIANTESS_DUMMY_SPAWN_EGG = ITEMS.register(
@@ -93,16 +71,16 @@ public class Gtsandbox {
     );
 
     // 模组创造模式物品栏（位于战斗栏之后）
-    public static final RegistryObject<CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register(
-            "example_tab",
+    public static final RegistryObject<CreativeModeTab> GTSANDBOX_TAB = CREATIVE_MODE_TABS.register(
+            "gtsandbox_tab",
             () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.gtsandbox"))
                     .withTabsBefore(CreativeModeTabs.COMBAT)
                     .icon(() -> GIANTESS_CONTROLLER.get().getDefaultInstance())
                     .displayItems((parameters, output) -> {
                         output.accept(GIANTESS_CONTROLLER.get());
                         output.accept(SURVIVAL_CONTROLLER.get());
                         output.accept(GIANTESS_DUMMY_SPAWN_EGG.get());
-                        output.accept(EXAMPLE_ITEM.get());
                     })
                     .build()
     );
@@ -114,7 +92,6 @@ public class Gtsandbox {
         modEventBus.addListener(this::commonSetup);
 
         // 2. 将各类延迟注册器挂载到 Mod 事件总线
-        BLOCKS.register(modEventBus);
         ITEMS.register(modEventBus);
         ModEntities.register(modEventBus);
         CREATIVE_MODE_TABS.register(modEventBus);
@@ -133,14 +110,12 @@ public class Gtsandbox {
         event.enqueueWork(() -> {
             ModNetwork.register();
             GtsandboxAddonRegistry.getInstance().bootstrap();
+            ActionClipCatalog.bootstrap();
         });
-        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道与扩展包系统已注册");
+        LOGGER.info("[GTSandbox] 通用初始化完成，网络通道、扩展包系统与动作目录已注册");
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
-        if (event.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS) {
-            event.accept(EXAMPLE_BLOCK_ITEM);
-        }
         if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) {
             event.accept(GIANTESS_DUMMY_SPAWN_EGG);
         }

@@ -29,5 +29,15 @@ public enum GiantessSoundSlot {
     /** 玩家攀爬柔和布料角色时的衣料摩擦声 */
     CLIMB_PLAYER_CLOTH,
     /** 玩家攀爬硬质素体角色时的攀爬声 */
-    CLIMB_PLAYER_LADDER
+    CLIMB_PLAYER_LADDER,
+    /** 情绪语音槽：惊讶 */
+    VOICE_SURPRISE,
+    /** 情绪语音槽：开心 / 轻笑 */
+    VOICE_HAPPY,
+    /** 情绪语音槽：吃痛 / 轻哼 */
+    VOICE_HURT,
+    /** 情绪语音槽：委屈 / 抽泣 */
+    VOICE_SOB,
+    /** 情绪语音槽：安心 / 舒口气 */
+    VOICE_RELIEF
 }

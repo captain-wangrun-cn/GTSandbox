@@ -110,6 +110,13 @@ public class Config {
             .comment("Footstep entity avoidance mode: 0=CAUTIOUS(default), 1=ALLY_ONLY, 2=UNCONSCIOUS")
             .defineInRange("footstepAvoidanceMode", FootstepSafetyAvoidance.AvoidanceMode.CAUTIOUS.getId(), 0, 2);
 
+    private static final ForgeConfigSpec.BooleanValue ALLOW_DEBUG_DELETE_STORY_PROTAGONIST = BUILDER
+            .comment("Debug override: allow creative terminal to delete story-locked protagonist giantess (default false)")
+            .define("allowDebugDeleteStoryProtagonist", false);
+
+    /** 调试开关：是否允许在剧情锁定状态下删除剧情主角巨大娘（默认关闭） */
+    public static volatile boolean allowDebugDeleteStoryProtagonist = false;
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -137,6 +144,7 @@ public class Config {
         // 同步真实视觉与落脚点避让默认模式
         GiantessVisionSystem.enabled = ENABLE_VISION_SYSTEM.get();
         FootstepSafetyAvoidance.globalMode = FootstepSafetyAvoidance.AvoidanceMode.byId(FOOTSTEP_AVOIDANCE_MODE.get());
+        allowDebugDeleteStoryProtagonist = ALLOW_DEBUG_DELETE_STORY_PROTAGONIST.get();
 
         StompDamageRules.enableStompDamage = ENABLE_STOMP_DAMAGE.get();
         StompDamageRules.damageOwner = STOMP_DAMAGE_OWNER.get();

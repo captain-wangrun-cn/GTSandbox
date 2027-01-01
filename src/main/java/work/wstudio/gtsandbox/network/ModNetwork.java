@@ -36,6 +36,7 @@ import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.GiantessRegistrySavedData;
 import work.wstudio.gtsandbox.world.GiantessStompFeedback;
 import work.wstudio.gtsandbox.world.StompDamageRules;
+import work.wstudio.gtsandbox.world.StoryStateSavedData;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -222,6 +223,7 @@ public final class ModNetwork {
 
         nextPacketId = AddonNetworkPackets.registerAll(CHANNEL, nextPacketId);
         nextPacketId = PoseStudioPackets.registerAll(CHANNEL, nextPacketId);
+        nextPacketId = AcousticSoundPackets.registerAll(CHANNEL, nextPacketId);
     }
 
     public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId,
@@ -254,6 +256,7 @@ public final class ModNetwork {
         boolean survivalMode = isSurvivalController(controller);
 
         GiantessRegistrySavedData registry = GiantessRegistrySavedData.get(level);
+        boolean storyLocked = StoryStateSavedData.isStoryLocked(level);
         Set<UUID> loadedIds = new HashSet<>();
         List<GiantessSummary> summaries = new ArrayList<>();
 
@@ -288,7 +291,10 @@ public final class ModNetwork {
                     giantess.getDirectedAttackMode(),
                     giantess.hasOwner(),
                     giantess.isOwner(player),
-                    true
+                    true,
+                    giantess.isStoryProtagonist(),
+                    storyLocked && giantess.isStoryProtagonist() && !Config.allowDebugDeleteStoryProtagonist,
+                    giantess.isIncapacitated()
             ));
         }
 
@@ -323,6 +329,9 @@ public final class ModNetwork {
                     GiantessDirectedAttackController.MODE_NONE,
                     entry.ownerUuid() != null,
                     entry.isOwner(player.getUUID()),
+                    false,
+                    entry.storyProtagonist(),
+                    storyLocked && entry.storyProtagonist() && !Config.allowDebugDeleteStoryProtagonist,
                     false
             ));
         }
@@ -591,6 +600,14 @@ public final class ModNetwork {
                 }
 
                 if (msg.actionId == ACTION_TOGGLE_THROW_FALL_DAMAGE) {
+                    if (!player.hasPermissions(2)) {
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.message.action.op_required", tag), true);
+                        if (msg.refreshGui) {
+                            sendGiantessListTo(player, false);
+                        }
+                        return;
+                    }
                     boolean nextState = !GiantessDummyEntity.enableThrowFallDamage;
                     Config.setThrowFallDamage(nextState);
                     if (msg.refreshGui) {
@@ -599,11 +616,11 @@ public final class ModNetwork {
                     return;
                 }
 
-                if (handleStompRuleAction(player, msg.actionId, msg.floatValue, msg.refreshGui)) {
+                if (handleStompRuleAction(player, tag, msg.actionId, msg.floatValue, msg.refreshGui)) {
                     return;
                 }
 
-                if (handleSandboxRuleAction(player, msg.actionId, msg.floatValue, msg.refreshGui)) {
+                if (handleSandboxRuleAction(player, tag, msg.actionId, msg.floatValue, msg.refreshGui)) {
                     return;
                 }
 
@@ -714,6 +731,13 @@ public final class ModNetwork {
                         player.teleportTo(level, px, py, pz, player.getYRot(), player.getXRot());
                     }
                     case ACTION_DELETE -> {
+                        if (StoryStateSavedData.isStoryLocked(level)
+                                && target.isStoryProtagonist()
+                                && !Config.allowDebugDeleteStoryProtagonist) {
+                            player.displayClientMessage(
+                                    Component.translatable("gtsandbox.gui.control.delete.story_blocked"), true);
+                            break;
+                        }
                         target.releaseImmediately(false);
                         target.discard();
                         if (!controller.isEmpty() && target.getUUID().equals(GiantessControllerItem.getSelectedUuid(controller))) {
@@ -823,8 +847,19 @@ public final class ModNetwork {
                     }
                 }
                 case ACTION_DELETE -> {
+                    boolean storyLocked = StoryStateSavedData.isStoryLocked(level);
+                    if (storyLocked && entry.storyProtagonist() && !Config.allowDebugDeleteStoryProtagonist) {
+                        player.displayClientMessage(
+                                Component.translatable("gtsandbox.gui.control.delete.story_blocked"), true);
+                        break;
+                    }
                     GiantessDummyEntity loaded = GiantessRegistrySavedData.forceLoadAndResolve(level, entry);
                     if (loaded != null) {
+                        if (storyLocked && loaded.isStoryProtagonist() && !Config.allowDebugDeleteStoryProtagonist) {
+                            player.displayClientMessage(
+                                    Component.translatable("gtsandbox.gui.control.delete.story_blocked"), true);
+                            break;
+                        }
                         loaded.releaseImmediately(false);
                         loaded.discard();
                     }
@@ -848,8 +883,26 @@ public final class ModNetwork {
             return true;
         }
 
-        private static boolean handleStompRuleAction(ServerPlayer player, int actionId,
+        private static boolean handleStompRuleAction(ServerPlayer player, Component tag, int actionId,
                                                      float floatValue, boolean refreshGui) {
+            boolean isStompRule = actionId == ACTION_TOGGLE_STOMP_DAMAGE
+                    || actionId == ACTION_SET_STOMP_DAMAGE_MULTIPLIER
+                    || actionId == ACTION_TOGGLE_STOMP_OWNER
+                    || actionId == ACTION_TOGGLE_STOMP_FRIENDLY
+                    || actionId == ACTION_TOGGLE_STOMP_NEUTRAL
+                    || actionId == ACTION_TOGGLE_STOMP_HOSTILE
+                    || actionId == ACTION_TOGGLE_STOMP_OTHER_PLAYERS;
+            if (!isStompRule) {
+                return false;
+            }
+            if (!player.hasPermissions(2)) {
+                player.displayClientMessage(
+                        Component.translatable("gtsandbox.message.action.op_required", tag), true);
+                if (refreshGui) {
+                    sendGiantessListTo(player, false);
+                }
+                return true;
+            }
             if (actionId == ACTION_TOGGLE_STOMP_DAMAGE) {
                 Config.setStompDamageEnabled(!StompDamageRules.enableStompDamage);
             } else if (actionId == ACTION_SET_STOMP_DAMAGE_MULTIPLIER) {
@@ -874,8 +927,25 @@ public final class ModNetwork {
             return true;
         }
 
-        private static boolean handleSandboxRuleAction(ServerPlayer player, int actionId,
+        private static boolean handleSandboxRuleAction(ServerPlayer player, Component tag, int actionId,
                                                        float floatValue, boolean refreshGui) {
+            boolean isSandboxRule = actionId == ACTION_TOGGLE_VISION
+                    || actionId == ACTION_SET_AVOIDANCE_MODE
+                    || actionId == ACTION_SET_DESTRUCTION_LEVEL
+                    || actionId == ACTION_TOGGLE_PROTECT_BUILDINGS
+                    || actionId == ACTION_TOGGLE_FULL_BODY_DESTRUCTION
+                    || actionId == ACTION_TOGGLE_DIRECTED_FOLLOW_GLOBAL;
+            if (!isSandboxRule) {
+                return false;
+            }
+            if (!player.hasPermissions(2)) {
+                player.displayClientMessage(
+                        Component.translatable("gtsandbox.message.action.op_required", tag), true);
+                if (refreshGui) {
+                    sendGiantessListTo(player, false);
+                }
+                return true;
+            }
             if (actionId == ACTION_TOGGLE_VISION) {
                 Config.setVisionSystemEnabled(!GiantessVisionSystem.enabled);
             } else if (actionId == ACTION_SET_AVOIDANCE_MODE) {

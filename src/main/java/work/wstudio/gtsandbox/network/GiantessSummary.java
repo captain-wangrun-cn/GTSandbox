@@ -27,7 +27,10 @@ public record GiantessSummary(
         int directedAttackMode,
         boolean hasOwner,
         boolean ownedByMe,
-        boolean loaded
+        boolean loaded,
+        boolean storyProtagonist,
+        boolean storyDeleteProtected,
+        boolean incapacitated
 ) {
     public void write(FriendlyByteBuf buf) {
         buf.writeUUID(this.uuid);
@@ -50,6 +53,9 @@ public record GiantessSummary(
         buf.writeBoolean(this.hasOwner);
         buf.writeBoolean(this.ownedByMe);
         buf.writeBoolean(this.loaded);
+        buf.writeBoolean(this.storyProtagonist);
+        buf.writeBoolean(this.storyDeleteProtected);
+        buf.writeBoolean(this.incapacitated);
     }
 
     public static GiantessSummary read(FriendlyByteBuf buf) {
@@ -73,6 +79,9 @@ public record GiantessSummary(
                 buf.readVarInt(),
                 buf.readBoolean(),
                 buf.readBoolean(),
+                buf.readBoolean(),
+                buf.readBoolean(),
+                buf.readBoolean(),
                 buf.readBoolean()
         );
     }
@@ -80,6 +89,9 @@ public record GiantessSummary(
     public String getStatusText() {
         if (!this.loaded) {
             return "未加载";
+        }
+        if (this.incapacitated) {
+            return "倒地休眠";
         }
         if (this.directedAttackMode != work.wstudio.gtsandbox.entity.GiantessDirectedAttackController.MODE_NONE) {
             return work.wstudio.gtsandbox.entity.GiantessDirectedAttackController.getModeDisplayName(this.directedAttackMode);
@@ -109,6 +121,9 @@ public record GiantessSummary(
     public String getStatusTranslationKey() {
         if (!this.loaded) {
             return "gtsandbox.status.unloaded";
+        }
+        if (this.incapacitated) {
+            return "gtsandbox.status.incapacitated";
         }
         if (this.directedAttackMode != work.wstudio.gtsandbox.entity.GiantessDirectedAttackController.MODE_NONE) {
             return work.wstudio.gtsandbox.entity.GiantessDirectedAttackController

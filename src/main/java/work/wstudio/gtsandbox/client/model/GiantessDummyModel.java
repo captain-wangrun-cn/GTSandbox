@@ -602,7 +602,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
         CoreGeoBone rightEyelid = this.getAnimationProcessor().getBone("RightEyelid");
         if (leftEyelid != null || rightEyelid != null) {
-            float closedScaleY = GiantessModelCatalog.MODEL_SHALIN.equals(modelId) ? 0.0F : 0.05F;
+            float closedScaleY = (GiantessModelCatalog.MODEL_SHALIN.equals(modelId)
+                    || GiantessModelCatalog.MODEL_SHALIN_BASE.equals(modelId)) ? 0.0F : 0.05F;
             if (leftEyelid != null) {
                 leftEyelid.setScaleY(closedScaleY);
             }

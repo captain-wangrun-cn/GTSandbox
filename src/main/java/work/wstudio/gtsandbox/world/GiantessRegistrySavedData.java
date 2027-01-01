@@ -45,7 +45,8 @@ public class GiantessRegistrySavedData extends SavedData {
             boolean following,
             boolean hasGoto,
             boolean rushing,
-            @Nullable UUID ownerUuid
+            @Nullable UUID ownerUuid,
+            boolean storyProtagonist
     ) {
         public String resolveDisplayName(int fallbackIndex) {
             if (this.customName != null && !this.customName.isBlank()) {
@@ -73,7 +74,8 @@ public class GiantessRegistrySavedData extends SavedData {
                     && this.rushing == other.rushing
                     && java.util.Objects.equals(this.customName, other.customName)
                     && java.util.Objects.equals(this.modelPreset, other.modelPreset)
-                    && java.util.Objects.equals(this.ownerUuid, other.ownerUuid);
+                    && java.util.Objects.equals(this.ownerUuid, other.ownerUuid)
+                    && this.storyProtagonist == other.storyProtagonist;
         }
 
         private CompoundTag toNbt() {
@@ -97,6 +99,7 @@ public class GiantessRegistrySavedData extends SavedData {
             if (this.ownerUuid != null) {
                 tag.putUUID("OwnerUUID", this.ownerUuid);
             }
+            tag.putBoolean("StoryProtagonist", this.storyProtagonist);
             return tag;
         }
 
@@ -126,7 +129,8 @@ public class GiantessRegistrySavedData extends SavedData {
                     tag.getBoolean("Following"),
                     tag.getBoolean("HasGoto"),
                     tag.getBoolean("Rushing"),
-                    owner
+                    owner,
+                    tag.getBoolean("StoryProtagonist")
             );
         }
     }
@@ -202,7 +206,8 @@ public class GiantessRegistrySavedData extends SavedData {
                 entity.isFollowingPlayer(),
                 entity.hasGotoTarget(),
                 entity.isOneShotRushActive(),
-                entity.getOwnerUuid()
+                entity.getOwnerUuid(),
+                entity.isStoryProtagonist()
         );
         Entry prev = this.entries.get(next.uuid());
         if (prev != null && prev.isCloseTo(next)) {

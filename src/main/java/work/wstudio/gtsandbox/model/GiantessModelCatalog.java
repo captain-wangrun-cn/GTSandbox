@@ -24,6 +24,7 @@ public final class GiantessModelCatalog {
     public static final String MODEL_AILEEN_COAT = "aileen_coat";
     public static final String MODEL_AILEEN_NOCOAT = "aileen_nocoat";
     public static final String MODEL_SHALIN = "shalin";
+    public static final String MODEL_SHALIN_BASE = "shalin_base";
     public static final String DEFAULT_MODEL_ID = MODEL_DUMMY;
     public static final String EXTERNAL_PREFIX = "ext:";
     public static final int MAX_MODEL_ID_LENGTH = 96;
@@ -86,10 +87,24 @@ public final class GiantessModelCatalog {
 
     public static final GiantessModelDescriptor BUILTIN_SHALIN = new GiantessModelDescriptor(
             MODEL_SHALIN,
-            "沙林（素体测试）",
+            "沙林",
             "GTSandbox",
             "All Rights Reserved",
-            "看板娘沙林第一阶段 YSM 风格素体测试版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
+            "看板娘沙林常服版，含雾白滚边简裙（4片物理裙摆）、深蓝三角巾、棕色斜挎小腰包与立体眼耳尾动画",
+            false,
+            true,
+            GiantessModelDescriptor.HorizonPalette.SHALIN_DEFAULT,
+            ModelAlignmentMetrics.IDENTITY,
+            GiantessRigProportions.STANDARD,
+            "内置 16/16 双段 IK + 脚踝贴地 + 裙摆/发丝/耳尾动画"
+    );
+
+    public static final GiantessModelDescriptor BUILTIN_SHALIN_BASE = new GiantessModelDescriptor(
+            MODEL_SHALIN_BASE,
+            "沙林（素体）",
+            "GTSandbox",
+            "All Rights Reserved",
+            "看板娘沙林素体版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
             false,
             true,
             GiantessModelDescriptor.HorizonPalette.SHALIN_DEFAULT,
@@ -114,6 +129,7 @@ public final class GiantessModelCatalog {
         map.put(MODEL_AILEEN_COAT, BUILTIN_AILEEN_COAT);
         map.put(MODEL_AILEEN_NOCOAT, BUILTIN_AILEEN_NOCOAT);
         map.put(MODEL_SHALIN, BUILTIN_SHALIN);
+        map.put(MODEL_SHALIN_BASE, BUILTIN_SHALIN_BASE);
         return Collections.unmodifiableMap(map);
     }
 
