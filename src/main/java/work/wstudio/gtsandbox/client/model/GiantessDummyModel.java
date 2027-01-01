@@ -1,8 +1,12 @@
 package work.wstudio.gtsandbox.client.model;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
@@ -56,10 +60,19 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    private static final float MAX_PUPIL_OFFSET_X = 0.16F;     // 眼白框内水平安全位移（px）
+    private static final float MAX_PUPIL_OFFSET_Y = 0.08F;     // 眼白框内垂直安全位移（px）
+    private static final float EYE_TRACK_MAX_YAW_DEG = 35.0F;
+    private static final float EYE_TRACK_MAX_PITCH_DEG = 30.0F;
+    private static final float EYE_FOV_YAW_DEG = 78.0F;
+    private static final float EYE_FOV_PITCH_DEG = 68.0F;
+    private static final float EYE_SMOOTH_ALPHA = 0.22F;
+
     @Nullable
     private BakedGeoModel activeBakedModel;
     private final Set<String> loggedExternalModelIds = new HashSet<>();
     private final Map<UUID, Long> lastRigSyncTimeMs = new HashMap<>();
+    private final Map<UUID, float[]> eyeOffsetState = new HashMap<>();
 
     private static String resolveModelId(@Nullable GiantessDummyEntity animatable) {
         return animatable != null
@@ -158,6 +171,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         this.resetSingleBoneToInitialSnapshot("RightEyelid");
         this.resetSingleBoneToInitialSnapshot("LeftEyebrow");
         this.resetSingleBoneToInitialSnapshot("RightEyebrow");
+        this.resetSingleBoneToInitialSnapshot("LeftPupil");
+        this.resetSingleBoneToInitialSnapshot("RightPupil");
         super.applyMolangQueries(animatable, animTime);
     }
 
@@ -234,9 +249,12 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             setBoneRotationDeg(head, finalHeadPitch, finalHeadYaw, finalHeadRoll, preserveRestPose);
         }
 
-        // 1.5 猫咪蜷缩睡眠态温柔闭眼（覆盖 idle 眨眼通道，兼容单片眼睑贴片与双侧缩放压扁式眼眶）
+        // 1.5 猫咪蜷缩睡眠态温柔闭眼；睁眼时驱动独立瞳孔/高光骨骼跟随视线目标微动
         if (animatable.areEyesClosed()) {
             this.applyClosedEyesPose(rig);
+            this.eyeOffsetState.remove(animatable.getUUID());
+        } else {
+            this.applyEyeTrackingPose(animatable, s);
         }
 
         // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（支持无独立骨盆与非嵌套双腿外置模型）
@@ -443,6 +461,99 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (rightArmLower != null) {
             setBoneRotationDeg(rightArmLower, rArmLowX, 0.0F, 0.0F, false);
         }
+    }
+
+    /**
+     * 独立瞳孔/眼神高光追踪（适配艾琳及包含 {@code LeftPupil}/{@code RightPupil} 的精模）：
+     * - 优先跟踪当前被抓握的实体或视野前方的本地玩家，头部因脚边/头顶保护而稳住时眼睛仍会自然注视；
+     * - 无外部目标时随头部相对身体偏转角产生轻微“眼神先行”偏移；
+     * - 位移严格限制在 {@code EyesBase} 眼眶范围内，避免穿模。
+     */
+    private void applyEyeTrackingPose(GiantessDummyEntity animatable, GiantessClientPoseSmoother smoother) {
+        CoreGeoBone leftPupil = this.getAnimationProcessor().getBone("LeftPupil");
+        CoreGeoBone rightPupil = this.getAnimationProcessor().getBone("RightPupil");
+        if (leftPupil == null && rightPupil == null) {
+            return;
+        }
+
+        float desiredNormX = 0.0F;
+        float desiredNormY = 0.0F;
+        boolean matchedTarget = false;
+
+        if (!animatable.isClientPreviewDummy()) {
+            Entity focus = this.resolveEyeFocusTarget(animatable);
+            if (focus != null) {
+                Vec3 eyePos = animatable.getEyePosition();
+                Vec3 targetPos = focus.getEyePosition();
+                double dx = targetPos.x - eyePos.x;
+                double dy = targetPos.y - eyePos.y;
+                double dz = targetPos.z - eyePos.z;
+                double horiz = Math.hypot(dx, dz);
+                if (horiz > 1.0E-4D || Math.abs(dy) > 1.0E-4D) {
+                    float targetYawDeg = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
+                    float targetPitchDeg = (float) (-(Mth.atan2(dy, horiz) * Mth.RAD_TO_DEG));
+                    float bodyYawDeg = animatable.yBodyRot;
+                    float headYawDeg = Mth.wrapDegrees(bodyYawDeg + smoother.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW));
+                    float headPitchDeg = smoother.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
+
+                    float relYawDeg = Mth.wrapDegrees(targetYawDeg - headYawDeg);
+                    float relPitchDeg = targetPitchDeg - headPitchDeg;
+                    if (Math.abs(relYawDeg) <= EYE_FOV_YAW_DEG && Math.abs(relPitchDeg) <= EYE_FOV_PITCH_DEG) {
+                        // Bedrock 面朝 -Z：角色右侧为 -X、下方为 -Y
+                        desiredNormX = -Mth.clamp(relYawDeg / EYE_TRACK_MAX_YAW_DEG, -1.0F, 1.0F);
+                        desiredNormY = -Mth.clamp(relPitchDeg / EYE_TRACK_MAX_PITCH_DEG, -1.0F, 1.0F);
+                        matchedTarget = true;
+                    }
+                }
+            }
+        }
+
+        if (!matchedTarget) {
+            // 无近距目标时按头部相对偏转产生轻微“眼神领头”效果
+            float headRelYaw = smoother.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW);
+            float headPitch = smoother.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
+            desiredNormX = -Mth.clamp(headRelYaw / 75.0F, -0.55F, 0.55F);
+            desiredNormY = -Mth.clamp(headPitch / 55.0F, -0.55F, 0.55F);
+        }
+
+        float targetX = desiredNormX * MAX_PUPIL_OFFSET_X;
+        float targetY = desiredNormY * MAX_PUPIL_OFFSET_Y;
+        float[] state = this.eyeOffsetState.computeIfAbsent(animatable.getUUID(), id -> new float[]{0.0F, 0.0F});
+        state[0] = Mth.lerp(EYE_SMOOTH_ALPHA, state[0], targetX);
+        state[1] = Mth.lerp(EYE_SMOOTH_ALPHA, state[1], targetY);
+
+        applyPupilOffset(leftPupil, state[0], state[1]);
+        applyPupilOffset(rightPupil, state[0], state[1]);
+    }
+
+    @Nullable
+    private Entity resolveEyeFocusTarget(GiantessDummyEntity animatable) {
+        Entity grabbed = animatable.getGrabbedEntity();
+        if (grabbed != null && grabbed.isAlive()) {
+            return grabbed;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        Player localPlayer = mc.player;
+        if (localPlayer == null || !localPlayer.isAlive() || localPlayer.isSpectator()) {
+            return null;
+        }
+        double maxDist = Math.max(24.0D, animatable.getGiantessScale() * 6.0D);
+        if (localPlayer.distanceToSqr(animatable) > maxDist * maxDist) {
+            return null;
+        }
+        return localPlayer;
+    }
+
+    private static void applyPupilOffset(@Nullable CoreGeoBone pupil, float dx, float dy) {
+        if (pupil == null) {
+            return;
+        }
+        BoneSnapshot init = pupil.getInitialSnapshot();
+        if (init == null) {
+            return;
+        }
+        pupil.setPosX(init.getOffsetX() + dx);
+        pupil.setPosY(init.getOffsetY() + dy);
     }
 
     /**
