@@ -104,16 +104,17 @@
   - 接入 `gtsandbox:silver` 自定义图标字体与自绘键帽/UI 图标（`SilverKeyIcons` / `UiIcons` / `KeyHintHudCard`），捧起/抓起 HUD 提示卡实时显示控制器当前绑定的快捷操作（`bcc330a`）。
 - **6 国语言国际化**（`773b9cc`）：已覆盖 `zh_cn`、`en_us`、`ja_jp`、`ko_kr`、`es_es`、`ru_ru`。
 
-### 3.5 内置模型、外置模型包热加载与 3D 模型库
-- **4 套内置模型**（`GiantessModelCatalog` / `BuiltinRigModelProvider`）：
+### 3.5 内置模型、纯数据模型包、扩展包与 3D 模型库
+- **3 套内置模型**（`GiantessModelCatalog` / `BuiltinRigModelProvider`）：
   1. `dummy`：体素白模（标准 32px 原生 14 骨）
   2. `anime`：秦弦（128×128 二次元体素精模，14 核心骨 + 11 次级物理骨）
-  3. `aileen_coat`：艾琳（WR 制作，白色露肩战术风衣，16/16 双段 IK + 脚踝贴地 + 衣摆/发丝物理）
-  4. `aileen_nocoat`：艾琳（无外套，WR 制作，战术常服 + 腰间飘带）
-- **3D 角色模型库界面**（`GiantessModelGalleryScreen`）：支持全部/内置/外置筛选、3D 缩略卡片、360° 拖拽展台、6 套演示动画切换与「重载模型库」按钮，已适配高 GUI 缩放与小窗口（`07d2ee2`）。
-- **外置模型包免重启热加载**（`ExternalModelPackLoader` / `ExternalModelRegistry` / `BedrockGeoNormalizer` / `SkeletonBoneMapper` / `BoneCollisionBaker`）：
-  - 扫描 `<游戏目录>/data/gtsandbox/models/` 下的文件夹与 `.zip`（兼容 `model.json` / `maid_model.json` / 开源 `ysm.json` / 零配置自动探测及 Bedrock 1.8~1.21），四级骨骼自动映射、单段肢体等效 IK 折叠补偿、自动烘焙逐骨 OBB。
-  - 指令 `/gtmodels reload|list|folder|inspect <模型ID>`。
+  3. `shalin`：沙林（素体测试版，16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画）
+- **官方拆分模型包**（`model_packs/aileen_pack/`）：艾琳双模型（`pack:aileen/coat` / `pack:aileen/nocoat`，WR 制作）已迁出为独立纯数据模型包，并内置 `aliases` 自动兼容旧存档 NBT 中的 `aileen_coat` / `aileen_nocoat`（复制至 `<游戏目录>/data/gtsandbox/models/` 即可生效）。
+- **3D 角色模型库界面**（`GiantessModelGalleryScreen`）：支持全部/内置/外置筛选、3D 缩略卡片、360° 拖拽展台、6 套演示动画切换与「重载模型库」按钮，区分 `内置 / 模型包 / 扩展包` 来源标签，已适配高 GUI 缩放与小窗口（`07d2ee2`）。
+- **纯数据模型包（Model Pack）与代码扩展包（Addon）双轨体系**：
+  - **模型包**（`modelpack/` / `ModelPackRenderProvider`，详见 [`docs/MODEL_PACK_SPEC.md`](MODEL_PACK_SPEC.md)）：扫描 `<游戏目录>/data/gtsandbox/models/` 下的文件夹与 `.zip`，零代码、可热重载，支持 `modelpack.json`（含 `dialogues/*.json`、`sounds/*.json`、`aliases`）及**开源（明文）YSM 文件夹 / `.zip` 自动适配**（`OpenYsmPackAdapter`，双端拒收 `YSGP` 加密文件）；联机默认宽松回退（`Config.strictModelPacks = false`）。
+  - **扩展包**（`api/` / `client/api/` / `AddonSyncManager`，详见 [`docs/ADDON_API.md`](ADDON_API.md)）：Forge 附属 `.jar` 放于 `mods/`，面向自定义代码、新事件、新触发器与自定义渲染器，联机严格服务器权威校验。
+  - 指令 `/gtsaddons list|check|reload|mods|packs|inspect <模型ID>`。
 
 ---
 
@@ -125,12 +126,12 @@
 | `entity/` | `GiantessDummyEntity`（主实体核心）、`BipedalGaitController`（双脚步态与重心）、`GiantessKinematics`（正向/逆向运动学）、`GiantessMacroLocomotion`（宏观 A\* 寻路）、`GiantessClimbController`（双手攀岩脱困）、`GiantessPostureController` / `GiantessIdlePose` / `GiantessShowcase`（姿态与演示动画）、`GiantessVisionSystem`（头骨视锥视觉）、`FootstepSafetyAvoidance`（落脚避让）、`GiantessDirectedAttackController`（定点踩拍）、`ColossalTerrainSampler`（500x 高速采样）、`GiantessClientPoseSmoother`（客户端平滑） |
 | `physics/` | `GiantessObbRig`、`GiantessObbCollisionManager`、`OrientedBox`、`GiantessPhysicsEvents`、`BodyClimbStateRegistry` |
 | `world/` | `StompImpactPhysics`（动能/硬度物理模型）、`GiantessDestructionEngine`（分帧破坏队列与脚印/全身压痕）、`GiantessStompFeedback`（音效/粒子/震屏）、`StompDamageRules`（分类伤害）、`GiantessHorizonTracker`（远距剪影追踪）、`GiantessRegistrySavedData`（全球花名册持久化） |
-| `model/` | 双端安全模型目录与数据结构：`GiantessModelCatalog`、`GiantessModelDescriptor`、`GiantessBoneSlot`、`GiantessRigProportions`、`ModelAlignmentMetrics`、`BakedBoneObb` |
+| `model/` & `modelpack/` | 双端安全模型目录与纯数据模型包加载：`GiantessModelCatalog`、`GiantessModelDescriptor`（含 `ModelSource`）、`GiantessBoneSlot`、`GiantessRigProportions`、`ModelAlignmentMetrics`、`BakedBoneObb`；`ModelPackManifest`、`ModelPackContentReader`、`ModelPackRegistry`、`OpenYsmPackAdapter` |
 | `client/` | 交互控制：`GiantessCloseCommController`（近距双击轮盘）、`GiantessHoldAimController`（掌心选点/投掷瞄准）、`GiantessPointSelectController`（定点踩拍选点与滚轮旋向）、`GiantessBodyClimbManager`（玩家攀爬）、`ClientPacketHandler` |
 | `client/gui/` | `GiantessControlScreen`（四页终端）、`GiantessModelGalleryScreen`（3D 模型库）、`GiantessRadialMenuScreen`（白色极简轮盘）、`KeyHintHudCard`、`SilverKeyIcons`、`UiIcons`、`TerminalButton`、`TerminalSwitch` |
-| `client/model/` | `GiantessDummyModel`（含 `LeftEyelid/RightEyelid/Eyebrow` 等表情骨支持）、`GiantessRenderProvider`、`BuiltinRigModelProvider`、`ExternalModelPackLoader`、`ExternalModelRegistry`、`BedrockGeoNormalizer`、`SkeletonBoneMapper`、`SkeletonRigProfile`、`BoneCollisionBaker` |
+| `client/model/` & `client/modelpack/` | `GiantessDummyModel`、`GiantessRenderProvider`、`BuiltinRigModelProvider`（仅 `shalin`）、`ModelPackRenderProvider`（`data/gtsandbox/models/` 热加载与 `DynamicTexture`）、`BedrockGeoNormalizer`、`SkeletonBoneMapper`、`SkeletonRigProfile`、`BoneCollisionBaker` |
 | `client/renderer/` & `client/horizon/` & `client/fx/` | `GiantessDummyRenderer`、`ColossalRenderHelper`、`GiantessGotoMarkerRenderer`、`GiantessStompPreviewRenderer`、`GiantessObbDebugRenderer`、`GiantessVisionDebugRenderer`、`GiantessHorizonRenderer`、`ClientHorizonStore`、`GiantessCameraShakeHandler` |
-| `item/` & `command/` & `network/` | `GiantessControllerItem`、`SurvivalControllerItem`、`GiantessSpawnEggItem`；`ModCommands`（`/gtsandbox ...`）、`ClientModelCommands`（`/gtmodels ...`）；`ModNetwork`、`GiantessSummary`、`S2CCameraShakePacket`、`S2CHorizonGiantsPacket` |
+| `item/` & `command/` & `network/` | `GiantessControllerItem`、`SurvivalControllerItem`、`GiantessSpawnEggItem`；`ModCommands`（`/gtsandbox ...`）、`ClientModelCommands`（`/gtsaddons ...`）；`ModNetwork`、`GiantessSummary`、`S2CCameraShakePacket`、`S2CHorizonGiantsPacket`、`AddonNetworkPackets` |
 | `mixin/` | `EntityObbCollisionMixin`、`EntityRenderDispatcherObbMixin`、`GameRendererColossalMixin`、`HumanoidModelClimbMixin`、`ProjectileUtilObbMixin`、`ServerInteractObbMixin`、`WalkNodeEvaluatorObbMixin` |
 
 ---
