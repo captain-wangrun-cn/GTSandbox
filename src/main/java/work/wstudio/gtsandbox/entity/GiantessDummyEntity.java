@@ -100,7 +100,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     public static final String MODEL_ANIME = "anime";
     public static final String MODEL_SHALIN = "shalin";
     public static final String DEFAULT_MODEL_PRESET = MODEL_DUMMY;
-    public static final String[] MODEL_PRESETS = {MODEL_DUMMY, MODEL_ANIME, MODEL_SHALIN};
+    public static final String[] MODEL_PRESETS = {MODEL_DUMMY};
 
     // 步伐模式：日常默认 AUTO（平缓中远距自动触发 B 类轻快直立跑），A 类压迫感大步跑仅由指令触发！
     public static final int PACE_AUTO = 0;

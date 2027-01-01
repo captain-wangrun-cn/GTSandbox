@@ -51,13 +51,6 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
     private static final ResourceLocation DUMMY_ANIMATION_RES =
             ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_dummy.animation.json");
 
-    private static final ResourceLocation ANIME_MODEL_RES =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
-    private static final ResourceLocation ANIME_TEXTURE_RES =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
-    private static final ResourceLocation ANIME_ANIMATION_RES =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_anime.animation.json");
-
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final float MAX_PUPIL_OFFSET_X = 0.16F;     // 眼白框内水平安全位移（px）
@@ -113,8 +106,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (provider != null) {
             return provider.getModelResource(animatable, modelId);
         }
-        // 未安装对应外置包的联机客户端自动回退为内置动漫精模，绝不崩溃或隐形
-        return useBuiltinDummy(modelId) ? DUMMY_MODEL_RES : ANIME_MODEL_RES;
+        // 未安装或缺失的模型包/扩展包统一回退至核心兜底白模（dummy），绝不崩溃或紫黑块
+        return DUMMY_MODEL_RES;
     }
 
     @Override
@@ -124,7 +117,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (provider != null) {
             return provider.getTextureResource(animatable, modelId);
         }
-        return useBuiltinDummy(modelId) ? DUMMY_TEXTURE_RES : ANIME_TEXTURE_RES;
+        return DUMMY_TEXTURE_RES;
     }
 
     @Override
@@ -134,7 +127,7 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (provider != null) {
             return provider.getAnimationResource(animatable, modelId);
         }
-        return useBuiltinDummy(modelId) ? DUMMY_ANIMATION_RES : ANIME_ANIMATION_RES;
+        return DUMMY_ANIMATION_RES;
     }
 
     @Override
@@ -602,7 +595,9 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
         CoreGeoBone rightEyelid = this.getAnimationProcessor().getBone("RightEyelid");
         if (leftEyelid != null || rightEyelid != null) {
-            float closedScaleY = GiantessModelCatalog.MODEL_SHALIN.equals(modelId) ? 0.0F : 0.05F;
+            boolean isShalin = GiantessModelCatalog.MODEL_SHALIN.equals(modelId)
+                    || "pack:shalin/shalin".equals(modelId);
+            float closedScaleY = isShalin ? 0.0F : 0.05F;
             if (leftEyelid != null) {
                 leftEyelid.setScaleY(closedScaleY);
             }

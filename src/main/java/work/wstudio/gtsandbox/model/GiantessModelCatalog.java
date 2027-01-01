@@ -13,9 +13,10 @@ import java.util.Map;
 /**
  * 巨大娘模型统一目录（双端安全，无任何 net.minecraft.client.* 引用）：
  * <ul>
- *   <li>内置模型（{@code BUILTIN}）：{@code dummy}、{@code anime}、{@code shalin}；</li>
- *   <li>纯数据模型包（{@code MODEL_PACK}，前缀 {@code pack:}）：来自 {@code data/gtsandbox/models/}，零代码、可热重载；</li>
- *   <li>代码扩展包模型（{@code ADDON}，前缀 {@code ext:}）：来自 Forge 附属 Mod {@code .jar}，严格服务器权威；</li>
+ *   <li>核心兜底模型（{@code BUILTIN}）：仅 {@code dummy}（体素白模）保留在主模组代码与资源内；</li>
+ *   <li>纯数据模型包（{@code data/gtsandbox/models/}）：官方角色（秦弦/沙林/艾琳）启动时自动释放并标记为
+ *       {@code BUILTIN}（{@code external = false}）；第三方模型包标记为 {@code MODEL_PACK}；</li>
+ *   <li>代码扩展包模型（{@code ADDON}，前缀 {@code ext:}）：仅保留兼容/自定义代码渲染用途；</li>
  *   <li>支持模型 ID 别名表（{@link #registerModelAlias(String, String)}），便于未来将内置角色迁出至模型包时兼容旧存档 NBT。</li>
  * </ul>
  */
@@ -43,34 +44,6 @@ public final class GiantessModelCatalog {
             "原生 14/14 完整双段 IK 骨架"
     );
 
-    public static final GiantessModelDescriptor BUILTIN_ANIME = new GiantessModelDescriptor(
-            MODEL_ANIME,
-            "秦弦 (内置精模)",
-            "GTSandbox",
-            "MITNC-1.1",
-            "128x128 二次元体素精模（含满帧发丝/百褶裙次级物理与眨眼）",
-            false,
-            true,
-            GiantessModelDescriptor.HorizonPalette.ANIME_DEFAULT,
-            ModelAlignmentMetrics.IDENTITY,
-            GiantessRigProportions.STANDARD,
-            "原生 14/14 核心骨 + 11 次级物理骨"
-    );
-
-    public static final GiantessModelDescriptor BUILTIN_SHALIN = new GiantessModelDescriptor(
-            MODEL_SHALIN,
-            "沙林（素体测试）",
-            "GTSandbox",
-            "All Rights Reserved",
-            "看板娘沙林第一阶段 YSM 风格素体测试版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
-            false,
-            true,
-            GiantessModelDescriptor.HorizonPalette.SHALIN_DEFAULT,
-            ModelAlignmentMetrics.IDENTITY,
-            GiantessRigProportions.STANDARD,
-            "内置 16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画"
-    );
-
     private static final Map<String, GiantessModelDescriptor> BUILTIN_DEFAULTS = createDefaultBuiltinMap();
     private static volatile Map<String, GiantessModelDescriptor> builtinOverrides = new LinkedHashMap<>(BUILTIN_DEFAULTS);
     private static volatile List<GiantessModelDescriptor> modelPackCache = List.of();
@@ -85,8 +58,6 @@ public final class GiantessModelCatalog {
     private static Map<String, GiantessModelDescriptor> createDefaultBuiltinMap() {
         Map<String, GiantessModelDescriptor> map = new LinkedHashMap<>();
         map.put(MODEL_DUMMY, BUILTIN_DUMMY);
-        map.put(MODEL_ANIME, BUILTIN_ANIME);
-        map.put(MODEL_SHALIN, BUILTIN_SHALIN);
         return Collections.unmodifiableMap(map);
     }
 
@@ -152,7 +123,7 @@ public final class GiantessModelCatalog {
                         ext.author(),
                         ext.license(),
                         ext.description(),
-                        true,
+                        ext.external(),
                         ext.softClothStyle(),
                         ext.horizonPalette(),
                         alignment != null ? alignment : ext.alignment(),
@@ -343,9 +314,18 @@ public final class GiantessModelCatalog {
         return sb.toString();
     }
 
+    public static boolean isCoreBuiltin(@Nullable String modelId) {
+        String normalized = sanitizeRawId(modelId);
+        return BUILTIN_DEFAULTS.containsKey(normalized);
+    }
+
     public static boolean isBuiltin(@Nullable String modelId) {
         String normalized = normalizeModelId(modelId);
-        return BUILTIN_DEFAULTS.containsKey(normalized);
+        if (BUILTIN_DEFAULTS.containsKey(normalized)) {
+            return true;
+        }
+        GiantessModelDescriptor descriptor = catalogById.get(normalized);
+        return descriptor != null && descriptor.source() == GiantessModelDescriptor.ModelSource.BUILTIN;
     }
 
     public static List<GiantessModelDescriptor> getAllModels() {
@@ -367,7 +347,23 @@ public final class GiantessModelCatalog {
     }
 
     public static int getModelPackModelCount() {
-        return modelPackCache.size();
+        int count = 0;
+        for (GiantessModelDescriptor descriptor : modelPackCache) {
+            if (descriptor.source() == GiantessModelDescriptor.ModelSource.MODEL_PACK) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public static int getOfficialBuiltinPackModelCount() {
+        int count = 0;
+        for (GiantessModelDescriptor descriptor : modelPackCache) {
+            if (descriptor.source() == GiantessModelDescriptor.ModelSource.BUILTIN) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public static int getAddonModelCount() {

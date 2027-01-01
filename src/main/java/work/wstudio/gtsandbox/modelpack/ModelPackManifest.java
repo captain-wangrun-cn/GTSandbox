@@ -72,16 +72,17 @@ public record ModelPackManifest(
             String rigSummary
     ) {
         /**
-         * 转换为共享目录描述符（标记来源为 {@link GiantessModelDescriptor.ModelSource#MODEL_PACK}）。
+         * 转换为共享目录描述符；官方内置模型包标记为 {@link GiantessModelDescriptor.ModelSource#BUILTIN}，
+         * 其余第三方模型包标记为 {@link GiantessModelDescriptor.ModelSource#MODEL_PACK}。
          */
-        public GiantessModelDescriptor toDescriptor() {
+        public GiantessModelDescriptor toDescriptor(boolean builtin) {
             return new GiantessModelDescriptor(
                     this.modelId,
                     this.displayName,
                     this.author,
                     this.license,
                     this.description,
-                    true,
+                    !builtin,
                     this.softClothStyle,
                     this.horizonPalette != null
                             ? this.horizonPalette
@@ -90,8 +91,10 @@ public record ModelPackManifest(
                     GiantessRigProportions.STANDARD,
                     this.rigSummary != null && !this.rigSummary.isBlank()
                             ? this.rigSummary
-                            : "纯数据模型包",
-                    GiantessModelDescriptor.ModelSource.MODEL_PACK
+                            : (builtin ? "内置模型包" : "纯数据模型包"),
+                    builtin
+                            ? GiantessModelDescriptor.ModelSource.BUILTIN
+                            : GiantessModelDescriptor.ModelSource.MODEL_PACK
             );
         }
     }

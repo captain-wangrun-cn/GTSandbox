@@ -104,16 +104,17 @@
   - 接入 `gtsandbox:silver` 自定义图标字体与自绘键帽/UI 图标（`SilverKeyIcons` / `UiIcons` / `KeyHintHudCard`），捧起/抓起 HUD 提示卡实时显示控制器当前绑定的快捷操作（`bcc330a`）。
 - **6 国语言国际化**（`773b9cc`）：已覆盖 `zh_cn`、`en_us`、`ja_jp`、`ko_kr`、`es_es`、`ru_ru`。
 
-### 3.5 内置模型、纯数据模型包、扩展包与 3D 模型库
-- **3 套内置模型**（`GiantessModelCatalog` / `BuiltinRigModelProvider`）：
-  1. `dummy`：体素白模（标准 32px 原生 14 骨）
-  2. `anime`：秦弦（128×128 二次元体素精模，14 核心骨 + 11 次级物理骨）
-  3. `shalin`：沙林（素体测试版，16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画）
-- **官方拆分模型包**（`model_packs/aileen_pack/`）：艾琳双模型（`pack:aileen/coat` / `pack:aileen/nocoat`，WR 制作）已迁出为独立纯数据模型包，并内置 `aliases` 自动兼容旧存档 NBT 中的 `aileen_coat` / `aileen_nocoat`（复制至 `<游戏目录>/data/gtsandbox/models/` 即可生效）。
-- **3D 角色模型库界面**（`GiantessModelGalleryScreen`）：支持全部/内置/外置筛选、3D 缩略卡片、360° 拖拽展台、6 套演示动画切换与「重载模型库」按钮，区分 `内置 / 模型包 / 扩展包` 来源标签，已适配高 GUI 缩放与小窗口（`07d2ee2`）。
-- **纯数据模型包（Model Pack）与代码扩展包（Addon）双轨体系**：
+### 3.5 内置模型包自动释放、纯数据模型包、扩展包与 3D 模型库
+- **主模组硬编码仅保留 1 套兜底模型**：`dummy`（体素白模，标准 32px 原生 14 骨，存于 `assets/gtsandbox/`）。
+- **全部官方人物均拆分为随 `.jar` 自动释放的内置模型包**（`src/main/resources/default_model_packs/` + `DefaultModelPackExtractor`）：
+  1. `anime_pack/`：秦弦（`pack:anime/anime`，旧存档别名 `anime`）
+  2. `shalin_pack/`：沙林素体测试版（`pack:shalin/shalin`，旧存档别名 `shalin`）
+  3. `aileen_pack/`：艾琳双模型（`pack:aileen/coat` / `pack:aileen/nocoat`，WR 制作，旧存档别名 `aileen_coat` / `aileen_nocoat`）
+  - 启动或重载时若 `data/gtsandbox/models/<folder>/`（及同名 `.zip`）不存在则自动复制释放，已存在绝不覆盖玩家本地修改；仅官方 `index.json` 白名单内的 `packId` 标记为 `ModelSource.BUILTIN`（绿色「内置」）。
+- **3D 角色模型库界面**（`GiantessModelGalleryScreen`）：升级为 **`全部 / 内置 / 模型包 / 扩展包`** 四档精确筛选（按 `ModelSource`），已适配高 GUI 缩放与小窗口（`07d2ee2`）。
+- **纯数据模型包（管模型/资产）与扩展包（管逻辑/玩法）双轨体系**：
   - **模型包**（`modelpack/` / `ModelPackRenderProvider`，详见 [`docs/MODEL_PACK_SPEC.md`](MODEL_PACK_SPEC.md)）：扫描 `<游戏目录>/data/gtsandbox/models/` 下的文件夹与 `.zip`，零代码、可热重载，支持 `modelpack.json`（含 `dialogues/*.json`、`sounds/*.json`、`aliases`）及**开源（明文）YSM 文件夹 / `.zip` 自动适配**（`OpenYsmPackAdapter`，双端拒收 `YSGP` 加密文件）；联机默认宽松回退（`Config.strictModelPacks = false`）。
-  - **扩展包**（`api/` / `client/api/` / `AddonSyncManager`，详见 [`docs/ADDON_API.md`](ADDON_API.md)）：Forge 附属 `.jar` 放于 `mods/`，面向自定义代码、新事件、新触发器与自定义渲染器，联机严格服务器权威校验。
+  - **扩展包**（`api/` / `client/api/` / `AddonSyncManager`，详见 [`docs/ADDON_API.md`](ADDON_API.md)）：Forge 附属 `.jar` 放于 `mods/`，专管新逻辑/事件/触发器/音效事件/联动，联机严格服务器权威校验（旧模型注册 API 仅保留作兼容与自定义渲染用途）。
   - 指令 `/gtsaddons list|check|reload|mods|packs|inspect <模型ID>`。
 
 ---

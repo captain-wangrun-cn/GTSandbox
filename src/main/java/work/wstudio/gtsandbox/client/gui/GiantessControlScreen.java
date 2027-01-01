@@ -896,7 +896,8 @@ public class GiantessControlScreen extends Screen {
         int mRowH = Math.max(16, Math.min(20, this.mainModelH - mHeader - 4));
         int mRow0Y = this.mainModelY + mHeader;
 
-        boolean isExternalModel = currentDesc != null && currentDesc.external();
+        boolean isExternalModel = currentDesc != null
+                && currentDesc.source() != GiantessModelDescriptor.ModelSource.BUILTIN;
         String displayName = selected != null
                 ? GiantessModelCatalog.getDisplayNameComponent(currentModelId).getString()
                 : I18n.get("gtsandbox.gui.control.model.open_menu");

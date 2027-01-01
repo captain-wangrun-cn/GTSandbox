@@ -25,6 +25,7 @@ import work.wstudio.gtsandbox.client.model.GiantessRenderProvider;
 import work.wstudio.gtsandbox.client.model.SkeletonRigProfile;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessModelDescriptor;
+import work.wstudio.gtsandbox.modelpack.DefaultModelPackExtractor;
 import work.wstudio.gtsandbox.modelpack.ModelPackManifest;
 import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 
@@ -74,7 +75,7 @@ public final class ClientModelCommands {
         int total = GiantessModelCatalog.getAllModels().size();
         int packCount = GiantessModelCatalog.getModelPackModelCount();
         int addonCount = GiantessModelCatalog.getAddonModelCount();
-        int builtinCount = Math.max(0, total - packCount - addonCount);
+        int builtinCount = 1 + GiantessModelCatalog.getOfficialBuiltinPackModelCount();
         source.sendSuccess(() -> Component.translatable(
                 "gtsandbox.command.addon.reloaded_split",
                 String.valueOf(builtinCount),
@@ -143,8 +144,11 @@ public final class ClientModelCommands {
             ), false);
             for (ModelPackRegistry.LoadedPack pack : packs) {
                 ModelPackManifest manifest = pack.manifest();
+                boolean isBuiltinPack = DefaultModelPackExtractor.isBuiltinPackId(manifest.packId());
                 MutableComponent packLine = Component.literal("  ")
-                        .append(Component.translatable("gtsandbox.command.addon.tag_active"))
+                        .append(Component.translatable(isBuiltinPack
+                                ? "gtsandbox.gui.gallery.tag_builtin"
+                                : "gtsandbox.command.addon.tag_active"))
                         .append(Component.literal(" §f" + manifest.displayName()))
                         .append(Component.literal(" §7(" + manifest.packId() + " v" + manifest.version() + ")"));
                 if (!manifest.description().isBlank()) {

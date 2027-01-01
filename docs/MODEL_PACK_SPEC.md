@@ -34,7 +34,21 @@
 
 ---
 
-## 二、 目录结构
+## 二、 官方内置模型包与自动释放
+
+主模组代码与 `assets/gtsandbox/` 内**仅保留 `dummy`（体素白模）**作为核心兜底模型；其余全部官方角色均已拆分为标准纯数据模型包并随 `.jar` 打包在 `default_model_packs/` 下：
+
+- `anime_pack/`（秦弦，`pack:anime/anime`，旧存档别名 `anime`）
+- `shalin_pack/`（沙林，`pack:shalin/shalin`，旧存档别名 `shalin`）
+- `aileen_pack/`（艾琳双模型，`pack:aileen/coat` / `nocoat`，旧存档别名 `aileen_coat` / `aileen_nocoat`）
+
+游戏启动或执行 `/gtsaddons reload` 时，若 `<游戏运行目录>/data/gtsandbox/models/` 下缺少上述任一官方目录（且无同名 `.zip`），`DefaultModelPackExtractor` 会**自动从 `.jar` 复制释放**（若本地已存在则保留玩家修改，绝不覆盖）。仅存在于官方清单 `default_model_packs/index.json` 中的 `packId` 会被标记为 **`BUILTIN`（绿色「内置」标签）**，第三方模型包无法冒充内置。
+
+> **关于扩展包是否包含模型**：架构上严格遵循「**模型包管资产、扩展包管逻辑**」。即使大型拓展同时新增玩法与角色，也推荐分别发布 `.jar` 扩展包（`mods/`）与纯数据模型包（`data/gtsandbox/models/`）；扩展包 API 的模型注册接口仅保留作兼容或自定义程序化渲染用途。
+
+---
+
+## 三、 目录结构
 
 支持直接放解压目录，或打包成 `.zip`（允许压缩包内多套一层顶层目录，加载器会自动剥离）。
 
@@ -62,7 +76,7 @@ data/gtsandbox/models/
 
 ---
 
-## 三、 `modelpack.json` 完整示例
+## 四、 `modelpack.json` 完整示例
 
 以下以将艾琳双模型迁移为纯数据模型包为例：
 
@@ -141,7 +155,7 @@ data/gtsandbox/models/
 
 ---
 
-## 四、 静态台词表 `dialogues/*.json`
+## 五、 静态台词表 `dialogues/*.json`
 
 ```json
 {
@@ -176,7 +190,7 @@ data/gtsandbox/models/
 
 ---
 
-## 五、 音效槽位映射 `sounds/*.json`
+## 六、 音效槽位映射 `sounds/*.json`
 
 ```json
 {
@@ -197,7 +211,7 @@ data/gtsandbox/models/
 
 ---
 
-## 六、 联机校验策略
+## 七、 联机校验策略
 
 模型包与扩展包在联机时采用**两套独立策略**：
 
@@ -210,7 +224,7 @@ data/gtsandbox/models/
 
 ---
 
-## 七、 兼容开源（明文）YSM 文件夹 / `.zip`
+## 八、 兼容开源（明文）YSM 文件夹 / `.zip`
 
 除标准 `modelpack.json` 模型包外，`data/gtsandbox/models/` 也支持**直接放入开源（未加密）的 YSM 模型文件夹或 `.zip`**（自动剥离多余单层顶层目录）：
 
@@ -223,7 +237,7 @@ data/gtsandbox/models/
 
 ---
 
-## 八、 热重载与排查指令
+## 九、 热重载与排查指令
 
 | 指令 | 作用 |
 | --- | --- |

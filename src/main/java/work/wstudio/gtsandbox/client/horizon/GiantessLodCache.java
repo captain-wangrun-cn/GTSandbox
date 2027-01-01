@@ -48,11 +48,6 @@ public final class GiantessLodCache {
     private static final ResourceLocation DUMMY_TEX =
             ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
 
-    private static final ResourceLocation ANIME_GEO =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
-    private static final ResourceLocation ANIME_TEX =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
-
     private static final Map<String, GiantessModelLodSet> CACHE = new ConcurrentHashMap<>();
     private static final Set<String> FAILED_IDS = ConcurrentHashMap.newKeySet();
 
@@ -101,13 +96,13 @@ public final class GiantessLodCache {
     }
 
     private static String resolveEffectiveModelKey(String normalizedId) {
-        if (GiantessModelCatalog.isBuiltin(normalizedId)) {
+        if (GiantessModelCatalog.isCoreBuiltin(normalizedId)) {
             return normalizedId;
         }
         if (GiantessRenderRegistry.getInstance().resolveProvider(normalizedId) != null) {
             return normalizedId;
         }
-        return GiantessModelCatalog.MODEL_ANIME;
+        return GiantessModelCatalog.MODEL_DUMMY;
     }
 
     @Nullable
@@ -133,15 +128,12 @@ public final class GiantessLodCache {
                 return bakeWithBestAvailableTexture(modelId, geo, texRes, rig, startNs);
             }
 
-            // 2. 经典内置模型（体素白模 dummy / 内置秦弦 anime）
-            boolean isDummy = GiantessModelCatalog.MODEL_DUMMY.equals(modelId);
-            ResourceLocation geoRes = isDummy ? DUMMY_GEO : ANIME_GEO;
-            ResourceLocation texRes = isDummy ? DUMMY_TEX : ANIME_TEX;
-            BakedGeoModel geo = loadGeoModelFromResources(geoRes);
+            // 2. 核心兜底模型（体素白模 dummy）
+            BakedGeoModel geo = loadGeoModelFromResources(DUMMY_GEO);
             if (geo == null) {
                 return null;
             }
-            return bakeWithBestAvailableTexture(modelId, geo, texRes, SkeletonRigProfile.NATIVE_PROFILE, startNs);
+            return bakeWithBestAvailableTexture(modelId, geo, DUMMY_TEX, SkeletonRigProfile.NATIVE_PROFILE, startNs);
         } catch (Exception ex) {
             LOGGER.warn("[Horizon][LOD] 自动烘焙模型 {} 的多级 LOD 失败: {}", modelId, ex.getMessage());
             return null;

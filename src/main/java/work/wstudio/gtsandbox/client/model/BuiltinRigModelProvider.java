@@ -34,21 +34,17 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 模组内置高精骨架模型提供者（仅客户端）：
- * <ul>
- *   <li>为随模组内置分发的非 32px 精模（当前为沙林素体版）直接从 {@code assets/gtsandbox/} 加载几何、贴图与原创动画；</li>
- *   <li>复用 {@link SkeletonBoneMapper} 自动完成 16 根核心/脚掌骨映射、外套衣摆/发丝次级物理绑定、
- *       32px 脚底贴地归一化与 12 块精确 3D OBB 比例烘焙，并将烘焙结果回写至 {@link GiantessModelCatalog}；</li>
- *   <li>原生使用标准内置纹理 {@link ResourceLocation}，无需额外 {@code DynamicTexture} 显存且支持资源包覆盖。</li>
- * </ul>
+ * 保留的内置精模渲染占位提供者（仅客户端）：
+ * 所有官方角色（秦弦/沙林/艾琳）现已全部拆分为 {@code default_model_packs/} 并由 {@code ModelPackRenderProvider}
+ * 统一加载，仅 {@code dummy} 核心兜底模型保留在主模组资源内。
  */
 public final class BuiltinRigModelProvider implements GiantessRenderProvider {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final BuiltinRigModelProvider INSTANCE = new BuiltinRigModelProvider();
 
-    private static final ResourceLocation SHALIN_ANIMATION_RES =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_shalin.animation.json");
+    private static final ResourceLocation DEFAULT_ANIMATION_RES =
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_dummy.animation.json");
     private static final String DEFAULT_IDLE_ANIM_NAME = "animation.giantess_dummy.idle";
 
     private record BuiltinModelSpec(
@@ -68,15 +64,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
     ) {
     }
 
-    private static final List<BuiltinModelSpec> SPECS = List.of(
-            new BuiltinModelSpec(
-                    GiantessModelCatalog.MODEL_SHALIN,
-                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_shalin.geo.json"),
-                    ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_shalin.png"),
-                    SHALIN_ANIMATION_RES,
-                    buildShalinOverrides()
-            )
-    );
+    private static final List<BuiltinModelSpec> SPECS = List.of();
 
     private volatile Map<String, LoadedBuiltinModel> loadedById = Collections.emptyMap();
     private volatile Map<ResourceLocation, LoadedBuiltinModel> loadedByModelRes = Collections.emptyMap();
@@ -268,7 +256,7 @@ public final class BuiltinRigModelProvider implements GiantessRenderProvider {
             return loaded.spec().animationResource();
         }
         BuiltinModelSpec spec = findSpec(modelId);
-        return spec != null ? spec.animationResource() : SHALIN_ANIMATION_RES;
+        return spec != null ? spec.animationResource() : DEFAULT_ANIMATION_RES;
     }
 
     @Override

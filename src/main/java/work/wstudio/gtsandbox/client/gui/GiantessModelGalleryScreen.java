@@ -58,7 +58,8 @@ public class GiantessModelGalleryScreen extends Screen {
 
     private static final int FILTER_ALL = 0;
     private static final int FILTER_BUILTIN = 1;
-    private static final int FILTER_EXTERNAL = 2;
+    private static final int FILTER_MODEL_PACK = 2;
+    private static final int FILTER_ADDON = 3;
 
     private static final String[] DEMO_NAME_KEYS = {
             "gtsandbox.gui.gallery.demo.idle",
@@ -274,10 +275,14 @@ public class GiantessModelGalleryScreen extends Screen {
         List<GiantessModelDescriptor> all = GiantessModelCatalog.getAllModels();
         List<GiantessModelDescriptor> list = new ArrayList<>(all.size());
         for (GiantessModelDescriptor desc : all) {
-            if (this.activeFilter == FILTER_BUILTIN && desc.external()) {
+            GiantessModelDescriptor.ModelSource source = desc.source();
+            if (this.activeFilter == FILTER_BUILTIN && source != GiantessModelDescriptor.ModelSource.BUILTIN) {
                 continue;
             }
-            if (this.activeFilter == FILTER_EXTERNAL && !desc.external()) {
+            if (this.activeFilter == FILTER_MODEL_PACK && source != GiantessModelDescriptor.ModelSource.MODEL_PACK) {
+                continue;
+            }
+            if (this.activeFilter == FILTER_ADDON && source != GiantessModelDescriptor.ModelSource.ADDON) {
                 continue;
             }
             list.add(desc);
@@ -329,18 +334,20 @@ public class GiantessModelGalleryScreen extends Screen {
                 TerminalButton.Variant.ACCENT_GOLD
         ));
 
-        // 2. 左栏：分类筛选标签（全部 / 内置 / 外置）
+        // 2. 左栏：分类筛选标签（全部 / 内置 / 模型包 / 扩展包）
         int tabGap = 2;
-        int tabW = (this.leftW - tabGap * 2) / 3;
+        int tabCount = 4;
+        int tabW = (this.leftW - tabGap * (tabCount - 1)) / tabCount;
         String[] filterLabels = {
                 I18n.get("gtsandbox.gui.gallery.filter.all"),
                 I18n.get("gtsandbox.gui.gallery.filter.builtin"),
-                I18n.get("gtsandbox.gui.gallery.filter.external")
+                I18n.get("gtsandbox.gui.gallery.filter.model_pack"),
+                I18n.get("gtsandbox.gui.gallery.filter.addon")
         };
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < tabCount; i++) {
             int fMode = i;
             int tx = this.leftX + i * (tabW + tabGap);
-            int tw = (i == 2) ? (this.leftW - (tabW + tabGap) * 2) : tabW;
+            int tw = (i == tabCount - 1) ? (this.leftW - (tabW + tabGap) * (tabCount - 1)) : tabW;
             boolean active = this.activeFilter == fMode;
             this.addRenderableWidget(TerminalButton.of(
                     tx, this.leftY, tw, 18,
@@ -624,12 +631,13 @@ public class GiantessModelGalleryScreen extends Screen {
                 this.leftH - 20, 0xFF28344D);
 
         if (this.filteredModels.isEmpty()) {
-            String emptyTip = I18n.get(this.activeFilter == FILTER_EXTERNAL
+            boolean isExternalFilter = this.activeFilter == FILTER_MODEL_PACK || this.activeFilter == FILTER_ADDON;
+            String emptyTip = I18n.get(isExternalFilter
                     ? "gtsandbox.gui.gallery.empty_external"
                     : "gtsandbox.gui.gallery.empty_all");
             graphics.drawCenteredString(this.font, emptyTip,
                     this.leftX + this.leftW / 2, this.listAreaY + 26, 0x7A8499);
-            if (this.activeFilter == FILTER_EXTERNAL) {
+            if (isExternalFilter) {
                 graphics.drawCenteredString(this.font,
                         I18n.get("gtsandbox.gui.gallery.empty_external_hint"),
                         this.leftX + this.leftW / 2, this.listAreaY + 40, 0x5E687D);

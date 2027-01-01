@@ -87,6 +87,8 @@ public final class ModelPackRegistry {
             LOGGER.warn("[GTSandbox][ModelPack] 创建模型包目录失败: {}", rootDir, ex);
             return;
         }
+        // 自动释放随模组打包的官方内置模型包（仅缺失时复制，不覆盖玩家本地修改）
+        DefaultModelPackExtractor.ensureExtracted(rootDir);
 
         List<Path> candidates = new ArrayList<>();
         try (Stream<Path> stream = Files.list(rootDir)) {
@@ -129,14 +131,15 @@ public final class ModelPackRegistry {
                 }
                 nextPacks.put(manifest.packId(), new LoadedPack(manifest, reader));
                 nextAliases.putAll(manifest.aliases());
+                boolean isOfficialBuiltin = DefaultModelPackExtractor.isBuiltinPackId(manifest.packId());
 
                 for (ModelPackManifest.ModelEntry entry : manifest.models()) {
-                    if (GiantessModelCatalog.isBuiltin(entry.modelId())) {
-                        LOGGER.warn("[GTSandbox][ModelPack] 忽略与内置模型冲突的模型 ID: {}", entry.modelId());
+                    if (GiantessModelCatalog.isCoreBuiltin(entry.modelId())) {
+                        LOGGER.warn("[GTSandbox][ModelPack] 忽略与核心兜底模型冲突的模型 ID: {}", entry.modelId());
                         continue;
                     }
                     nextModels.put(entry.modelId(), new LoadedModel(entry, reader));
-                    nextDescriptors.add(entry.toDescriptor());
+                    nextDescriptors.add(entry.toDescriptor(isOfficialBuiltin));
 
                     GiantessDialogueSet dialogueSet = parseDialogueSet(reader, entry);
                     if (dialogueSet != null && dialogueSet.getTotalLineCount() > 0) {

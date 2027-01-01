@@ -8,8 +8,9 @@
 - **双端隔离原则**：`work.wstudio.gtsandbox.api.*` 双端安全；所有渲染与资源加载仅允许在 `Dist.CLIENT` 侧通过 `work.wstudio.gtsandbox.client.api.*` 注册。
 
 > **扩展包（Addon）与模型包（Model Pack）的界限**：
-> - **纯数据模型包（`data/gtsandbox/models/`）**：零代码、可热重载、联机默认宽松回退。仅负责角色外观（`.geo.json`/`.png`/`.animation.json`）、骨骼对齐、静态台词文本与已注册音效槽位映射。详见 [`MODEL_PACK_SPEC.md`](MODEL_PACK_SPEC.md)。
-> - **代码扩展包（本文档，`mods/` 下 Forge `.jar`）**：严格服务器权威。面向需要 Java 代码的新能力——如自定义 `.ogg` `SoundEvent` 注册、事件挂载（`StompEntityEvent`）、新对话触发逻辑/分支 UI、自定义渲染器（`GiantessRenderProvider`）与外部模组联动。
+> - **纯数据模型包（`data/gtsandbox/models/`）**：**专管角色与资产**——模型（`.geo.json`/`.png`/`.animation.json`）、骨骼对齐、静态台词文本与已注册音效槽位映射；零代码、可热重载、联机默认宽松回退。官方角色（秦弦 / 沙林 / 艾琳）已全部拆分为随 `.jar` 自动释放的官方内置模型包。详见 [`MODEL_PACK_SPEC.md`](MODEL_PACK_SPEC.md)。
+> - **代码扩展包（本文档，`mods/` 下 Forge `.jar`）**：**专管逻辑与玩法**——事件挂载（`StompEntityEvent`）、自定义 `.ogg` `SoundEvent` 注册、新对话触发逻辑/分支 UI、AI/技能与外部模组联动，联机严格服务器权威。
+> - 若某个内容同时需要「新玩法」和「新角色」，建议拆成一对发布：逻辑放 `mods/*.jar` 扩展包，角色放 `data/gtsandbox/models/` 模型包。下文 3.4 / 4.1 节的扩展包模型注册 API 仅保留作兼容与自定义代码渲染用途，普通角色模型请一律使用模型包。
 
 ---
 
@@ -249,9 +250,11 @@ event.register(GiantessDialogueSet.builder("my_addon", "alice_dialogue")
 | `VISION_SPOTTED` | 真实头骨视锥发现玩家 | ⏳ 预留枚举 |
 | `VISION_LOST` | 真实头骨视锥丢失玩家 | ⏳ 预留枚举 |
 
-### 3.4 注册角色模型定义（`RegisterModelsEvent`）
+### 3.4 注册角色模型定义（`RegisterModelsEvent`，仅兼容/高级用途）
 
-使用 `AddonModelDefinition.builder(addonId, modelName)`，最终生成的 `modelId` 为 `"ext:<addonId>/<modelName>"`（不可与内置 ID `dummy` / `anime` / `shalin` 冲突）。
+> 普通角色模型请直接使用 [`MODEL_PACK_SPEC.md`](MODEL_PACK_SPEC.md) 的纯数据模型包格式；本接口仅保留用于兼容或配合自定义 Java 渲染后端的高级扩展。
+
+使用 `AddonModelDefinition.builder(addonId, modelName)`，最终生成的 `modelId` 为 `"ext:<addonId>/<modelName>"`（不可与内置 ID `dummy` 或官方内置模型包冲突）。
 
 ```java
 event.register(AddonModelDefinition.builder("my_addon", "alice")

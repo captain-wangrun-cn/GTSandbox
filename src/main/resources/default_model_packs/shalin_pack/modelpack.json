@@ -1,0 +1,45 @@
+{
+  "formatVersion": 1,
+  "packId": "shalin",
+  "displayName": "沙林（素体测试）",
+  "version": "1.0.0",
+  "author": "GTSandbox",
+  "license": "All Rights Reserved",
+  "description": "看板娘沙林第一阶段 YSM 风格素体测试版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
+  "aliases": {
+    "shalin": "pack:shalin/shalin"
+  },
+  "models": [
+    {
+      "name": "shalin",
+      "displayName": "沙林（素体测试）",
+      "description": "看板娘沙林第一阶段 YSM 风格素体测试版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
+      "softClothStyle": true,
+      "geo": "geo/shalin.geo.json",
+      "texture": "textures/shalin.png",
+      "animation": "animations/shalin.animation.json",
+      "idleAnimation": "animation.giantess_dummy.idle",
+      "rigSummary": "内置 16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画",
+      "boneOverrides": {
+        "HAIR_BACK": "HairBack",
+        "HAIR_SIDE_LEFT": "HairSideLeft",
+        "HAIR_SIDE_RIGHT": "HairSideRight",
+        "HAIR_BANGS": "HairBangs"
+      },
+      "alignment": {
+        "autoNormalize": true,
+        "yOffsetPx": 0.0,
+        "forwardFlip180": false
+      },
+      "horizonPalette": {
+        "leg": [0.98, 0.91, 0.86],
+        "skirt": [0.98, 0.98, 1.00],
+        "torso": [0.98, 0.98, 1.00],
+        "arm": [0.98, 0.91, 0.86],
+        "head": [0.99, 0.93, 0.88],
+        "hair": [0.83, 0.85, 0.89],
+        "animeSilhouette": true
+      }
+    }
+  ]
+}

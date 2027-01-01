@@ -42,11 +42,11 @@ public final class AddonModelRenderProvider implements GiantessRenderProvider {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final ResourceLocation FALLBACK_MODEL =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
     private static final ResourceLocation FALLBACK_TEXTURE =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
     private static final ResourceLocation FALLBACK_ANIMATION =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_anime.animation.json");
+            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "animations/giantess_dummy.animation.json");
 
     private record LoadedAddonModel(
             GtsandboxClientAddonEvents.ClientModelSpec spec,

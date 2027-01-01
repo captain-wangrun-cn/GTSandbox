@@ -681,5 +681,7 @@
   "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] 已重新烘焙：内置 %s + 模型包 %s + 激活扩展 %s（共 %s 个模型）",
   "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][模型包] 当前已加载 %s 个纯数据模型包（零代码 / 可热重载）：",
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][模型包] data/gtsandbox/models 目录：§f%s",
-  "gtsandbox.command.modelpack.folder_hover": "点击复制 data/gtsandbox/models 目录路径"
+  "gtsandbox.command.modelpack.folder_hover": "点击复制 data/gtsandbox/models 目录路径",
+  "gtsandbox.gui.gallery.filter.model_pack": "模型包",
+  "gtsandbox.gui.gallery.filter.addon": "扩展包"
 }

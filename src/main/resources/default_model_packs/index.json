@@ -1,0 +1,36 @@
+{
+  "packs": [
+    {
+      "packId": "anime",
+      "folder": "anime_pack",
+      "files": [
+        "modelpack.json",
+        "geo/anime.geo.json",
+        "textures/anime.png",
+        "animations/anime.animation.json"
+      ]
+    },
+    {
+      "packId": "shalin",
+      "folder": "shalin_pack",
+      "files": [
+        "modelpack.json",
+        "geo/shalin.geo.json",
+        "textures/shalin.png",
+        "animations/shalin.animation.json"
+      ]
+    },
+    {
+      "packId": "aileen",
+      "folder": "aileen_pack",
+      "files": [
+        "modelpack.json",
+        "geo/aileen_coat.geo.json",
+        "geo/aileen_nocoat.geo.json",
+        "textures/aileen_coat.png",
+        "textures/aileen_nocoat.png",
+        "animations/aileen.animation.json"
+      ]
+    }
+  ]
+}

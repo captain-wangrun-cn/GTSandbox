@@ -96,7 +96,7 @@ public record GiantessModelDescriptor(
                 false
         );
 
-        /** 内置秦弦动漫剪影色 */
+        /** 内置秦弦动漫剪影色（保留作默认动漫调色板） */
         public static final HorizonPalette ANIME_DEFAULT = new HorizonPalette(
                 0.90F, 0.91F, 0.95F,
                 0.20F, 0.22F, 0.27F,
@@ -104,17 +104,6 @@ public record GiantessModelDescriptor(
                 0.82F, 0.90F, 0.98F,
                 0.96F, 0.86F, 0.80F,
                 0.94F, 0.96F, 0.99F,
-                true
-        );
-
-        /** 内置沙林（素体测试版）剪影色 */
-        public static final HorizonPalette SHALIN_DEFAULT = new HorizonPalette(
-                0.98F, 0.91F, 0.86F,
-                0.98F, 0.98F, 1.00F,
-                0.98F, 0.98F, 1.00F,
-                0.98F, 0.91F, 0.86F,
-                0.99F, 0.93F, 0.88F,
-                0.83F, 0.85F, 0.89F,
                 true
         );
     }

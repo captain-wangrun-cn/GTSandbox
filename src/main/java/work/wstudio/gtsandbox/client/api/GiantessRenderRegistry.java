@@ -89,20 +89,20 @@ public final class GiantessRenderRegistry implements ResourceManagerReloadListen
     @Nullable
     public GiantessRenderProvider resolveProvider(@Nullable String rawModelId) {
         String modelId = GiantessModelCatalog.normalizeModelId(rawModelId);
-        BuiltinRigModelProvider builtinRig = BuiltinRigModelProvider.getInstance();
-        if (builtinRig.supports(modelId)) {
-            return builtinRig;
-        }
-        if (GiantessModelCatalog.isBuiltin(modelId)) {
+        // 仅核心兜底白模（dummy）直接走经典内置渲染；其余官方内置人物与第三方模型均走统一模型包管线
+        if (GiantessModelCatalog.isCoreBuiltin(modelId)) {
             return null;
         }
-        // 纯数据模型包（零代码）不受扩展包严格白名单拦截，客户端缺失时自然回退默认外观
         ModelPackRenderProvider packProvider = ModelPackRenderProvider.getInstance();
         if (packProvider.supports(modelId)) {
             return packProvider;
         }
         if (GiantessModelCatalog.isModelPack(modelId)) {
             return null;
+        }
+        BuiltinRigModelProvider builtinRig = BuiltinRigModelProvider.getInstance();
+        if (builtinRig.supports(modelId)) {
+            return builtinRig;
         }
         // 代码扩展包严格遵循服务器权威：未在当前服务器清单中激活的扩展包模型一律不生效
         if (!GtsandboxAddonRegistry.getInstance().isModelActive(modelId)) {

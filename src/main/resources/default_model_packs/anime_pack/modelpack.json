@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "packId": "anime",
+  "displayName": "秦弦",
+  "version": "1.0.0",
+  "author": "GTSandbox",
+  "license": "MITNC-1.1",
+  "description": "128x128 二次元体素精模（含满帧发丝/百褶裙次级物理与眨眼）",
+  "aliases": {
+    "anime": "pack:anime/anime"
+  },
+  "models": [
+    {
+      "name": "anime",
+      "displayName": "秦弦",
+      "description": "128x128 二次元体素精模（含满帧发丝/百褶裙次级物理与眨眼）",
+      "softClothStyle": true,
+      "geo": "geo/anime.geo.json",
+      "texture": "textures/anime.png",
+      "animation": "animations/anime.animation.json",
+      "idleAnimation": "animation.giantess_dummy.idle",
+      "rigSummary": "内置 14/14 核心骨 + 11 次级物理骨",
+      "alignment": {
+        "autoNormalize": true,
+        "yOffsetPx": 0.0,
+        "forwardFlip180": false
+      },
+      "horizonPalette": {
+        "leg": [0.90, 0.91, 0.95],
+        "skirt": [0.20, 0.22, 0.27],
+        "torso": [0.87, 0.93, 0.99],
+        "arm": [0.82, 0.90, 0.98],
+        "head": [0.96, 0.86, 0.80],
+        "hair": [0.94, 0.96, 0.99],
+        "animeSilhouette": true
+      }
+    }
+  ]
+}

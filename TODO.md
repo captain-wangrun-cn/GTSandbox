@@ -124,7 +124,7 @@ root (枢轴在脚底正中心 0,0,0)
 - [x] `[美术]` **第一版 128×128 二次元体素精模无缝替换白模**（暖栗棕波波头 + 呆毛发饰 + 针织毛衣 + 格纹百褶短裙防穿模随腿掀动 + 立体分层脸自然眨眼 + 拇指四指抓握手 + 精致裸足贴地 `Y=0`，严格零破坏兼容全部 14 根核心 IK 骨骼）
 - [x] `[程序]` **Forge 附属 Mod 扩展包系统（替代旧 `data/gtsandbox/models/` 外置模型包）**：支持通过 `MinecraftForge.EVENT_BUS` 注册扩展包元数据、角色模型（自动复用 `SkeletonBoneMapper` / `BoneCollisionBaker`）、自定义音效集与台词/语音集；联机遵循「服务器权威」，缺失或版本不符直接提示并拒绝进入，客户端独有扩展包自动禁用（详见 [`docs/ADDON_API.md`](docs/ADDON_API.md)）
 - [x] `[程序]` **纯数据模型包（Model Pack）与扩展包（Addon）职责分层**：新增 `data/gtsandbox/models/` 零代码热加载管线（支持 `.zip`/目录、`modelpack.json`、`dialogues/*.json`、`sounds/*.json`、别名映射与 `DynamicTexture` 热重载），模型库与 `/gtsaddons` 区分 `内置 / 模型包 / 扩展包` 来源；联机模型包默认宽松回退（可通过 `strictModelPacks` 切为严格校验），规范见 [`docs/MODEL_PACK_SPEC.md`](docs/MODEL_PACK_SPEC.md)
-- [x] `[美术]` **艾琳双模型迁出为独立模型包**：`aileen_coat` / `aileen_nocoat` 已迁至 `model_packs/aileen_pack/`（带旧存档 ID `aliases` 兼容映射），主模组仅保留 `dummy` / `anime` / `shalin` 内置模型
+- [x] `[美术]` **全量官方角色拆分为自动释放内置模型包**：除兜底 `dummy` 外，`anime_pack`（秦弦）、`shalin_pack`（沙林）、`aileen_pack`（艾琳双模型）已统一迁入 `src/main/resources/default_model_packs/`，启动/重载若 `data/gtsandbox/models/` 中缺失则自动复制释放并标记为 `BUILTIN`（绿色「内置」）；模型库筛选升级为 `全部 / 内置 / 模型包 / 扩展包` 四档，明确「模型包管资产、扩展包管逻辑」边界
 - [x] `[程序]` **兼容开源（明文）YSM 文件夹/ZIP 自动适配**：`OpenYsmPackAdapter` 支持直接读取 `ysm.json` 或常见 `models/main.json` 目录结构并自动注册贴图变体（上限 8）；严守合规红线双端拒收 `YSGP` 加密文件
 - [ ] `[共同]` 实测 `100x ~ 500x` 极限体型、全身破坏扩展、四页控制终端与攀爬翻越手感
 
