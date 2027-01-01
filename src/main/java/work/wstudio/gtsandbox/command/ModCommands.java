@@ -473,51 +473,6 @@ public class ModCommands {
                                                     GiantessDummyEntity.MODEL_DUMMY)), false);
                                     return 1;
                                 })))
-                        .then(Commands.literal("anime").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_ANIME);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_ANIME)), false);
-                                    return 1;
-                                })))
-                        .then(Commands.literal("aileen_coat").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_COAT);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_AILEEN_COAT)), false);
-                                    return 1;
-                                })))
-                        .then(Commands.literal("aileen_nocoat").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_AILEEN_NOCOAT);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_AILEEN_NOCOAT)), false);
-                                    return 1;
-                                })))
-                        .then(Commands.literal("shalin").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_SHALIN);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_SHALIN)), false);
-                                    return 1;
-                                })))
-                        .then(Commands.literal("shalin_base").executes(ctx -> executeOnNearest(ctx.getSource(),
-                                (player, giantess) -> {
-                                    giantess.setModelPreset(GiantessDummyEntity.MODEL_SHALIN_BASE);
-                                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                                            "gtsandbox.command.model.switched",
-                                            GiantessModelCatalog.getDisplayNameComponent(
-                                                    GiantessDummyEntity.MODEL_SHALIN_BASE)), false);
-                                    return 1;
-                                })))
                         .then(Commands.literal("set")
                                 .then(Commands.argument("modelId", StringArgumentType.greedyString())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(

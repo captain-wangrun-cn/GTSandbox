@@ -1,0 +1,76 @@
+{
+  "formatVersion": 1,
+  "packId": "aileen",
+  "displayName": "艾琳角色模型包",
+  "version": "1.0.0",
+  "author": "WR",
+  "license": "All Rights Reserved",
+  "description": "艾琳白外套与无外套战术常服双版本（纯数据模型包）",
+  "aliases": {
+    "aileen_coat": "pack:aileen/coat",
+    "aileen_nocoat": "pack:aileen/nocoat"
+  },
+  "models": [
+    {
+      "name": "coat",
+      "displayName": "艾琳",
+      "description": "白色露肩战术风衣版，含衣摆次级物理与原创眨眼呼吸动画",
+      "softClothStyle": true,
+      "geo": "geo/aileen_coat.geo.json",
+      "texture": "textures/aileen_coat.png",
+      "animation": "animations/aileen.animation.json",
+      "idleAnimation": "animation.giantess_dummy.idle",
+      "rigSummary": "16/16 双段 IK + 脚踝贴地 + 衣摆/发丝物理",
+      "boneOverrides": {
+        "HAIR_BACK": "LongHair",
+        "HAIR_BANGS": "front_h1",
+        "SKIRT_BACK": "CoatSkirtBack",
+        "SKIRT_LEFT": "CoatSkirtLeft",
+        "SKIRT_RIGHT": "CoatSkirtRight"
+      },
+      "alignment": {
+        "autoNormalize": true,
+        "yOffsetPx": 0.0,
+        "forwardFlip180": false
+      },
+      "horizonPalette": {
+        "leg": [0.18, 0.20, 0.25],
+        "skirt": [0.92, 0.94, 0.98],
+        "torso": [0.93, 0.95, 0.99],
+        "arm": [0.90, 0.93, 0.98],
+        "head": [0.96, 0.87, 0.82],
+        "hair": [0.88, 0.91, 0.96],
+        "animeSilhouette": true
+      }
+    },
+    {
+      "name": "nocoat",
+      "displayName": "艾琳（无外套）",
+      "description": "战术常服无外套版，含腰间飘带与原创眨眼呼吸动画",
+      "softClothStyle": true,
+      "geo": "geo/aileen_nocoat.geo.json",
+      "texture": "textures/aileen_nocoat.png",
+      "animation": "animations/aileen.animation.json",
+      "idleAnimation": "animation.giantess_dummy.idle",
+      "rigSummary": "16/16 双段 IK + 脚踝贴地 + 发丝/飘带物理",
+      "boneOverrides": {
+        "HAIR_BACK": "LongHair",
+        "HAIR_BANGS": "front_h1"
+      },
+      "alignment": {
+        "autoNormalize": true,
+        "yOffsetPx": 0.0,
+        "forwardFlip180": false
+      },
+      "horizonPalette": {
+        "leg": [0.18, 0.20, 0.25],
+        "skirt": [0.16, 0.19, 0.26],
+        "torso": [0.22, 0.28, 0.38],
+        "arm": [0.95, 0.86, 0.81],
+        "head": [0.96, 0.87, 0.82],
+        "hair": [0.88, 0.91, 0.96],
+        "animeSilhouette": true
+      }
+    }
+  ]
+}

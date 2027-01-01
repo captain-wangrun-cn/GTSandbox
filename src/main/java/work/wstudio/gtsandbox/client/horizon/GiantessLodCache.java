@@ -34,7 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 客户端巨大娘多级 LOD 资产缓存（按需自动烘焙 + 资源热重载自动失效）：
  * <ul>
  *   <li>通过 {@link GiantessRenderRegistry} 统一覆盖内置白模（{@code dummy}）、内置秦弦（{@code anime}）、
- *       内置艾琳双精模（{@code aileen_coat/nocoat}）以及所有通过扩展包 API 注册并经服务器权威激活的附属模型；</li>
+ *       内置沙林精模（{@code shalin}）、纯数据模型包（{@code pack:}）以及所有经服务器权威激活的附属模型（{@code ext:}）；</li>
  *   <li>联机环境中遇到未激活或缺失的扩展模型 ID 时，自动回退至与近景一致的内置模型 LOD，杜绝崩溃与退化色块；</li>
  *   <li>每个模型仅在首次进入中远距渲染时按需烘焙一次（通常 1～4ms），并随 {@code F3+T} 与扩展包同步重载自动重建。</li>
  * </ul>
@@ -47,11 +47,6 @@ public final class GiantessLodCache {
             ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_dummy.geo.json");
     private static final ResourceLocation DUMMY_TEX =
             ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_dummy.png");
-
-    private static final ResourceLocation ANIME_GEO =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "geo/giantess_anime.geo.json");
-    private static final ResourceLocation ANIME_TEX =
-            ResourceLocation.fromNamespaceAndPath(Gtsandbox.MODID, "textures/entity/giantess_anime.png");
 
     private static final Map<String, GiantessModelLodSet> CACHE = new ConcurrentHashMap<>();
     private static final Set<String> FAILED_IDS = ConcurrentHashMap.newKeySet();
@@ -101,13 +96,13 @@ public final class GiantessLodCache {
     }
 
     private static String resolveEffectiveModelKey(String normalizedId) {
-        if (GiantessModelCatalog.isBuiltin(normalizedId)) {
+        if (GiantessModelCatalog.isCoreBuiltin(normalizedId)) {
             return normalizedId;
         }
         if (GiantessRenderRegistry.getInstance().resolveProvider(normalizedId) != null) {
             return normalizedId;
         }
-        return GiantessModelCatalog.MODEL_ANIME;
+        return GiantessModelCatalog.MODEL_DUMMY;
     }
 
     @Nullable
@@ -133,15 +128,12 @@ public final class GiantessLodCache {
                 return bakeWithBestAvailableTexture(modelId, geo, texRes, rig, startNs);
             }
 
-            // 2. 经典内置模型（体素白模 dummy / 内置秦弦 anime）
-            boolean isDummy = GiantessModelCatalog.MODEL_DUMMY.equals(modelId);
-            ResourceLocation geoRes = isDummy ? DUMMY_GEO : ANIME_GEO;
-            ResourceLocation texRes = isDummy ? DUMMY_TEX : ANIME_TEX;
-            BakedGeoModel geo = loadGeoModelFromResources(geoRes);
+            // 2. 核心兜底模型（体素白模 dummy）
+            BakedGeoModel geo = loadGeoModelFromResources(DUMMY_GEO);
             if (geo == null) {
                 return null;
             }
-            return bakeWithBestAvailableTexture(modelId, geo, texRes, SkeletonRigProfile.NATIVE_PROFILE, startNs);
+            return bakeWithBestAvailableTexture(modelId, geo, DUMMY_TEX, SkeletonRigProfile.NATIVE_PROFILE, startNs);
         } catch (Exception ex) {
             LOGGER.warn("[Horizon][LOD] 自动烘焙模型 {} 的多级 LOD 失败: {}", modelId, ex.getMessage());
             return null;

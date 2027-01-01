@@ -1,7 +1,11 @@
 package work.wstudio.gtsandbox.api.sound;
 
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Locale;
+
 /**
- * 巨大娘统一音效槽位枚举（供扩展包 {@link GiantessSoundSet} 按槽位覆写原版音效或追加角色语音层）。
+ * 巨大娘统一音效槽位枚举（供扩展包与模型包 {@link GiantessSoundSet} 按槽位覆写原版音效或追加角色语音层）。
  */
 public enum GiantessSoundSlot {
     /** 普通陆地脚步主音（默认：劫掠兽重步） */
@@ -39,5 +43,29 @@ public enum GiantessSoundSlot {
     /** 情绪语音槽：委屈 / 抽泣 */
     VOICE_SOB,
     /** 情绪语音槽：安心 / 舒口气 */
-    VOICE_RELIEF
+    VOICE_RELIEF;
+
+    /**
+     * 根据 JSON 配置字符串宽松解析音效槽位（支持 {@code footstep_land} 与 {@code gtsandbox:footstep_land} 写法）。
+     * 未知或属于未安装扩展包的槽位返回 {@code null}。
+     */
+    @Nullable
+    public static GiantessSoundSlot fromId(@Nullable String rawId) {
+        if (rawId == null || rawId.isBlank()) {
+            return null;
+        }
+        String normalized = rawId.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("gtsandbox:")) {
+            normalized = normalized.substring("gtsandbox:".length());
+        } else if (normalized.indexOf(':') >= 0) {
+            return null;
+        }
+        String enumName = normalized.toUpperCase(Locale.ROOT);
+        for (GiantessSoundSlot value : values()) {
+            if (value.name().equals(enumName)) {
+                return value;
+            }
+        }
+        return null;
+    }
 }

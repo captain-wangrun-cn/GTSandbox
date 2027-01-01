@@ -117,6 +117,13 @@ public class Config {
     /** 调试开关：是否允许在剧情锁定状态下删除剧情主角巨大娘（默认关闭） */
     public static volatile boolean allowDebugDeleteStoryProtagonist = false;
 
+    private static final ForgeConfigSpec.BooleanValue STRICT_MODEL_PACKS = BUILDER
+            .comment("Whether multiplayer servers require matching data-only model packs (default false = lenient fallback to dummy; code addons are always strict)")
+            .define("strictModelPacks", false);
+
+    /** 纯数据模型包是否启用严格联机校验（默认 false：宽松模式，缺失时客户端回退默认外观不踢人）。 */
+    public static volatile boolean strictModelPacks = false;
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     @SubscribeEvent
@@ -145,6 +152,7 @@ public class Config {
         GiantessVisionSystem.enabled = ENABLE_VISION_SYSTEM.get();
         FootstepSafetyAvoidance.globalMode = FootstepSafetyAvoidance.AvoidanceMode.byId(FOOTSTEP_AVOIDANCE_MODE.get());
         allowDebugDeleteStoryProtagonist = ALLOW_DEBUG_DELETE_STORY_PROTAGONIST.get();
+        strictModelPacks = STRICT_MODEL_PACKS.get();
 
         StompDamageRules.enableStompDamage = ENABLE_STOMP_DAMAGE.get();
         StompDamageRules.damageOwner = STOMP_DAMAGE_OWNER.get();

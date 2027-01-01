@@ -1,0 +1,201 @@
+{
+  "cooldownTicks": 90,
+  "lines": {
+    "gtsandbox:grab_hold": [
+      {
+        "text": "§b[沙林] §f呜哇，轻点轻点……我捧稳了，绝对不会让你掉下去的！",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f嘿嘿，站在我掌心里看风景是不是特别高？",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f我把手合拢一点挡风，你扶稳别滑倒哦。",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:pickup_single": [
+      {
+        "text": "§b[沙林] §f诶、单手拎着有点紧张……我捏得很轻很轻的，不会痛吧？",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f抓住啦！嗯……感觉像拎着一只很软的小团子。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f等一下，我尽量把手放平，不晃到你！",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:place_down": [
+      {
+        "text": "§b[沙林] §f好啦，慢慢放回地面咯——站稳了吗？",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f轻拿轻放，像把刚烤好的面包摆回桌子上一样！",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f放好啦，要是还想上来随时叫我哦。",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:place_shoulder": [
+      {
+        "text": "§b[沙林] §f坐肩膀上要抓紧领巾边哦，我走路会尽量稳一点的！",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f耳朵不小心蹭到你了吗？嘿嘿，肩头视野最好啦。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f这里离我脸最近，你小声说话我也能听清！",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:throw_prepare": [
+      {
+        "text": "§b[沙林] §f真、真的要丢过去吗？我会算好落点轻轻送过去的！",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f唔……瞄准那块空地，准备好了就告诉我哦！",
+        "weight": 2,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:throw_launch": [
+      {
+        "text": "§b[沙林] §f呼——去吧！落地一定要小心呀！",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f飞起来啦——啊，应该不会太用力吧？！",
+        "weight": 2,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:stomp_attack": [
+      {
+        "text": "§b[沙林] §f唔……看我把这里踩平！你站远一点别被震到哦！",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f嘿咻——！哇，地面晃得好厉害，没吓到你吧？",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f遵命！重重踩下去啦——",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:palm_slam": [
+      {
+        "text": "§b[沙林] §f啪！拍下去咯——扬起来的灰尘好多呀……",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f看招，大巴掌压下来啦！",
+        "weight": 2,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:follow_start": [
+      {
+        "text": "§b[沙林] §f好呀，我跟在你后面！我会盯着脚下不乱踩的。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f出发咯！走太快的话记得回头等等我呀。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f嗯嗯，今天去哪边逛逛呢？",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:follow_stop": [
+      {
+        "text": "§b[沙林] §f收到！我就乖乖待在这里等你回来。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f好，我先原地休息一下，有事再喊我哦。",
+        "weight": 2,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:posture_change": [
+      {
+        "text": "§b[沙林] §f换个姿势果然舒服多了，尾巴也能放松甩一甩~",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f嘿咻……好啦，这样离你是不是更近一点？",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f嗯，这个角度看草地和云朵刚刚好。",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:vision_spotted": [
+      {
+        "text": "§b[沙林] §f啊，找到你啦！刚刚还以为你钻进草丛里不见了呢。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f咦？原来你在那边呀，我差点没看见。",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f嘿嘿，耳朵一动就发现你晃过来了！",
+        "weight": 1,
+        "sendToChat": false
+      }
+    ],
+    "gtsandbox:vision_lost": [
+      {
+        "text": "§b[沙林] §f诶……人呢？跑去哪块石头后面躲起来了呀？",
+        "weight": 2,
+        "sendToChat": false
+      },
+      {
+        "text": "§b[沙林] §f唔，太小只了一眨眼就找不到了……可别躲在我脚边哦！",
+        "weight": 2,
+        "sendToChat": false
+      }
+    ]
+  }
+}

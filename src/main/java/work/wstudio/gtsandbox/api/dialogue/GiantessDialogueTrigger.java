@@ -1,5 +1,9 @@
 package work.wstudio.gtsandbox.api.dialogue;
 
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Locale;
+
 /**
  * 巨大娘台词与语音触发时机枚举（双端安全）。
  */
@@ -29,5 +33,29 @@ public enum GiantessDialogueTrigger {
     /** 真实头骨视锥发现玩家 */
     VISION_SPOTTED,
     /** 真实头骨视锥丢失玩家 */
-    VISION_LOST
+    VISION_LOST;
+
+    /**
+     * 根据 JSON 配置字符串宽松解析触发时机（支持 {@code grab_hold} 与 {@code gtsandbox:grab_hold} 写法）。
+     * 未知或属于未安装扩展包的自定义触发器返回 {@code null}，便于模型包安全降级。
+     */
+    @Nullable
+    public static GiantessDialogueTrigger fromId(@Nullable String rawId) {
+        if (rawId == null || rawId.isBlank()) {
+            return null;
+        }
+        String normalized = rawId.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("gtsandbox:")) {
+            normalized = normalized.substring("gtsandbox:".length());
+        } else if (normalized.indexOf(':') >= 0) {
+            return null;
+        }
+        String enumName = normalized.toUpperCase(Locale.ROOT);
+        for (GiantessDialogueTrigger value : values()) {
+            if (value.name().equals(enumName)) {
+                return value;
+            }
+        }
+        return null;
+    }
 }

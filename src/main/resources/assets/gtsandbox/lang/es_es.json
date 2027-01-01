@@ -659,5 +659,13 @@
   "gtsandbox.gui.radial.contract.owned": "Vinculada",
   "gtsandbox.gui.radial.contract.claim": "Vincular",
   "gtsandbox.gui.radial.contract.owned.desc": "Ya eres su dueño vinculado",
-  "gtsandbox.gui.radial.contract.claim.desc": "Vincula un contrato con ella"
+  "gtsandbox.gui.radial.contract.claim.desc": "Vincula un contrato con ella",
+  "gtsandbox.gui.gallery.tag_model_pack": "§6Pack",
+  "gtsandbox.gui.gallery.source.model_pack": "Paquete de modelos",
+  "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] Recargado: %s integrados + %s paquetes de modelos + %s addons activos (%s en total)",
+  "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][Model Packs] %s paquete(s) de modelos de datos cargado(s) (sin código / recarga en caliente):",
+  "gtsandbox.command.modelpack.folder": "§6[GTSandbox][Model Packs] Directorio data/gtsandbox/models: §f%s",
+  "gtsandbox.command.modelpack.folder_hover": "Haz clic para copiar la ruta de data/gtsandbox/models",
+  "gtsandbox.gui.gallery.filter.model_pack": "Packs",
+  "gtsandbox.gui.gallery.filter.addon": "Addons"
 }

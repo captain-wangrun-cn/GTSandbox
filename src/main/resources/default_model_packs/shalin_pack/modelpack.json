@@ -1,0 +1,83 @@
+{
+  "formatVersion": 1,
+  "packId": "shalin",
+  "displayName": "沙林角色模型包",
+  "version": "2.0.0",
+  "author": "GTSandbox",
+  "license": "All Rights Reserved",
+  "description": "看板娘沙林双版本官方模型包：常服版（雾白滚边简裙、8片八角物理裙摆、深蓝三角巾、棕色斜挎小腰包）与素体版，含立体眼耳尾动画与专属角色台词",
+  "aliases": {
+    "shalin": "pack:shalin/shalin",
+    "shalin_base": "pack:shalin/shalin_base"
+  },
+  "models": [
+    {
+      "name": "shalin",
+      "displayName": "沙林",
+      "description": "看板娘沙林常服版，含雾白滚边简裙（8片八角物理裙摆）、深蓝三角巾、棕色斜挎小腰包与立体眼耳尾动画",
+      "softClothStyle": true,
+      "geo": "geo/shalin.geo.json",
+      "texture": "textures/shalin.png",
+      "animation": "animations/shalin.animation.json",
+      "idleAnimation": "animation.giantess_dummy.idle",
+      "dialogues": "dialogues/shalin.json",
+      "rigSummary": "内置 16/16 双段 IK + 脚踝贴地 + 8片裙摆/发丝/耳尾物理动画",
+      "boneOverrides": {
+        "HAIR_BACK": "HairBack",
+        "HAIR_SIDE_LEFT": "HairSideLeft",
+        "HAIR_SIDE_RIGHT": "HairSideRight",
+        "HAIR_BANGS": "HairBangs",
+        "SKIRT_FRONT": "SkirtFront",
+        "SKIRT_BACK": "SkirtBack",
+        "SKIRT_LEFT": "SkirtLeft",
+        "SKIRT_RIGHT": "SkirtRight"
+      },
+      "alignment": {
+        "autoNormalize": true,
+        "yOffsetPx": 0.0,
+        "forwardFlip180": false
+      },
+      "horizonPalette": {
+        "leg": [0.97, 0.89, 0.84],
+        "skirt": [0.92, 0.94, 0.97],
+        "torso": [0.92, 0.94, 0.97],
+        "arm": [0.97, 0.89, 0.84],
+        "head": [0.98, 0.91, 0.86],
+        "hair": [0.80, 0.83, 0.88],
+        "animeSilhouette": true
+      }
+    },
+    {
+      "name": "shalin_base",
+      "displayName": "沙林（素体）",
+      "description": "看板娘沙林素体版，含立体大眼、大圆鼠耳、3D 打底内衣与鼠尾动画",
+      "softClothStyle": true,
+      "geo": "geo/shalin_base.geo.json",
+      "texture": "textures/shalin.png",
+      "animation": "animations/shalin.animation.json",
+      "idleAnimation": "animation.giantess_dummy.idle",
+      "dialogues": "dialogues/shalin.json",
+      "rigSummary": "内置 16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画",
+      "boneOverrides": {
+        "HAIR_BACK": "HairBack",
+        "HAIR_SIDE_LEFT": "HairSideLeft",
+        "HAIR_SIDE_RIGHT": "HairSideRight",
+        "HAIR_BANGS": "HairBangs"
+      },
+      "alignment": {
+        "autoNormalize": true,
+        "yOffsetPx": 0.0,
+        "forwardFlip180": false
+      },
+      "horizonPalette": {
+        "leg": [0.97, 0.89, 0.84],
+        "skirt": [0.97, 0.97, 0.99],
+        "torso": [0.97, 0.90, 0.85],
+        "arm": [0.97, 0.89, 0.84],
+        "head": [0.98, 0.91, 0.86],
+        "hair": [0.80, 0.83, 0.88],
+        "animeSilhouette": true
+      }
+    }
+  ]
+}

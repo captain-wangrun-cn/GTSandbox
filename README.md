@@ -16,8 +16,8 @@
   她会走近俯身伸手把你捧起来，也能温柔放到肩膀上——不是僵硬的骑乘状态，放上去之后你可以自由走动或随时跳下。在她掌心里还能选定目标点，让她走过去把你轻放下来，或者蓄力把你抛向远处。未手持控制器时，近距对准她的身体**双击右键**即可呼出白色极简多级沟通轮盘（实时不暂停游戏），随手触发互动、移动、姿态、踩踏、音量与契约操作。
 - **巨型氛围与超远视野**
   脚步声、镜头微震、尘土和水花粒子都会随体型变化；重踏破坏默认仅压碎草花与雪层，且开启高级破坏时默认保护人工建筑，不用担心拆家。借助超远距多级 LOD 渲染，最高隔着 `6000` 格依然能在地平线上看见她的巨大剪影。
-- **内置精模 & 扩展包系统**
-  自带「体素白模」「秦弦」「艾琳（双版）」与「沙林（常服 / 素体）」内置模型。同时提供基于 Forge 附属 Mod 的 Java 扩展包 API（可扩充角色模型、音效与台词），联机时严格校验客户端扩展包（缺失或版本不符直接提示并拒绝进入），详见 [扩展包开发文档（ADDON_API.md）](docs/ADDON_API.md)。
+- **模型包 & 扩展包双轨体系（职责严格分离）**
+  主模组仅硬编码保留「体素白模（`dummy`）」作为兜底；「秦弦」「沙林（常服 / 素体）」「艾琳（双版）」全部已拆分为官方内置纯数据模型包，**首次启动若 `data/gtsandbox/models/` 中缺失会自动复制释放并统一标记为「内置」**。任何纯数据模型包或开源（明文）YSM 文件夹 / `.zip` 放入 `<游戏运行目录>/data/gtsandbox/models/` 即可热加载（零代码、联机默认宽松回退，详见 [模型包规范（MODEL_PACK_SPEC.md）](docs/MODEL_PACK_SPEC.md)）。Forge 附属 `.jar` 扩展包**专管逻辑与玩法**（事件、新触发器、音效事件注册、AI/联动，联机严格服务器权威校验，详见 [扩展包开发文档（ADDON_API.md）](docs/ADDON_API.md)）。
 
 ---
 
@@ -46,16 +46,17 @@
 ### 常用指令
 
 ```text
-/gtsandbox scale <1.5~500>                                                   # 调整体型（10x 约 20 格高，500x 约 1000 格）
-/gtsandbox model dummy|anime|aileen_coat|aileen_nocoat|shalin|shalin_base    # 切换内置模型
-/gtsandbox model set <模型ID>                                                # 按 ID 切换内置或扩展包模型
-/gtsaddons list|check|reload|mods|inspect <模型ID>                           # 管理并校验扩展包
-/gtsandbox pose stand|sit|kneel|lie|sleep                                    # 切换生活姿态
-/gtsandbox pace auto|walk|jog|sprint                                         # 切换步速模式
-/gtsandbox goto | rush | follow                                              # 走到准星处 / 奔袭到准星处 / 开关跟随
-/gtsandbox grab | release | shoulder | throw | climb                         # 抓取 / 放下 / 放肩 / 抛出 / 攀爬高台
-/gtsandbox sound [0~5]                                                       # 查询或调节脚步声大小（0 为静音）
-/gtsandbox fx shake|particles|trample|destroy|protect on|off                 # 开关震动、粒子、压痕、破坏与建筑保护
+/gtsandbox scale <1.5~500>                                    # 调整体型（10x 约 20 格高，500x 约 1000 格）
+/gtsandbox model dummy | set <模型ID>                         # 切换内置、模型包或扩展包模型
+/gtsaddons list|check|reload|mods|packs|inspect <模型ID>       # 管理模型包与校验扩展包
+/gtsandbox pose stand|sit|kneel|lie|sleep                     # 切换生活姿态
+/gtsandbox pace auto|walk|jog|sprint                          # 切换步速模式
+/gtsandbox goto | rush | follow                               # 走到准星处 / 奔袭到准星处 / 开关跟随
+/gtsandbox grab | release | shoulder | throw | climb          # 抓取 / 放下 / 放肩 / 抛出 / 攀爬高台
+/gtsandbox sound [0~5]                                        # 查询或调节脚步声大小（0 为静音）
+/gtsandbox fx shake|particles|trample|destroy|protect on|off  # 开关震动、粒子、压痕、破坏与建筑保护
+/gtsandbox story lock|unlock|mark|unmark|status               # 剧情锁与剧情主角保护调试
+/gtsandbox incapacitate | revive                              # 倒地休眠与恢复起身调试
 ```
 
 ---
@@ -75,7 +76,7 @@ cd GTSandbox
 ./gradlew build
 ```
 
-开发规范、扩展包 API 与进度见 [`AGENTS.md`](AGENTS.md)、[`docs/ADDON_API.md`](docs/ADDON_API.md) 与 [`TODO.md`](TODO.md)。
+开发规范、模型包规范、扩展包 API 与进度见 [`AGENTS.md`](AGENTS.md)、[`docs/MODEL_PACK_SPEC.md`](docs/MODEL_PACK_SPEC.md)、[`docs/ADDON_API.md`](docs/ADDON_API.md) 与 [`TODO.md`](TODO.md)。
 
 ---
 

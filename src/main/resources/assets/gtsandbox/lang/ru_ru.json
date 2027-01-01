@@ -659,5 +659,13 @@
   "gtsandbox.gui.radial.contract.owned": "Есть контракт",
   "gtsandbox.gui.radial.contract.claim": "Закл. контракт",
   "gtsandbox.gui.radial.contract.owned.desc": "Вы уже её владелец",
-  "gtsandbox.gui.radial.contract.claim.desc": "Заключить контракт с этой великаншей"
+  "gtsandbox.gui.radial.contract.claim.desc": "Заключить контракт с этой великаншей",
+  "gtsandbox.gui.gallery.tag_model_pack": "§6Пакет",
+  "gtsandbox.gui.gallery.source.model_pack": "Пакет моделей",
+  "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] Пересобрано: %s встроенных + %s пакетов моделей + %s активных аддонов (всего %s)",
+  "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][Пакеты моделей] Загружено пакетов данных: %s (без кода / горячая перезагрузка):",
+  "gtsandbox.command.modelpack.folder": "§6[GTSandbox][Пакеты моделей] Каталог data/gtsandbox/models: §f%s",
+  "gtsandbox.command.modelpack.folder_hover": "Нажмите, чтобы скопировать путь к data/gtsandbox/models",
+  "gtsandbox.gui.gallery.filter.model_pack": "Пакеты",
+  "gtsandbox.gui.gallery.filter.addon": "Аддоны"
 }

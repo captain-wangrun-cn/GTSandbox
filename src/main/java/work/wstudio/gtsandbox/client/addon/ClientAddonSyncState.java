@@ -12,6 +12,8 @@ import work.wstudio.gtsandbox.Gtsandbox;
 import work.wstudio.gtsandbox.api.AddonManifestEntry;
 import work.wstudio.gtsandbox.api.GtsandboxAddonRegistry;
 import work.wstudio.gtsandbox.client.api.GiantessRenderRegistry;
+import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 import work.wstudio.gtsandbox.network.AddonNetworkPackets;
 import work.wstudio.gtsandbox.network.ModNetwork;
 
@@ -73,21 +75,37 @@ public final class ClientAddonSyncState {
         registry.applyServerActiveAddons(serverManifest);
         GiantessRenderRegistry.getInstance().reloadNow();
 
-        // 2. 比对本机与服务器的扩展包差异
+        // 2. 比对本机与服务器的扩展包（以及严格模式下的模型包）差异
         Map<String, GtsandboxAddonRegistry.LocalAddonRecord> localMap = new LinkedHashMap<>();
         for (GtsandboxAddonRegistry.LocalAddonRecord record : registry.getLocalAddons()) {
             localMap.put(record.meta().addonId(), record);
+        }
+        Map<String, ModelPackRegistry.LoadedPack> localPacks = new LinkedHashMap<>();
+        for (ModelPackRegistry.LoadedPack pack : ModelPackRegistry.getInstance().getLoadedPacks()) {
+            localPacks.put(GtsandboxAddonRegistry.normalizeId(pack.manifest().packId()), pack);
         }
 
         List<AddonManifestEntry> missing = new ArrayList<>();
         List<AddonManifestEntry> mismatch = new ArrayList<>();
         List<String> missingIds = new ArrayList<>();
         List<String> mismatchIds = new ArrayList<>();
-        List<String> serverIds = new ArrayList<>();
+        List<String> serverAddonIds = new ArrayList<>();
 
         for (AddonManifestEntry serverEntry : serverManifest) {
             String id = GtsandboxAddonRegistry.normalizeId(serverEntry.addonId());
-            serverIds.add(id);
+            if (id.startsWith(GiantessModelCatalog.MODEL_PACK_PREFIX)) {
+                String packId = id.substring(GiantessModelCatalog.MODEL_PACK_PREFIX.length());
+                ModelPackRegistry.LoadedPack localPack = localPacks.get(packId);
+                if (localPack == null) {
+                    missing.add(serverEntry);
+                    missingIds.add(id);
+                } else if (!localPack.manifest().version().equals(serverEntry.version())) {
+                    mismatch.add(serverEntry);
+                    mismatchIds.add(id);
+                }
+                continue;
+            }
+            serverAddonIds.add(id);
             GtsandboxAddonRegistry.LocalAddonRecord local = localMap.get(id);
             if (local == null) {
                 missing.add(serverEntry);
@@ -100,7 +118,7 @@ public final class ClientAddonSyncState {
 
         List<String> clientOnly = new ArrayList<>();
         for (String localId : localMap.keySet()) {
-            if (!serverIds.contains(localId)) {
+            if (!serverAddonIds.contains(localId)) {
                 clientOnly.add(localId);
             }
         }

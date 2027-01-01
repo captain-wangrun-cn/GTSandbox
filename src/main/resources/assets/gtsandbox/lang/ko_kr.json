@@ -659,5 +659,13 @@
   "gtsandbox.gui.radial.contract.owned": "계약됨",
   "gtsandbox.gui.radial.contract.claim": "계약 맺기",
   "gtsandbox.gui.radial.contract.owned.desc": "이미 그녀의 계약 주인입니다",
-  "gtsandbox.gui.radial.contract.claim.desc": "눈앞의 주인 없는 거대녀와 계약"
+  "gtsandbox.gui.radial.contract.claim.desc": "눈앞의 주인 없는 거대녀와 계약",
+  "gtsandbox.gui.gallery.tag_model_pack": "§6팩",
+  "gtsandbox.gui.gallery.source.model_pack": "모델 팩",
+  "gtsandbox.command.addon.reloaded_split": "§a[GTSandbox] 재베이킹 완료: 내장 %s + 모델 팩 %s + 활성 애드온 %s (총 %s개)",
+  "gtsandbox.command.modelpack.list_header": "§6[GTSandbox][모델 팩] 데이터 모델 팩 %s개 로드됨 (코드 없음 / 핫 리로드 지원):",
+  "gtsandbox.command.modelpack.folder": "§6[GTSandbox][모델 팩] data/gtsandbox/models 폴더: §f%s",
+  "gtsandbox.command.modelpack.folder_hover": "클릭하여 data/gtsandbox/models 경로 복사",
+  "gtsandbox.gui.gallery.filter.model_pack": "팩",
+  "gtsandbox.gui.gallery.filter.addon": "애드온"
 }
