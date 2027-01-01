@@ -107,14 +107,19 @@ public final class ModelPackRegistry {
         for (Path candidate : candidates) {
             try {
                 ModelPackContentReader reader = ModelPackContentReader.open(candidate);
-                if (reader == null || !reader.exists(ModelPackManifest.MANIFEST_FILE_NAME)) {
+                if (reader == null) {
                     continue;
                 }
-                String rawManifest = reader.readUtf8(ModelPackManifest.MANIFEST_FILE_NAME);
-                if (rawManifest == null || rawManifest.isBlank()) {
-                    continue;
+                ModelPackManifest manifest = null;
+                if (reader.exists(ModelPackManifest.MANIFEST_FILE_NAME)) {
+                    String rawManifest = reader.readUtf8(ModelPackManifest.MANIFEST_FILE_NAME);
+                    if (rawManifest != null && !rawManifest.isBlank()) {
+                        manifest = parseManifest(rawManifest, reader, candidate);
+                    }
+                } else {
+                    // 无 modelpack.json 时自动尝试按开源（明文）YSM 文件夹/ZIP 适配，严禁解密 YSGP
+                    manifest = OpenYsmPackAdapter.tryParse(reader, candidate);
                 }
-                ModelPackManifest manifest = parseManifest(rawManifest, reader, candidate);
                 if (manifest == null) {
                     continue;
                 }

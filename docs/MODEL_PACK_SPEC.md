@@ -210,7 +210,20 @@ data/gtsandbox/models/
 
 ---
 
-## 七、 热重载与排查指令
+## 七、 兼容开源（明文）YSM 文件夹 / `.zip`
+
+除标准 `modelpack.json` 模型包外，`data/gtsandbox/models/` 也支持**直接放入开源（未加密）的 YSM 模型文件夹或 `.zip`**（自动剥离多余单层顶层目录）：
+
+1. **有 `ysm.json`（推荐）**：自动读取 `metadata`（名称 / 作者 / 授权 / 简介）与 `files.player` 中的 `model.main`、`animation.main` 与 `texture[]`（兼容字符串数组与 `{ "uv", "name" }` 对象数组，最多注册 `8` 个贴图变体）。
+2. **无 `ysm.json`（极简目录）**：自动探测 `models/main.json` / `main.json` / 非辅助 `*.geo.json`，主贴图 `textures/*.png`（自动过滤 `_n/_s/_e/gui/icon/arrow`），以及 `animations/main.animation.json` / `*.animation.json`。
+3. **格式规范化与骨架映射**：自动复用 `BedrockGeoNormalizer`（兼容 Bedrock `1.8 ~ 1.21.x`）与 `SkeletonBoneMapper`（内置 YSM / TLM 多语言骨骼别名词典，自动归一化至 `32px` 与 3D OBB）。
+4. **合规红线**：任何检测到 `YSGP` 加密头的 `.ysm` / 加密几何文件都会被**立即拒收**并记录警告日志，不做任何解密；YSM 专属控制器脚本、轮盘动作绑定等逻辑不在纯数据加载范围内。
+
+> 提示：若某个开源 YSM 模型存在非标准骨骼名或需要绑定静态台词/音效/远景调色板，只需在根目录补充一份 `modelpack.json` 即可（优先级高于自动探测）。
+
+---
+
+## 八、 热重载与排查指令
 
 | 指令 | 作用 |
 | --- | --- |

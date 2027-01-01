@@ -128,10 +128,20 @@ public final class ModelPackRenderProvider implements GiantessRenderProvider {
             ModelPackManifest.ModelEntry entry,
             ModelPackContentReader reader
     ) throws Exception {
-        // 1. 读取并规范化几何体
-        String rawGeo = reader.readUtf8(entry.geoPath());
-        if (rawGeo == null || rawGeo.isBlank()) {
+        // 1. 读取并规范化几何体（双保险拒收 YSGP 加密头）
+        byte[] geoBytes = reader.readBytes(entry.geoPath());
+        if (geoBytes == null || geoBytes.length == 0) {
             LOGGER.warn("[GTSandbox][ModelPackRender] 无法读取几何文件: {} -> {}", entry.modelId(), entry.geoPath());
+            return null;
+        }
+        if (BedrockGeoNormalizer.isEncryptedYsmHeader(geoBytes)) {
+            LOGGER.warn("[GTSandbox][ModelPackRender] 拒收加密 YSM 几何文件（不做解密）: {} -> {}",
+                    entry.modelId(), entry.geoPath());
+            return null;
+        }
+        String rawGeo = BedrockGeoNormalizer.decodeUtf8StrippingBom(geoBytes);
+        if (rawGeo.isBlank()) {
+            LOGGER.warn("[GTSandbox][ModelPackRender] 几何文件为空: {} -> {}", entry.modelId(), entry.geoPath());
             return null;
         }
         JsonObject normalizedGeo = BedrockGeoNormalizer.normalizeGeoJson(rawGeo);
@@ -163,10 +173,16 @@ public final class ModelPackRenderProvider implements GiantessRenderProvider {
         textureManager.register(textureLoc, dynamicTexture);
         this.registeredTextures.put(textureLoc, dynamicTexture);
 
-        // 3. 解析可选动画 JSON
+        // 3. 解析可选动画 JSON（若为 YSGP 加密头则跳过并回退程序化 IK）
         BakedAnimations bakedAnimations = null;
         if (entry.animationPath() != null) {
-            String rawAnim = reader.readUtf8(entry.animationPath());
+            byte[] animBytes = reader.readBytes(entry.animationPath());
+            if (animBytes != null && BedrockGeoNormalizer.isEncryptedYsmHeader(animBytes)) {
+                LOGGER.warn("[GTSandbox][ModelPackRender] 跳过加密 YSM 动画文件（不做解密）: {} -> {}",
+                        entry.modelId(), entry.animationPath());
+                animBytes = null;
+            }
+            String rawAnim = animBytes != null ? BedrockGeoNormalizer.decodeUtf8StrippingBom(animBytes) : null;
             if (rawAnim != null && !rawAnim.isBlank()) {
                 try {
                     JsonObject normalizedAnim = BedrockGeoNormalizer.normalizeAnimationJson(rawAnim);
