@@ -16,6 +16,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.AbstractGlassBlock;
 import net.minecraft.world.level.block.Block;
@@ -3015,6 +3016,14 @@ public final class GiantessDestructionEngine {
                 && !state.is(Blocks.SPORE_BLOSSOM)) {
             return true;
         }
+        // 可直接替换且无碰撞箱的薄层装饰（如扩展包贴地血迹）视作软层跳过，防止误判为地表挡住挖坑
+        if (!state.hasBlockEntity()
+                && state.getFluidState().isEmpty()
+                && state.canBeReplaced()
+                && state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
+                && !GiantessStompFeedback.isProtectedBuildingBlock(state)) {
+            return true;
+        }
         // 仅在关闭建筑保护时允许 SOFT 档震碎脆弱玻璃窗
         return !protect && isFragileGlass(state);
     }
@@ -3134,8 +3143,8 @@ public final class GiantessDestructionEngine {
             return Blocks.MUD.defaultBlockState();
         }
         if (isNaturalRock(original)) {
-            return (mode == DestructionLevel.CATACLYSM && rng.nextFloat() < 0.30F)
-                    ? Blocks.COARSE_DIRT.defaultBlockState()
+            return (mode == DestructionLevel.CATACLYSM && rng.nextFloat() < 0.35F)
+                    ? Blocks.COBBLESTONE.defaultBlockState()
                     : Blocks.GRAVEL.defaultBlockState();
         }
         return rng.nextFloat() < 0.35F

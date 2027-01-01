@@ -1079,7 +1079,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
     /**
      * 判断当前是否应抑制主动转头盯人：
      * 玩家站在头顶/肩上/脚背身体上、正在攀爬她的身体、贴近她脸部/头顶上方，
-     * 或紧贴她脚边正下方时，稳住头身避免近距剧烈甩头与原地转髋扫脚。
+     * 或紧贴她脚边/脚掌 OBB 时，稳住头身避免近距剧烈甩头与原地转髋扫脚。
      */
     public boolean isHeadLookSuppressed() {
         if (this.hasPlayerOnHead() || this.hasPlayerOnShoulder() || this.lastOccupancy.playerOnBody()) {
@@ -1088,19 +1088,21 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
         if (!this.obbRig.isInitialized()) {
             return false;
         }
-        float scale = this.getGiantessScale();
-        AABB checkArea = this.obbRig.getTotalBroadPhase().inflate(Math.max(1.8D, scale * 0.22D));
-        List<Player> players = this.level().getEntitiesOfClass(Player.class, checkArea,
-                p -> p.isAlive() && !p.isSpectator());
+        List<? extends Player> players = this.level().players();
         if (players.isEmpty()) {
             return false;
         }
+        float scale = this.getGiantessScale();
         OrientedBox headBox = this.findHeadObb();
         double headSafeRadSq = Math.pow(Math.max(1.8D, scale * 0.34D), 2.0D);
         // 脚下中心极近距盲区：玩家在脚边移动半步会导致 atan2 角度剧变并触发原地转髋扫脚
         double underfootRadSq = Math.pow(Math.max(2.0D, scale * 0.32D), 2.0D);
         double underfootMaxY = this.getY() + Math.max(2.5D, scale * 0.75D);
+        double footTouchPad = Math.max(0.8D, scale * 0.08D);
         for (Player p : players) {
+            if (!p.isAlive() || p.isSpectator()) {
+                continue;
+            }
             if (BodyClimbStateRegistry.isClimbing(p)) {
                 return true;
             }
@@ -1114,6 +1116,61 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             double fdx = p.getX() - this.getX();
             double fdz = p.getZ() - this.getZ();
             if (fdx * fdx + fdz * fdz <= underfootRadSq && p.getY() <= underfootMaxY) {
+                return true;
+            }
+            if (p.getY() >= this.getY() - 2.0D && p.getY() <= underfootMaxY
+                    && this.isPointNearFootObb(p.position(), footTouchPad)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断玩家处于脚边警戒区（与 {@link GiantessVisionSystem} 的脚下判定对齐）时，
+     * 是否应禁止身体/双脚原地跟随转身（允许头部柔和低头注视，但绝不转髋扫脚跟动）。
+     */
+    private boolean isBodyTurnSuppressedByNearbyPlayer() {
+        if (this.isHeadLookSuppressed()) {
+            return true;
+        }
+        if (!this.obbRig.isInitialized()) {
+            return false;
+        }
+        List<? extends Player> players = this.level().players();
+        if (players.isEmpty()) {
+            return false;
+        }
+        float scale = this.getGiantessScale();
+        double minY = this.getY() - 2.5D;
+        double maxY = this.getY() + Math.max(3.5D, scale * 0.65D);
+        double underfootRadSq = Math.pow(Math.max(2.6D, scale * 0.58D), 2.0D);
+        double footPad = Math.max(1.5D, scale * 0.16D);
+        for (Player p : players) {
+            if (!p.isAlive() || p.isSpectator()) {
+                continue;
+            }
+            if (p.getY() < minY || p.getY() > maxY) {
+                continue;
+            }
+            double fdx = p.getX() - this.getX();
+            double fdz = p.getZ() - this.getZ();
+            if (fdx * fdx + fdz * fdz <= underfootRadSq) {
+                return true;
+            }
+            if (this.isPointNearFootObb(p.position(), footPad)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isPointNearFootObb(Vec3 point, double horizontalPad) {
+        for (OrientedBox box : this.obbRig.getCurrentBoxes()) {
+            if (box.region != OrientedBox.BodyRegion.FOOT) {
+                continue;
+            }
+            if (box.broadPhase.inflate(horizontalPad, 1.2D, horizontalPad).contains(point)) {
                 return true;
             }
         }
@@ -3294,7 +3351,7 @@ public class GiantessDummyEntity extends PathfinderMob implements GeoEntity {
             return this.desiredMoveBodyYaw;
         }
         float curBody = this.rotInertiaInitialized ? this.jBodyYaw.value : this.yBodyRot;
-        if (this.isHeadLookSuppressed()) {
+        if (this.isBodyTurnSuppressedByNearbyPlayer()) {
             return curBody;
         }
         float headLead = Mth.wrapDegrees(this.yHeadRot - curBody);

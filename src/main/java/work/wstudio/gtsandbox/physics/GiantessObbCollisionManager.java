@@ -428,7 +428,7 @@ public final class GiantessObbCollisionManager {
                             continue;
                         }
                         // 若实体在本次移动前就与该 OBB 存在贴边/轻微穿透（如呼吸微晃或旋转部件/脚掌扫入），
-                        // 且本帧移动方向明确朝外或朝上挣脱，则立即放行逃逸，杜绝贴边粘滞死锁！
+                        // 且本帧移动方向明确朝外或朝上挣脱，或站在地面被压在脚底/底面正下方尝试水平走开时，立即放行逃逸！
                         OrientedBox.SatContact startPen = obb.intersectAABB(startBox);
                         if (startPen != null && startPen.depth() > 1.0E-4D) {
                             boolean escapingUp = startPen.depth() > 0.02D
@@ -442,7 +442,12 @@ public final class GiantessObbCollisionManager {
                                     + resolvedMove.z * startPen.normal().z;
                             boolean escapingOut = outDot > 1.0E-4D
                                     || (!startPen.standable() && horizOutDot > 1.0E-4D);
-                            if (escapingUp || escapingOut) {
+                            // 脚底/底面正下方（法线几乎垂直向下）贴地时，只要玩家横向移动就放行脱困，绝不死锁压进地面
+                            boolean escapingUnderside = supportedBelow
+                                    && startPen.normal().y < -0.5D
+                                    && resolvedMove.y <= 0.01D
+                                    && horizMoveSq > 1.0E-6D;
+                            if (escapingUp || escapingOut || escapingUnderside) {
                                 continue;
                             }
                         }
@@ -454,57 +459,84 @@ public final class GiantessObbCollisionManager {
                         anyHit = true;
                         anyCollision = true;
 
-                        // 斜面/低台阶平滑走上去逻辑（仅在非飞行、非明显下坠时启用，避免路过/下落蹭到斜侧面触发“缓降”粘滞）
+                        // 斜面/低台阶平滑走上去逻辑（仅在非飞行、非明显下坠且上方无方块遮挡时启用，避免路过/下落蹭到斜侧面触发“缓降”粘滞）
                         if (contact.standable()) {
                             touchedStandableSurface = true;
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR * topQueryPadMul);
-                            if (!isFlying && !fallingFast && !Double.isNaN(topY) && topY >= curBox.minY && (topY - curBox.minY) <= maxStepUp + 0.35D) {
-                                curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
+                            double stepUpDy = !Double.isNaN(topY) ? (topY - curBox.minY) + 1.0E-4D : Double.NaN;
+                            if (!isFlying && !fallingFast && !Double.isNaN(topY) && topY >= curBox.minY
+                                    && (topY - curBox.minY) <= maxStepUp + 0.35D
+                                    && level.noCollision(entity, curBox.move(0.0D, stepUpDy, 0.0D))) {
+                                curBox = curBox.move(0.0D, stepUpDy, 0.0D);
                                 modifiedY = true;
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
-                                curBox = curBox.move(push);
-                                if (Math.abs(push.x) > 1.0E-9D) {
-                                    modifiedX = true;
+                                if (push.y < 0.0D && supportedBelow
+                                        && !level.noCollision(entity, curBox.move(push))) {
+                                    // 贴地时若向下压会嵌进地形，放弃垂直下压以防上下卡死
+                                    push = new Vec3(push.x, 0.0D, push.z);
                                 }
-                                if (Math.abs(push.y) > 1.0E-9D) {
-                                    modifiedY = true;
-                                }
-                                if (Math.abs(push.z) > 1.0E-9D) {
-                                    modifiedZ = true;
+                                if (push.lengthSqr() > 1.0E-12D) {
+                                    curBox = curBox.move(push);
+                                    if (Math.abs(push.x) > 1.0E-9D) {
+                                        modifiedX = true;
+                                    }
+                                    if (Math.abs(push.y) > 1.0E-9D) {
+                                        modifiedY = true;
+                                    }
+                                    if (Math.abs(push.z) > 1.0E-9D) {
+                                        modifiedZ = true;
+                                    }
                                 }
                             }
                         } else {
-                            // 仅在玩家有明确水平移动且未处于下落/飞行状态时，才温和自动踏上低矮棱边
+                            // 仅在玩家有明确水平移动、未处于下落/飞行状态且上方无方块遮挡时，才温和自动踏上低矮棱边
                             double topY = obb.queryTopSurfaceY(cx, cz, curBox.minY, curBox.maxY, halfR * topQueryPadMul);
+                            double stepUpDy = !Double.isNaN(topY) ? (topY - curBox.minY) + 1.0E-4D : Double.NaN;
                             if (!isFlying && !fallingFast && horizMoveSq > 1.0E-5D
                                     && resolvedMove.y <= 0.08D
-                                    && !Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp) {
+                                    && !Double.isNaN(topY) && topY > curBox.minY && (topY - curBox.minY) <= maxStepUp
+                                    && level.noCollision(entity, curBox.move(0.0D, stepUpDy, 0.0D))) {
                                 touchedStandableSurface = true;
-                                curBox = curBox.move(0.0D, (topY - curBox.minY) + 1.0E-4D, 0.0D);
+                                curBox = curBox.move(0.0D, stepUpDy, 0.0D);
                                 modifiedY = true;
-                            } else if ((contact.normal().y > 0.0D && resolvedMove.y < 0.0D)
-                                    || (contact.normal().y < -0.05D && supportedBelow)) {
-                                // 1) 下坠擦碰非站立陡斜壁（normal.y > 0）时不施加伪 +Y 托举（防缓降）；
-                                // 2) 站在地面上蹭到臀部/裙摆/手臂下沿（normal.y < -0.05）时改用纯水平推离，
-                                //    绝不把玩家往下硬压进草地方块导致上下卡死！
+                            } else if ((contact.normal().y > 0.0D && resolvedMove.y <= 0.02D)
+                                    || (contact.normal().y < 0.0D && supportedBelow)) {
+                                // 1) 下坠或平走擦碰非站立陡斜壁（0 < normal.y <= 0.52）时改用纯水平推离：
+                                //    既防下坠伪 +Y 缓降，也防平地擦碰靴面被微顶离地导致切入空中低加速度（卡顿难移）！
+                                // 2) 站在地面上蹭到臀部/裙摆/鞋底/手臂下沿（normal.y < 0）时改用纯水平推离，
+                                //    绝不把玩家往下硬压进地面方块导致上下卡死！
                                 double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
                                 if (horizLen > 0.12D) {
                                     double pushDist = Math.min(contact.depth() / horizLen, contact.depth() * 2.5D) + 1.0E-4D;
                                     double hnx = contact.normal().x / horizLen;
                                     double hnz = contact.normal().z / horizLen;
-                                    Vec3 push = new Vec3(hnx * pushDist, 0.0D, hnz * pushDist);
+                                    Vec3 push = resolveBlockSafeHorizontalPush(level, entity, curBox, hnx * pushDist, hnz * pushDist);
+                                    if (push != null) {
+                                        curBox = curBox.move(push);
+                                        wallNormalSumX += hnx;
+                                        wallNormalSumZ += hnz;
+                                        hitHorizontalWall = true;
+                                        if (Math.abs(push.x) > 1.0E-9D) {
+                                            modifiedX = true;
+                                        }
+                                        if (Math.abs(push.z) > 1.0E-9D) {
+                                            modifiedZ = true;
+                                        }
+                                    }
+                                } else if (!supportedBelow || contact.normal().y >= 0.0D) {
+                                    Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                     curBox = curBox.move(push);
-                                    wallNormalSumX += hnx;
-                                    wallNormalSumZ += hnz;
-                                    hitHorizontalWall = true;
                                     if (Math.abs(push.x) > 1.0E-9D) {
                                         modifiedX = true;
+                                    }
+                                    if (Math.abs(push.y) > 1.0E-9D) {
+                                        modifiedY = true;
                                     }
                                     if (Math.abs(push.z) > 1.0E-9D) {
                                         modifiedZ = true;
                                     }
-                                } else {
+                                } else if (level.noCollision(entity, curBox.move(contact.normal().scale(contact.depth() + 1.0E-4D)))) {
                                     Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
                                     curBox = curBox.move(push);
                                     if (Math.abs(push.x) > 1.0E-9D) {
@@ -519,21 +551,40 @@ public final class GiantessObbCollisionManager {
                                 }
                             } else {
                                 Vec3 push = contact.normal().scale(contact.depth() + 1.0E-4D);
-                                curBox = curBox.move(push);
-                                double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
-                                if (horizLen > 0.12D) {
-                                    wallNormalSumX += contact.normal().x / horizLen;
-                                    wallNormalSumZ += contact.normal().z / horizLen;
-                                    hitHorizontalWall = true;
-                                }
-                                if (Math.abs(push.x) > 1.0E-9D) {
-                                    modifiedX = true;
-                                }
-                                if (Math.abs(push.y) > 1.0E-9D) {
-                                    modifiedY = true;
-                                }
-                                if (Math.abs(push.z) > 1.0E-9D) {
-                                    modifiedZ = true;
+                                if (level.noCollision(entity, curBox.move(push))) {
+                                    curBox = curBox.move(push);
+                                    double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+                                    if (horizLen > 0.12D) {
+                                        wallNormalSumX += contact.normal().x / horizLen;
+                                        wallNormalSumZ += contact.normal().z / horizLen;
+                                        hitHorizontalWall = true;
+                                    }
+                                    if (Math.abs(push.x) > 1.0E-9D) {
+                                        modifiedX = true;
+                                    }
+                                    if (Math.abs(push.y) > 1.0E-9D) {
+                                        modifiedY = true;
+                                    }
+                                    if (Math.abs(push.z) > 1.0E-9D) {
+                                        modifiedZ = true;
+                                    }
+                                } else {
+                                    double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+                                    if (horizLen > 0.12D) {
+                                        Vec3 safeH = resolveBlockSafeHorizontalPush(level, entity, curBox, push.x, push.z);
+                                        if (safeH != null) {
+                                            curBox = curBox.move(safeH);
+                                            wallNormalSumX += contact.normal().x / horizLen;
+                                            wallNormalSumZ += contact.normal().z / horizLen;
+                                            hitHorizontalWall = true;
+                                            if (Math.abs(safeH.x) > 1.0E-9D) {
+                                                modifiedX = true;
+                                            }
+                                            if (Math.abs(safeH.z) > 1.0E-9D) {
+                                                modifiedZ = true;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -968,24 +1019,7 @@ public final class GiantessObbCollisionManager {
                     }
                 }
 
-                AABB targetBox = eBox.move(push);
-                Vec3 appliedPush = null;
-                if (level.noCollision(entity, targetBox)) {
-                    appliedPush = push;
-                } else if (push.y < 0.0D || contact.normal().y < -0.05D) {
-                    // 脚掌贴地或被臀部/裙摆/手臂下沿往地面压入被地形挡死时，改为纯水平方向安全滑出
-                    double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
-                    if (horizLen > 0.12D) {
-                        double hDist = Math.min(contact.depth() / horizLen, contact.depth() * 2.5D) + 0.04D;
-                        Vec3 hPush = new Vec3(
-                                (contact.normal().x / horizLen) * hDist,
-                                0.0D,
-                                (contact.normal().z / horizLen) * hDist);
-                        if (level.noCollision(entity, eBox.move(hPush))) {
-                            appliedPush = hPush;
-                        }
-                    }
-                }
+                Vec3 appliedPush = findSafeEjectionPush(level, entity, eBox, obb, contact, push);
                 if (appliedPush != null) {
                     entity.setPos(
                             entity.getX() + appliedPush.x,
@@ -1012,6 +1046,92 @@ public final class GiantessObbCollisionManager {
         }
 
         return new OccupancyInfo(playerOnHead, playerOnShoulder, playerOnBody);
+    }
+
+    /**
+     * 在水平推离可能撞入相邻地形方块时，优先保留无碰撞的分轴滑动位移，防止把玩家挤进方块内卡死。
+     */
+    @Nullable
+    private static Vec3 resolveBlockSafeHorizontalPush(
+            Level level, Entity entity, AABB curBox, double dx, double dz) {
+        Vec3 full = new Vec3(dx, 0.0D, dz);
+        if (level.noCollision(entity, curBox.move(full))) {
+            return full;
+        }
+        if (Math.abs(dx) > 1.0E-9D && level.noCollision(entity, curBox.move(dx, 0.0D, 0.0D))) {
+            return new Vec3(dx, 0.0D, 0.0D);
+        }
+        if (Math.abs(dz) > 1.0E-9D && level.noCollision(entity, curBox.move(0.0D, 0.0D, dz))) {
+            return new Vec3(0.0D, 0.0D, dz);
+        }
+        return null;
+    }
+
+    /**
+     * 计算防穿透弹出的安全位移：
+     * 优先尝试原法线推离；当实体被压在鞋底/臀部正下方或主方向被地形台阶挡死时，
+     * 自动改用沿法线水平分量或背离 OBB 中心的安全水平滑出方向（含 ±90° 侧向回退），彻底消除被脚踩进地面的死锁。
+     */
+    @Nullable
+    private static Vec3 findSafeEjectionPush(
+            Level level, Entity entity, AABB eBox, OrientedBox obb,
+            OrientedBox.SatContact contact, Vec3 primaryPush) {
+        if (level.noCollision(entity, eBox.move(primaryPush))) {
+            return primaryPush;
+        }
+        boolean pressingDown = primaryPush.y < 0.0D || contact.normal().y < -0.05D;
+        if (!pressingDown) {
+            return null;
+        }
+        double horizLen = Math.hypot(contact.normal().x, contact.normal().z);
+        if (horizLen > 0.12D) {
+            double hDist = Math.min(contact.depth() / horizLen, contact.depth() * 2.5D) + 0.04D;
+            Vec3 safeNormal = resolveBlockSafeHorizontalPush(
+                    level, entity, eBox,
+                    (contact.normal().x / horizLen) * hDist,
+                    (contact.normal().z / horizLen) * hDist);
+            if (safeNormal != null) {
+                return safeNormal;
+            }
+        }
+        // 实体几乎位于脚底正中心或法线水平方向被方块挡死时，按背离 OBB 中心方向温和滑出
+        double cx = (eBox.minX + eBox.maxX) * 0.5D;
+        double cz = (eBox.minZ + eBox.maxZ) * 0.5D;
+        double ox = cx - obb.center.x;
+        double oz = cz - obb.center.z;
+        double oLen = Math.hypot(ox, oz);
+        double dirX;
+        double dirZ;
+        if (oLen > 1.0E-4D) {
+            dirX = ox / oLen;
+            dirZ = oz / oLen;
+        } else {
+            dirX = obb.axisZ.x;
+            dirZ = obb.axisZ.z;
+            double zLen = Math.hypot(dirX, dirZ);
+            if (zLen > 1.0E-4D) {
+                dirX /= zLen;
+                dirZ /= zLen;
+            } else {
+                dirX = 1.0D;
+                dirZ = 0.0D;
+            }
+        }
+        double escapeDist = Mth.clamp(contact.depth() + 0.06D, 0.12D, 0.65D);
+        double[][] candidates = {
+                {dirX, dirZ},
+                {-dirZ, dirX},
+                {dirZ, -dirX},
+                {-dirX, -dirZ}
+        };
+        for (double[] dir : candidates) {
+            Vec3 candidate = resolveBlockSafeHorizontalPush(
+                    level, entity, eBox, dir[0] * escapeDist, dir[1] * escapeDist);
+            if (candidate != null) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private static void clearStandingIfOwned(Map<UUID, StandingState> standingMap, UUID entityUuid, int giantessId) {

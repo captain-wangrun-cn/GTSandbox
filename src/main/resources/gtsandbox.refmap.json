@@ -1,6 +1,7 @@
 {
   "mappings": {
     "work/wstudio/gtsandbox/mixin/EntityObbCollisionMixin": {
+      "move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V": "m_6478_(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V",
       "collide(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;": "m_20272_(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"
     },
     "work/wstudio/gtsandbox/mixin/WalkNodeEvaluatorObbMixin": {
@@ -30,6 +31,7 @@
   "data": {
     "searge": {
       "work/wstudio/gtsandbox/mixin/EntityObbCollisionMixin": {
+        "move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V": "m_6478_(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V",
         "collide(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;": "m_20272_(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"
       },
       "work/wstudio/gtsandbox/mixin/WalkNodeEvaluatorObbMixin": {
