@@ -3,6 +3,7 @@ package work.wstudio.gtsandbox.api.sound;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.api.distmarker.Dist;
@@ -24,6 +25,18 @@ public final class GiantessSoundResolver {
     private GiantessSoundResolver() {
     }
 
+    /**
+     * 计算指定巨大娘体型对应的可听声场半径（单位：格，双端共享）：
+     * 语音播报与聊天框文字范围共用此半径，确保「声音范围内的人听得见、看得见，远了就没有」。
+     */
+    public static float computeHearingRadius(float giantessScale, boolean isVoice) {
+        float clampedScale = Math.max(1.5F, giantessScale);
+        if (isVoice) {
+            return Mth.clamp(28.0F + clampedScale * 2.6F, 36.0F, 512.0F);
+        }
+        return Mth.clamp(36.0F + clampedScale * 3.4F, 48.0F, 512.0F);
+    }
+
     @Nullable
     private static GiantessSoundSet resolveSoundSet(@Nullable String modelId) {
         GiantessSoundSet packSet = ModelPackRegistry.getInstance().getSoundSetForModel(modelId);
@@ -42,14 +55,16 @@ public final class GiantessSoundResolver {
             GiantessSoundSlot slot,
             double x, double y, double z,
             SoundSource source,
-            SoundEvent fallbackSound,
+            @Nullable SoundEvent fallbackSound,
             float volume,
             float pitch
     ) {
         GiantessSoundSet soundSet = resolveSoundSet(modelId);
         GiantessSoundSet.SoundOverride override = soundSet != null ? soundSet.getOverride(slot) : null;
         if (override == null) {
-            level.playSound(null, x, y, z, fallbackSound, source, volume, pitch);
+            if (fallbackSound != null) {
+                level.playSound(null, x, y, z, fallbackSound, source, volume, pitch);
+            }
             return;
         }
         level.playSound(
@@ -58,7 +73,7 @@ public final class GiantessSoundResolver {
                 volume * override.volumeMultiplier(),
                 pitch * override.pitchMultiplier()
         );
-        if (override.keepFallbackLayer()) {
+        if (override.keepFallbackLayer() && fallbackSound != null) {
             level.playSound(null, x, y, z, fallbackSound, source, volume, pitch);
         }
     }
@@ -73,16 +88,40 @@ public final class GiantessSoundResolver {
             GiantessSoundSlot slot,
             double x, double y, double z,
             SoundSource source,
-            SoundEvent fallbackSound,
+            @Nullable SoundEvent fallbackSound,
             float volume,
             float pitch,
             float giantessScale,
             boolean isVoice
     ) {
+        playScaled(level, modelId, slot, x, y, z, source, fallbackSound, volume, pitch, giantessScale, isVoice,
+                -1, isVoice ? AcousticSoundPackets.PRIORITY_VOICE_ACTION : AcousticSoundPackets.PRIORITY_SFX);
+    }
+
+    /**
+     * 按巨大娘尺度空间化播放槽位音效（带发声实体 ID 与语音优先级，支持客户端实时跟随与单通道防叠音）。
+     */
+    public static void playScaled(
+            Level level,
+            @Nullable String modelId,
+            GiantessSoundSlot slot,
+            double x, double y, double z,
+            SoundSource source,
+            @Nullable SoundEvent fallbackSound,
+            float volume,
+            float pitch,
+            float giantessScale,
+            boolean isVoice,
+            int speakerEntityId,
+            int voicePriority
+    ) {
         GiantessSoundSet soundSet = resolveSoundSet(modelId);
         GiantessSoundSet.SoundOverride override = soundSet != null ? soundSet.getOverride(slot) : null;
         if (override == null) {
-            dispatchScaledSound(level, fallbackSound, source, x, y, z, volume, pitch, giantessScale, isVoice);
+            if (fallbackSound != null) {
+                dispatchScaledSound(level, fallbackSound, source, x, y, z, volume, pitch, giantessScale,
+                        isVoice, speakerEntityId, voicePriority);
+            }
             return;
         }
         dispatchScaledSound(
@@ -93,10 +132,13 @@ public final class GiantessSoundResolver {
                 volume * override.volumeMultiplier(),
                 pitch * override.pitchMultiplier(),
                 giantessScale,
-                isVoice
+                isVoice,
+                speakerEntityId,
+                voicePriority
         );
-        if (override.keepFallbackLayer()) {
-            dispatchScaledSound(level, fallbackSound, source, x, y, z, volume, pitch, giantessScale, isVoice);
+        if (override.keepFallbackLayer() && fallbackSound != null) {
+            dispatchScaledSound(level, fallbackSound, source, x, y, z, volume, pitch, giantessScale,
+                    isVoice, speakerEntityId, voicePriority);
         }
     }
 
@@ -111,10 +153,28 @@ public final class GiantessSoundResolver {
             float pitch,
             float giantessScale
     ) {
+        playVoiceScaled(level, voiceSound, x, y, z, volume, pitch, giantessScale,
+                -1, AcousticSoundPackets.PRIORITY_VOICE_ACTION);
+    }
+
+    /**
+     * 按巨大娘尺度空间化播放角色语音事件（携带发声实体 ID 与优先级，供客户端实时追踪防淡出与单通道防叠音）。
+     */
+    public static void playVoiceScaled(
+            Level level,
+            SoundEvent voiceSound,
+            double x, double y, double z,
+            float volume,
+            float pitch,
+            float giantessScale,
+            int speakerEntityId,
+            int voicePriority
+    ) {
         if (voiceSound == null) {
             return;
         }
-        dispatchScaledSound(level, voiceSound, SoundSource.NEUTRAL, x, y, z, volume, pitch, giantessScale, true);
+        dispatchScaledSound(level, voiceSound, SoundSource.NEUTRAL, x, y, z, volume, pitch, giantessScale,
+                true, speakerEntityId, voicePriority);
     }
 
     private static void dispatchScaledSound(
@@ -125,19 +185,22 @@ public final class GiantessSoundResolver {
             float volume,
             float pitch,
             float giantessScale,
-            boolean isVoice
+            boolean isVoice,
+            int speakerEntityId,
+            int voicePriority
     ) {
         if (level == null || soundEvent == null || volume <= 0.001F) {
             return;
         }
         if (level instanceof ServerLevel serverLevel) {
             AcousticSoundPackets.sendToNearby(
-                    serverLevel, soundEvent, source, x, y, z, volume, pitch, giantessScale, isVoice);
+                    serverLevel, soundEvent, source, x, y, z, volume, pitch, giantessScale,
+                    isVoice, speakerEntityId, voicePriority);
             return;
         }
         if (level.isClientSide()) {
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> GiantessAcousticEngine.playLocalScaled(
-                    soundEvent, source, x, y, z, volume, pitch, giantessScale, isVoice));
+                    soundEvent, source, x, y, z, volume, pitch, giantessScale, isVoice, speakerEntityId, voicePriority));
         }
     }
 
@@ -148,14 +211,16 @@ public final class GiantessSoundResolver {
             Player player,
             @Nullable String modelId,
             GiantessSoundSlot slot,
-            SoundEvent fallbackSound,
+            @Nullable SoundEvent fallbackSound,
             float volume,
             float pitch
     ) {
         GiantessSoundSet soundSet = resolveSoundSet(modelId);
         GiantessSoundSet.SoundOverride override = soundSet != null ? soundSet.getOverride(slot) : null;
         if (override == null) {
-            player.playSound(fallbackSound, volume, pitch);
+            if (fallbackSound != null) {
+                player.playSound(fallbackSound, volume, pitch);
+            }
             return;
         }
         player.playSound(
@@ -163,7 +228,7 @@ public final class GiantessSoundResolver {
                 volume * override.volumeMultiplier(),
                 pitch * override.pitchMultiplier()
         );
-        if (override.keepFallbackLayer()) {
+        if (override.keepFallbackLayer() && fallbackSound != null) {
             player.playSound(fallbackSound, volume, pitch);
         }
     }

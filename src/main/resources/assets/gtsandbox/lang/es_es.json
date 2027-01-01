@@ -667,5 +667,8 @@
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][Model Packs] Directorio data/gtsandbox/models: §f%s",
   "gtsandbox.command.modelpack.folder_hover": "Haz clic para copiar la ruta de data/gtsandbox/models",
   "gtsandbox.gui.gallery.filter.model_pack": "Packs",
-  "gtsandbox.gui.gallery.filter.addon": "Addons"
+  "gtsandbox.gui.gallery.filter.addon": "Addons",
+  "gtsandbox.model.shalin_nsfw.name": "Shalin (Base · Adulto)",
+  "gtsandbox.model.shalin_nsfw.desc": "Variante adulta del cuerpo base de Shalin: sin top ni pantalones cortos, con pezones y vulva como calcomanías simples.",
+  "gtsandbox.model.shalin_nsfw.rig_summary": "16/16 IK de 2 huesos + apoyo de tobillo + pelo/orejas/cola"
 }

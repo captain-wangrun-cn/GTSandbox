@@ -33,7 +33,17 @@ public enum GiantessDialogueTrigger {
     /** 真实头骨视锥发现玩家 */
     VISION_SPOTTED,
     /** 真实头骨视锥丢失玩家 */
-    VISION_LOST;
+    VISION_LOST,
+    /** 受到伤害吃痛反应 */
+    SURVIVAL_HURT,
+    /** 力竭进入无力倒地休眠态 */
+    SURVIVAL_INCAPACITATED,
+    /** 倒地期间被玩家喂食甜品/药水恢复 */
+    SURVIVAL_FED,
+    /** 从倒地休眠态恢复起身 */
+    SURVIVAL_REVIVED,
+    /** 遭遇持续环境致命伤触发紧急缩尺保护 */
+    SURVIVAL_SHRINK;
 
     /**
      * 根据 JSON 配置字符串宽松解析触发时机（支持 {@code grab_hold} 与 {@code gtsandbox:grab_hold} 写法）。

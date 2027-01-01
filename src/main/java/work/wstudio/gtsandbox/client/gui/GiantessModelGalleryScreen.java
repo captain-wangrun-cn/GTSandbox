@@ -964,7 +964,8 @@ public class GiantessModelGalleryScreen extends Screen {
 
     private String resolveAnimationFeatureText(String modelId) {
         if (GiantessModelCatalog.MODEL_SHALIN.equals(modelId)
-                || GiantessModelCatalog.MODEL_SHALIN_BASE.equals(modelId)) {
+                || GiantessModelCatalog.MODEL_SHALIN_BASE.equals(modelId)
+                || "pack:shalin/shalin_nsfw".equals(modelId)) {
             return I18n.get("gtsandbox.gui.gallery.anim.shalin");
         }
         if (GiantessModelCatalog.MODEL_ANIME.equals(modelId)) {

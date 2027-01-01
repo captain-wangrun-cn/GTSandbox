@@ -1,200 +1,416 @@
 {
-  "cooldownTicks": 90,
+  "cooldownTicks": 20,
   "lines": {
     "gtsandbox:grab_hold": [
       {
-        "text": "§b[沙林] §f呜哇，轻点轻点……我捧稳了，绝对不会让你掉下去的！",
+        "text": "<沙林> 呜哇、轻一点……人家托稳了，不会让主人掉下去的。",
+        "voiceSound": "gtsandbox:shalin.dialogue.grab_hold_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f嘿嘿，站在我掌心里看风景是不是特别高？",
+        "text": "<沙林> 嘿嘿……在人家掌心里，视野应该还不错吧。",
+        "voiceSound": "gtsandbox:shalin.dialogue.grab_hold_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f我把手合拢一点挡风，你扶稳别滑倒哦。",
+        "text": "<沙林> 我把手稍微合拢一点……希望不会太挤。",
+        "voiceSound": "gtsandbox:shalin.dialogue.grab_hold_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:pickup_single": [
       {
-        "text": "§b[沙林] §f诶、单手拎着有点紧张……我捏得很轻很轻的，不会痛吧？",
+        "text": "<沙林> 诶、单手有点发抖……希望没有弄痛主人。",
+        "voiceSound": "gtsandbox:shalin.dialogue.pickup_single_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f抓住啦！嗯……感觉像拎着一只很软的小团子。",
+        "text": "<沙林> 轻轻抓稳啦……暖呼呼又小小一只呢。",
+        "voiceSound": "gtsandbox:shalin.dialogue.pickup_single_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f等一下，我尽量把手放平，不晃到你！",
+        "text": "<沙林> 唔、人家马上端平……会尽量不晃到的。",
+        "voiceSound": "gtsandbox:shalin.dialogue.pickup_single_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:place_down": [
       {
-        "text": "§b[沙林] §f好啦，慢慢放回地面咯——站稳了吗？",
+        "text": "<沙林> 嗯……这就慢慢放下来了。",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_down_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f轻拿轻放，像把刚烤好的面包摆回桌子上一样！",
+        "text": "<沙林> 轻拿轻放……这次应该放得很稳吧。",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_down_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f放好啦，要是还想上来随时叫我哦。",
+        "text": "<沙林> 放好啦……主人还需要的话，人家随时都在。",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_down_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 是这里吗？好！",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_down_04",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
       }
     ],
     "gtsandbox:place_shoulder": [
       {
-        "text": "§b[沙林] §f坐肩膀上要抓紧领巾边哦，我走路会尽量稳一点的！",
+        "text": "<沙林> 主人肯坐到肩上来，沙林好开心……我会放轻脚步的。",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_shoulder_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f耳朵不小心蹭到你了吗？嘿嘿，肩头视野最好啦。",
+        "text": "<沙林> 呀、对不起，耳朵蹭过去了……希望不会痒。",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_shoulder_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f这里离我脸最近，你小声说话我也能听清！",
+        "text": "<沙林> 嘿嘿，这里离得好近呀，再小声我也听得清。",
+        "voiceSound": "gtsandbox:shalin.dialogue.place_shoulder_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:throw_prepare": [
       {
-        "text": "§b[沙林] §f真、真的要丢过去吗？我会算好落点轻轻送过去的！",
+        "text": "<沙林> 呜、有点怕摔着主人……但既然是主人的意思，我会瞄准的。",
+        "voiceSound": "gtsandbox:shalin.dialogue.throw_prepare_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f唔……瞄准那块空地，准备好了就告诉我哦！",
+        "text": "<沙林> 唔……其实不太舍得松手呢，不过随时都能送过去。",
+        "voiceSound": "gtsandbox:shalin.dialogue.throw_prepare_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 是那里吗？好……",
+        "voiceSound": "gtsandbox:shalin.dialogue.throw_prepare_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
       }
     ],
     "gtsandbox:throw_launch": [
       {
-        "text": "§b[沙林] §f呼——去吧！落地一定要小心呀！",
+        "text": "<沙林> 呼——嘿！希望稳稳落下来……",
+        "voiceSound": "gtsandbox:shalin.dialogue.throw_launch_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f飞起来啦——啊，应该不会太用力吧？！",
+        "text": "<沙林> 呀、对不起主人……应该没太用力吧。",
+        "voiceSound": "gtsandbox:shalin.dialogue.throw_launch_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:stomp_attack": [
       {
-        "text": "§b[沙林] §f唔……看我把这里踩平！你站远一点别被震到哦！",
+        "text": "<沙林> 呜、有点可怕……不过是主人的命令，嘿咻！",
+        "voiceSound": "gtsandbox:shalin.dialogue.stomp_attack_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f嘿咻——！哇，地面晃得好厉害，没吓到你吧？",
+        "text": "<沙林> 平时才不敢这么用力呢……嘿！哇，好晃……",
+        "voiceSound": "gtsandbox:shalin.dialogue.stomp_attack_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f遵命！重重踩下去啦——",
+        "text": "<沙林> 嗯……沙林不犹豫的，踩下去啦！",
+        "voiceSound": "gtsandbox:shalin.dialogue.stomp_attack_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:palm_slam": [
       {
-        "text": "§b[沙林] §f啪！拍下去咯——扬起来的灰尘好多呀……",
+        "text": "<沙林> 呜、手心麻麻的……这样应该拍好了吧。",
+        "voiceSound": "gtsandbox:shalin.dialogue.palm_slam_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f看招，大巴掌压下来啦！",
+        "text": "<沙林> 虽然不太擅长这么凶……但主人说了嘛，嘿！",
+        "voiceSound": "gtsandbox:shalin.dialogue.palm_slam_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:follow_start": [
       {
-        "text": "§b[沙林] §f好呀，我跟在你后面！我会盯着脚下不乱踩的。",
+        "text": "<沙林> 嗯，人家乖乖跟着主人，会看好脚下的。",
+        "voiceSound": "gtsandbox:shalin.dialogue.follow_start_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f出发咯！走太快的话记得回头等等我呀。",
+        "text": "<沙林> 出发啦……能跟在后面走，心里就踏实多了。",
+        "voiceSound": "gtsandbox:shalin.dialogue.follow_start_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f嗯嗯，今天去哪边逛逛呢？",
+        "text": "<沙林> 嗯嗯，只要能陪在身边，去哪里沙林都很开心。",
+        "voiceSound": "gtsandbox:shalin.dialogue.follow_start_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:follow_stop": [
       {
-        "text": "§b[沙林] §f收到！我就乖乖待在这里等你回来。",
+        "text": "<沙林> 呜、好，沙林乖乖待在这里……希望主人不会忘了我。",
+        "voiceSound": "gtsandbox:shalin.dialogue.follow_stop_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f好，我先原地休息一下，有事再喊我哦。",
+        "text": "<沙林> 好的，人家先安静待着，需要时再叫我就行。",
+        "voiceSound": "gtsandbox:shalin.dialogue.follow_stop_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:posture_change": [
       {
-        "text": "§b[沙林] §f换个姿势果然舒服多了，尾巴也能放松甩一甩~",
+        "text": "<沙林> 呼……轻松多了，这样应该不会太没规矩吧。",
+        "voiceSound": "gtsandbox:shalin.dialogue.posture_change_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f嘿咻……好啦，这样离你是不是更近一点？",
+        "text": "<沙林> 嘿咻……这样离得近一点，也更好听吩咐呢。",
+        "voiceSound": "gtsandbox:shalin.dialogue.posture_change_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f嗯，这个角度看草地和云朵刚刚好。",
+        "text": "<沙林> 嗯……稍微歇这一小会儿，希望不会碍事。",
+        "voiceSound": "gtsandbox:shalin.dialogue.posture_change_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:vision_spotted": [
       {
-        "text": "§b[沙林] §f啊，找到你啦！刚刚还以为你钻进草丛里不见了呢。",
+        "text": "<沙林> 呀、找到主人了……呼，刚才心里慌慌的。",
+        "voiceSound": "gtsandbox:shalin.dialogue.vision_spotted_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f咦？原来你在那边呀，我差点没看见。",
+        "text": "<沙林> 咦、原来在那边呀……对不起，差点没看清。",
+        "voiceSound": "gtsandbox:shalin.dialogue.vision_spotted_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f嘿嘿，耳朵一动就发现你晃过来了！",
+        "text": "<沙林> 嘿嘿，耳朵一动就听出脚步声过来啦。",
+        "voiceSound": "gtsandbox:shalin.dialogue.vision_spotted_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 1,
-        "sendToChat": false
+        "sendToChat": true
       }
     ],
     "gtsandbox:vision_lost": [
       {
-        "text": "§b[沙林] §f诶……人呢？跑去哪块石头后面躲起来了呀？",
+        "text": "<沙林> 诶……去哪儿了呀……主人？主人！？",
+        "voiceSound": "gtsandbox:shalin.dialogue.vision_lost_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
       },
       {
-        "text": "§b[沙林] §f唔，太小只了一眨眼就找不到了……可别躲在我脚边哦！",
+        "text": "<沙林> 呜……一眨眼就不见了，人家都不敢乱动了。",
+        "voiceSound": "gtsandbox:shalin.dialogue.vision_lost_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
         "weight": 2,
-        "sendToChat": false
+        "sendToChat": true
+      }
+    ],
+    "gtsandbox:survival_hurt": [
+      {
+        "text": "<沙林> 呜……好痛呀……",
+        "voiceSound": "gtsandbox:shalin.voice.hurt_01",
+        "voiceVolume": 0.9,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 唔……对不起，是我做错了吗……",
+        "voiceSound": "gtsandbox:shalin.voice.hurt_02",
+        "voiceVolume": 0.9,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      }
+    ],
+    "gtsandbox:survival_incapacitated": [
+      {
+        "text": "<沙林> 呜呜……对不起主人，站不起来了……",
+        "voiceSound": "gtsandbox:shalin.voice.sob_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 呜……对不起，缓一下就起来……",
+        "voiceSound": "gtsandbox:shalin.voice.sob_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      }
+    ],
+    "gtsandbox:survival_fed": [
+      {
+        "text": "<沙林> 嘿嘿，好甜呀……真幸福。",
+        "voiceSound": "gtsandbox:shalin.voice.happy_01",
+        "voiceVolume": 0.95,
+        "voicePitch": 1.0,
+        "weight": 1,
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 嗯……好好吃，又有力气了。",
+        "voiceSound": "gtsandbox:shalin.voice.happy_02",
+        "voiceVolume": 0.95,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      }
+    ],
+    "gtsandbox:survival_revived": [
+      {
+        "text": "<沙林> 呼……太好了，让你担心了真不好意思。",
+        "voiceSound": "gtsandbox:shalin.voice.relief_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 嗯，已经没事啦……主人，真的很谢谢你。",
+        "voiceSound": "gtsandbox:shalin.voice.relief_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 主人……有你真好……",
+        "voiceSound": "gtsandbox:shalin.voice.relief_03",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      }
+    ],
+    "gtsandbox:survival_shrink": [
+      {
+        "text": "<沙林> 呀！？等、等一下……",
+        "voiceSound": "gtsandbox:shalin.voice.surprise_01",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
+      },
+      {
+        "text": "<沙林> 呜哇……吓我一跳……",
+        "voiceSound": "gtsandbox:shalin.voice.surprise_02",
+        "voiceVolume": 1.0,
+        "voicePitch": 1.0,
+        "weight": 2,
+        "sendToChat": true
       }
     ]
   }

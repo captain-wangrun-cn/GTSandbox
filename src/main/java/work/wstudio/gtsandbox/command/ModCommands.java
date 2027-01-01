@@ -10,6 +10,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -19,12 +20,16 @@ import net.minecraftforge.fml.common.Mod;
 
 import work.wstudio.gtsandbox.Config;
 import work.wstudio.gtsandbox.Gtsandbox;
+import work.wstudio.gtsandbox.api.pose.ActionClip;
+import work.wstudio.gtsandbox.api.pose.ActionClipCatalog;
+import work.wstudio.gtsandbox.api.sound.GiantessSoundResolver;
 import work.wstudio.gtsandbox.entity.FootstepSafetyAvoidance;
 import work.wstudio.gtsandbox.entity.GiantessDirectedAttackController;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
 import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 import work.wstudio.gtsandbox.item.GiantessControllerItem;
 import work.wstudio.gtsandbox.model.GiantessModelCatalog;
+import work.wstudio.gtsandbox.registry.ModSounds;
 import work.wstudio.gtsandbox.world.GiantessDestructionEngine;
 import work.wstudio.gtsandbox.world.StompDamageRules;
 import work.wstudio.gtsandbox.world.StoryStateSavedData;
@@ -159,7 +164,15 @@ public class ModCommands {
                                 .executes(ctx -> setPostureCmd(ctx.getSource(), GiantessDummyEntity.POSTURE_LYING)))
                         .then(Commands.literal("sleep")
                                 .executes(ctx -> setPostureCmd(ctx.getSource(),
-                                        GiantessDummyEntity.POSTURE_CURL_SLEEP))))
+                                        GiantessDummyEntity.POSTURE_CURL_SLEEP)))
+                        .then(Commands.literal("clip")
+                                .then(Commands.argument("clipId", StringArgumentType.greedyString())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                ActionClipCatalog.getAll().stream().map(ActionClip::id), builder))
+                                        .executes(ctx -> playActionClipCmd(
+                                                ctx.getSource(), StringArgumentType.getString(ctx, "clipId")))))
+                        .then(Commands.literal("stop")
+                                .executes(ctx -> stopActionClipCmd(ctx.getSource()))))
                 .then(Commands.literal("shoulder").executes(ctx -> executeOnNearest(ctx.getSource(),
                         (player, giantess) -> {
                             giantess.startPlacingOnShoulder(player);
@@ -537,7 +550,44 @@ public class ModCommands {
                                     "gtsandbox.command.survival.revived"), false);
                             return 1;
                         })))
+                .then(Commands.literal("voice")
+                        .then(Commands.argument("soundKey", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        ModSounds.getAllShalinSoundKeys(), builder))
+                                .executes(ctx -> playTestVoice(
+                                        ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "soundKey"),
+                                        -1.0F))
+                                .then(Commands.argument("scale", FloatArgumentType.floatArg(1.0F, 500.0F))
+                                        .executes(ctx -> playTestVoice(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "soundKey"),
+                                                FloatArgumentType.getFloat(ctx, "scale"))))))
         );
+    }
+
+    private static int playTestVoice(CommandSourceStack source, String soundKey, float scaleOverride)
+            throws CommandSyntaxException {
+        SoundEvent sound = ModSounds.findShalinSound(soundKey);
+        if (sound == null) {
+            source.sendFailure(Component.translatable("gtsandbox.command.voice.unknown", soundKey));
+            return 0;
+        }
+        ServerPlayer player = source.getPlayerOrException();
+        Optional<GiantessDummyEntity> nearest = findNearest(player);
+        double x = nearest.map(GiantessDummyEntity::getX).orElse(player.getX());
+        double y = nearest.map(GiantessDummyEntity::getEyeY).orElse(player.getEyeY());
+        double z = nearest.map(GiantessDummyEntity::getZ).orElse(player.getZ());
+        float effectiveScale = scaleOverride > 0.0F
+                ? scaleOverride
+                : nearest.map(GiantessDummyEntity::getGiantessScale).orElse(10.0F);
+        GiantessSoundResolver.playVoiceScaled(
+                source.getLevel(), sound, x, y, z, 1.0F, 1.0F, effectiveScale);
+        source.sendSuccess(() -> Component.translatable(
+                "gtsandbox.command.voice.played",
+                soundKey,
+                fmt(effectiveScale, "%.1f")), false);
+        return 1;
     }
 
     /**
@@ -638,6 +688,39 @@ public class ModCommands {
                         Component.translatable(
                                 work.wstudio.gtsandbox.entity.GiantessPostureController
                                         .getTranslationKey(posture))), false);
+                return 1;
+            });
+        } catch (CommandSyntaxException ex) {
+            source.sendFailure(Component.translatable("gtsandbox.command.player_only"));
+            return 0;
+        }
+    }
+
+    private static int playActionClipCmd(CommandSourceStack source, String clipId) {
+        try {
+            return executeOnNearest(source, (player, giantess) -> {
+                ActionClip clip = ActionClipCatalog.get(clipId);
+                if (clip == null) {
+                    source.sendFailure(Component.literal("§c[GTSandbox] 未找到动作片段：" + clipId));
+                    return 0;
+                }
+                giantess.getActionPlayer().playClip(clip, clip.loop(), false);
+                source.sendSuccess(() -> Component.literal(
+                        "§d[GTSandbox] 已播放动作：" + clip.displayName() + " §7(" + clip.id() + ")"), false);
+                return 1;
+            });
+        } catch (CommandSyntaxException ex) {
+            source.sendFailure(Component.translatable("gtsandbox.command.player_only"));
+            return 0;
+        }
+    }
+
+    private static int stopActionClipCmd(CommandSourceStack source) {
+        try {
+            return executeOnNearest(source, (player, giantess) -> {
+                giantess.getActionPlayer().stop(true);
+                giantess.getActionPlayer().setPoseStudioFrozen(false);
+                source.sendSuccess(() -> Component.literal("§a[GTSandbox] 已停止当前动作并恢复自然行为"), false);
                 return 1;
             });
         } catch (CommandSyntaxException ex) {

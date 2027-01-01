@@ -10,6 +10,10 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
+import software.bernie.geckolib.cache.object.GeoBone;
+import software.bernie.geckolib.cache.object.GeoCube;
+import software.bernie.geckolib.cache.object.GeoQuad;
+import software.bernie.geckolib.cache.object.GeoVertex;
 import software.bernie.geckolib.core.animatable.model.CoreGeoBone;
 import software.bernie.geckolib.core.animation.Animation;
 import software.bernie.geckolib.core.animation.AnimationState;
@@ -26,12 +30,15 @@ import work.wstudio.gtsandbox.model.GiantessModelCatalog;
 import work.wstudio.gtsandbox.model.GiantessRigProportions;
 import work.wstudio.gtsandbox.model.ModelAlignmentMetrics;
 import work.wstudio.gtsandbox.network.ModNetwork;
+import work.wstudio.gtsandbox.physics.GiantessObbRig;
+import work.wstudio.gtsandbox.physics.OrientedBox;
 
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
 /**
  * 巨大娘统一 GeckoLib 模型驱动器：
@@ -53,19 +60,36 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final float MAX_PUPIL_OFFSET_X = 0.16F;     // 眼白框内水平安全位移（px）
-    private static final float MAX_PUPIL_OFFSET_Y = 0.08F;     // 眼白框内垂直安全位移（px）
-    private static final float EYE_TRACK_MAX_YAW_DEG = 35.0F;
-    private static final float EYE_TRACK_MAX_PITCH_DEG = 30.0F;
-    private static final float EYE_FOV_YAW_DEG = 78.0F;
-    private static final float EYE_FOV_PITCH_DEG = 68.0F;
-    private static final float EYE_SMOOTH_ALPHA = 0.22F;
+    // 通用灵动眼神参数（默认兜底值；实际运行时会按模型眼白/虹膜/瞳孔真实方块尺寸自动测算安全滑动边界）
+    private static final EyeTrackBounds DEFAULT_EYE_BOUNDS = new EyeTrackBounds(
+            0.24F, 0.02F, 0.015F,
+            0.14F, 0.08F, 0.10F,
+            0.05F
+    );
+
+    private record EyeTrackBounds(
+            float irisMaxX,
+            float irisMaxUpY,
+            float irisMaxDownY,
+            float pupilMaxX,
+            float pupilMaxUpY,
+            float pupilMaxDownY,
+            float closedEyelidScaleY
+    ) {
+    }
+
+    private static final float EYE_TRACK_MAX_YAW_DEG = 32.0F;
+    private static final float EYE_TRACK_MAX_PITCH_DEG = 28.0F;
+    private static final float EYE_FOV_YAW_DEG = 98.0F;
+    private static final float EYE_FOV_PITCH_DEG = 88.0F;
+    private static final float EYE_SMOOTH_ALPHA = 0.24F;
 
     @Nullable
     private BakedGeoModel activeBakedModel;
     private final Set<String> loggedExternalModelIds = new HashSet<>();
     private final Map<UUID, Long> lastRigSyncTimeMs = new HashMap<>();
     private final Map<UUID, float[]> eyeOffsetState = new HashMap<>();
+    private final Map<BakedGeoModel, EyeTrackBounds> eyeBoundsCache = new WeakHashMap<>();
 
     private static String resolveModelId(@Nullable GiantessDummyEntity animatable) {
         return animatable != null
@@ -168,6 +192,11 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         this.resetSingleBoneToInitialSnapshot("RightEyebrow");
         this.resetSingleBoneToInitialSnapshot("LeftPupil");
         this.resetSingleBoneToInitialSnapshot("RightPupil");
+        this.resetSingleBoneToInitialSnapshot("LeftEar");
+        this.resetSingleBoneToInitialSnapshot("RightEar");
+        this.resetSingleBoneToInitialSnapshot("Tail1");
+        this.resetSingleBoneToInitialSnapshot("Tail2");
+        this.resetSingleBoneToInitialSnapshot("Tail3");
         super.applyMolangQueries(animatable, animTime);
     }
 
@@ -224,6 +253,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         float headExtraRollDeg = s.get(GiantessClientPoseSmoother.CH_HEAD_ROLL);
 
         // 1. 头部注视（高精度 32-bit 浮点朝向 + 满帧平滑，彻底消除原版 1.4° 旋转包量化锯齿）与低头看路平滑融合
+        float renderedHeadRelYawDeg = s.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW);
+        float renderedHeadPitchDeg = s.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
         CoreGeoBone head = this.getSlotBone(rig, GiantessBoneSlot.HEAD);
         if (head != null) {
             float basePitchDeg = -s.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
@@ -240,6 +271,10 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             float finalHeadYaw = Mth.lerp(watchW, baseYawDeg, watchYawDeg);
             float finalHeadRoll = -torsoRollDeg * 0.45F + headExtraRollDeg;
 
+            // 记录真实渲染头朝向（MC 约定：右偏为 +yaw，低头为 +pitch），供眼神追踪严格对齐
+            renderedHeadRelYawDeg = -finalHeadYaw;
+            renderedHeadPitchDeg = -finalHeadPitch;
+
             // 若外置模型的 head 未嵌套在 torso 下，叠加躯干俯仰与侧倾，避免俯身/坐下时头部悬空脱节
             if (!rig.isHeadParentedToTorso()) {
                 finalHeadPitch += torsoPitchDeg * 0.65F;
@@ -250,12 +285,16 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             setBoneRotationDeg(head, finalHeadPitch, finalHeadYaw, finalHeadRoll, preserveRestPose);
         }
 
-        // 1.5 猫咪蜷缩睡眠态温柔闭眼；睁眼时驱动独立瞳孔/高光骨骼跟随视线目标微动
+        // 1.5 猫咪蜷缩睡眠态温柔闭眼；睁眼时驱动虹膜/高光/瞳孔与眉眼自然联动看人
         if (animatable.areEyesClosed()) {
             this.applyClosedEyesPose(rig, modelId);
             this.eyeOffsetState.remove(animatable.getUUID());
+            s.setGazeEngagement(0.0F, 0.0F);
         } else {
-            this.applyEyeTrackingPose(animatable, s);
+            float worldHeadRelYawDeg = renderedHeadRelYawDeg + torsoYawDeg + pelvisYawDeg;
+            float worldHeadPitchDeg = renderedHeadPitchDeg - torsoPitchDeg - pelvisPitchDeg;
+            this.applyEyeTrackingPose(animatable, s, modelId,
+                    worldHeadRelYawDeg, worldHeadPitchDeg, animationState.getPartialTick());
         }
 
         // 2. 骨盆高度跟随 + 重心侧移 + 躯干惯性平衡俯仰/侧倾（支持无独立骨盆与非嵌套双腿外置模型）
@@ -353,22 +392,24 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (leftFoot != null && leftLegLower != null && rig.isLeftFootParentedToLegLower()) {
             float lGroundW = s.get(GiantessClientPoseSmoother.CH_L_FOOT_GROUND_W);
             float lSwingPitch = s.get(GiantessClientPoseSmoother.CH_L_FOOT_SWING_PITCH);
+            float lActionPitch = s.get(GiantessClientPoseSmoother.CH_L_FOOT_ACTION_PITCH);
             float lFootYaw = s.get(GiantessClientPoseSmoother.CH_L_FOOT_YAW);
             float lFootRoll = s.get(GiantessClientPoseSmoother.CH_L_FOOT_ROLL);
             GiantessKinematics.FootAnkleResult leftAnkle = GiantessKinematics.computeAnkleCompensation(
                     lLegX, lLegY, lLegZ, lLegLowX, lGroundW, lSwingPitch);
-            setBoneRotationDeg(leftFoot, leftAnkle.rotXDeg(), -lFootYaw, leftAnkle.rotZDeg() + lFootRoll,
+            setBoneRotationDeg(leftFoot, leftAnkle.rotXDeg() + lActionPitch, -lFootYaw, leftAnkle.rotZDeg() + lFootRoll,
                     preserveRestPose);
         }
         CoreGeoBone rightFoot = this.getSlotBone(rig, GiantessBoneSlot.RIGHT_FOOT);
         if (rightFoot != null && rightLegLower != null && rig.isRightFootParentedToLegLower()) {
             float rGroundW = s.get(GiantessClientPoseSmoother.CH_R_FOOT_GROUND_W);
             float rSwingPitch = s.get(GiantessClientPoseSmoother.CH_R_FOOT_SWING_PITCH);
+            float rActionPitch = s.get(GiantessClientPoseSmoother.CH_R_FOOT_ACTION_PITCH);
             float rFootYaw = s.get(GiantessClientPoseSmoother.CH_R_FOOT_YAW);
             float rFootRoll = s.get(GiantessClientPoseSmoother.CH_R_FOOT_ROLL);
             GiantessKinematics.FootAnkleResult rightAnkle = GiantessKinematics.computeAnkleCompensation(
                     rLegX, rLegY, rLegZ, rLegLowX, rGroundW, rSwingPitch);
-            setBoneRotationDeg(rightFoot, rightAnkle.rotXDeg(), -rFootYaw, rightAnkle.rotZDeg() + rFootRoll,
+            setBoneRotationDeg(rightFoot, rightAnkle.rotXDeg() + rActionPitch, -rFootYaw, rightAnkle.rotZDeg() + rFootRoll,
                     preserveRestPose);
         }
 
@@ -430,6 +471,9 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             hairBangs.setRotX(hairBangs.getRotX() + s.getBangsPitchDeg() * Mth.DEG_TO_RAD);
         }
 
+        // 3.7 沙林等带耳尾模型的 3 节灵动鼠尾与双耳满帧次级弹性物理（缺骨模型静默跳过）
+        this.applyProceduralTailAndEars(s);
+
         // 4. 双臂满帧平滑输出（不叠加 Blockbench 静态 A-Pose 外展角，确保视觉手臂与 OBB/抓取锚点 0.00° 误差贴合！）
         float lArmUpX = s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_X);
         float lArmUpY = s.get(GiantessClientPoseSmoother.CH_L_ARM_UP_Y);
@@ -490,21 +534,68 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
             float rHandZ = s.get(GiantessClientPoseSmoother.CH_R_HAND_Z);
             setBoneRotationDeg(rightHand, rHandX, -rHandY, rHandZ, preserveRestPose);
         }
+
+        // 4.3 可选扩展细节骨驱动（缺骨模型静默跳过）
+        CoreGeoBone breast = this.getSlotBone(rig, GiantessBoneSlot.BREAST);
+        if (breast != null) {
+            float bX = s.get(GiantessClientPoseSmoother.CH_BREAST_X);
+            float bY = s.get(GiantessClientPoseSmoother.CH_BREAST_Y);
+            float bZ = s.get(GiantessClientPoseSmoother.CH_BREAST_Z);
+            setBoneRotationDeg(breast, bX, -bY, bZ, preserveRestPose);
+        }
+        CoreGeoBone vulva = this.getSlotBone(rig, GiantessBoneSlot.VULVA);
+        if (vulva != null) {
+            float vX = s.get(GiantessClientPoseSmoother.CH_VULVA_X);
+            float vY = s.get(GiantessClientPoseSmoother.CH_VULVA_Y);
+            float vZ = s.get(GiantessClientPoseSmoother.CH_VULVA_Z);
+            setBoneRotationDeg(vulva, vX, -vY, vZ, preserveRestPose);
+        }
+        CoreGeoBone vulvaLeft = this.getSlotBone(rig, GiantessBoneSlot.VULVA_LEFT);
+        if (vulvaLeft != null) {
+            float vlZ = s.get(GiantessClientPoseSmoother.CH_VULVA_LEFT_Z);
+            setBoneRotationDeg(vulvaLeft, 0.0F, 0.0F, vlZ, preserveRestPose);
+        }
+        CoreGeoBone vulvaRight = this.getSlotBone(rig, GiantessBoneSlot.VULVA_RIGHT);
+        if (vulvaRight != null) {
+            float vrZ = s.get(GiantessClientPoseSmoother.CH_VULVA_RIGHT_Z);
+            setBoneRotationDeg(vulvaRight, 0.0F, 0.0F, vrZ, preserveRestPose);
+        }
     }
 
     /**
-     * 独立瞳孔/眼神高光追踪（适配艾琳及包含 {@code LeftPupil}/{@code RightPupil} 的精模）：
-     * - 优先跟踪当前被抓握的实体或视野前方的本地玩家，头部因脚边/头顶保护而稳住时眼睛仍会自然注视；
-     * - 无外部目标时随头部相对身体偏转角产生轻微“眼神先行”偏移；
-     * - 位移严格限制在 {@code EyesBase} 眼眶范围内，避免穿模。
+     * 灵动眼神追踪（虹膜 {@code LeftEyesBase}/{@code RightEyesBase} + 视差瞳孔 {@code LeftPupil}/{@code RightPupil} + 眉眼微联动）：
+     * <ul>
+     *   <li>严格校正 GeckoLib 右手系 X 轴方向（+X = 角色右侧，-X = 角色左侧），彻底确保眼神真实看向玩家而非反向偏离；</li>
+     *   <li>基于真实头部 OBB 双眼世界坐标与当前渲染头姿（含看路/坐卧高度），无论站立、坐下还是趴卧都能精准锁定玩家视线；</li>
+     *   <li>带动整块虹膜与高光在眼白框内安全滑动，并叠加瞳孔视差与细微眼神微扫视/闲时环顾，避免死板凝视。</li>
+     * </ul>
      */
-    private void applyEyeTrackingPose(GiantessDummyEntity animatable, GiantessClientPoseSmoother smoother) {
+    private void applyEyeTrackingPose(
+            GiantessDummyEntity animatable,
+            GiantessClientPoseSmoother smoother,
+            String modelId,
+            float renderedHeadRelYawDeg,
+            float renderedHeadPitchDeg,
+            float partialTick
+    ) {
+        CoreGeoBone leftIris = this.getAnimationProcessor().getBone("LeftEyesBase");
+        CoreGeoBone rightIris = this.getAnimationProcessor().getBone("RightEyesBase");
         CoreGeoBone leftPupil = this.getAnimationProcessor().getBone("LeftPupil");
         CoreGeoBone rightPupil = this.getAnimationProcessor().getBone("RightPupil");
-        if (leftPupil == null && rightPupil == null) {
+        if (leftIris == null && rightIris == null && leftPupil == null && rightPupil == null) {
+            smoother.setGazeEngagement(0.0F, 0.0F);
             return;
         }
 
+        EyeTrackBounds bounds = this.resolveEyeTrackBounds(leftIris, leftPupil);
+        float irisMaxX = bounds.irisMaxX();
+        float irisMaxUpY = bounds.irisMaxUpY();
+        float irisMaxDownY = bounds.irisMaxDownY();
+        float pupilMaxX = bounds.pupilMaxX();
+        float pupilMaxUpY = bounds.pupilMaxUpY();
+        float pupilMaxDownY = bounds.pupilMaxDownY();
+
+        float t = smoother.getSecondaryTimeSec() + (animatable.getId() & 0xFF) * 0.37F;
         float desiredNormX = 0.0F;
         float desiredNormY = 0.0F;
         boolean matchedTarget = false;
@@ -512,8 +603,8 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (!animatable.isClientPreviewDummy()) {
             Entity focus = this.resolveEyeFocusTarget(animatable);
             if (focus != null) {
-                Vec3 eyePos = animatable.getEyePosition();
-                Vec3 targetPos = focus.getEyePosition();
+                Vec3 eyePos = resolveLiveEyePosition(animatable, smoother, partialTick);
+                Vec3 targetPos = focus.getEyePosition(partialTick);
                 double dx = targetPos.x - eyePos.x;
                 double dy = targetPos.y - eyePos.y;
                 double dz = targetPos.z - eyePos.z;
@@ -521,16 +612,22 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
                 if (horiz > 1.0E-4D || Math.abs(dy) > 1.0E-4D) {
                     float targetYawDeg = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
                     float targetPitchDeg = (float) (-(Mth.atan2(dy, horiz) * Mth.RAD_TO_DEG));
-                    float bodyYawDeg = animatable.yBodyRot;
-                    float headYawDeg = Mth.wrapDegrees(bodyYawDeg + smoother.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW));
-                    float headPitchDeg = smoother.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
+                    float bodyYawDeg = Mth.rotLerp(partialTick, animatable.yBodyRotO, animatable.yBodyRot);
+                    float headYawDeg = Mth.wrapDegrees(bodyYawDeg + renderedHeadRelYawDeg);
 
                     float relYawDeg = Mth.wrapDegrees(targetYawDeg - headYawDeg);
-                    float relPitchDeg = targetPitchDeg - headPitchDeg;
+                    float relPitchDeg = targetPitchDeg - renderedHeadPitchDeg;
                     if (Math.abs(relYawDeg) <= EYE_FOV_YAW_DEG && Math.abs(relPitchDeg) <= EYE_FOV_PITCH_DEG) {
-                        // Bedrock 面朝 -Z：角色右侧为 -X、下方为 -Y
+                        // Blockbench/GeckoLib 模型空间：+X 为角色左侧（LeftEyesBase > 0），-X 为角色右侧；
+                        // MC 偏航约定：relYawDeg > 0 表示目标在角色右侧，故水平虹膜偏移需取反，-Y 为下方（对应 relPitchDeg > 0）
                         desiredNormX = -Mth.clamp(relYawDeg / EYE_TRACK_MAX_YAW_DEG, -1.0F, 1.0F);
                         desiredNormY = -Mth.clamp(relPitchDeg / EYE_TRACK_MAX_PITCH_DEG, -1.0F, 1.0F);
+
+                        // 极细微自然微扫视（micro-saccade），让锁定注视时依然像活生生的眼神
+                        float microX = Mth.sin(t * 1.9F) * 0.032F + Mth.sin(t * 4.3F) * 0.014F;
+                        float microY = Mth.sin(t * 1.4F + 1.1F) * 0.025F;
+                        desiredNormX = Mth.clamp(desiredNormX + microX, -1.0F, 1.0F);
+                        desiredNormY = Mth.clamp(desiredNormY + microY, -1.0F, 1.0F);
                         matchedTarget = true;
                     }
                 }
@@ -538,21 +635,135 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         }
 
         if (!matchedTarget) {
-            // 无近距目标时按头部相对偏转产生轻微“眼神领头”效果
-            float headRelYaw = smoother.get(GiantessClientPoseSmoother.CH_HEAD_REL_YAW);
-            float headPitch = smoother.get(GiantessClientPoseSmoother.CH_HEAD_PITCH);
-            desiredNormX = -Mth.clamp(headRelYaw / 75.0F, -0.55F, 0.55F);
-            desiredNormY = -Mth.clamp(headPitch / 55.0F, -0.55F, 0.55F);
+            // 闲时灵动环顾：平滑“眼神先行” + 周期性自然左右轻瞥（停留 -> 轻瞥 -> 回望），绝不死盯正前方
+            float leadX = -Mth.clamp(renderedHeadRelYawDeg / 65.0F, -0.45F, 0.45F);
+            float leadY = -Mth.clamp(renderedHeadPitchDeg / 55.0F, -0.40F, 0.40F);
+
+            float glanceSlot = (float) Math.floor(t / 2.8F);
+            float slotPhase = (t / 2.8F) - glanceSlot;
+            float glanceEnv = slotPhase < 0.55F ? 1.0F : 0.0F;
+            float pseudoH = Mth.sin(glanceSlot * 12.9898F + 78.233F) * 43758.5453F;
+            float pseudoV = Mth.sin(glanceSlot * 93.9898F + 19.19F) * 24634.6345F;
+            float randX = ((pseudoH - (float) Math.floor(pseudoH)) * 2.0F - 1.0F) * 0.62F;
+            float randY = ((pseudoV - (float) Math.floor(pseudoV)) * 2.0F - 1.0F) * 0.36F;
+
+            desiredNormX = Mth.clamp(leadX + randX * glanceEnv, -0.82F, 0.82F);
+            desiredNormY = Mth.clamp(leadY + randY * glanceEnv, -0.60F, 0.60F);
         }
 
-        float targetX = desiredNormX * MAX_PUPIL_OFFSET_X;
-        float targetY = desiredNormY * MAX_PUPIL_OFFSET_Y;
         float[] state = this.eyeOffsetState.computeIfAbsent(animatable.getUUID(), id -> new float[]{0.0F, 0.0F});
-        state[0] = Mth.lerp(EYE_SMOOTH_ALPHA, state[0], targetX);
-        state[1] = Mth.lerp(EYE_SMOOTH_ALPHA, state[1], targetY);
+        float smoothAlpha = matchedTarget ? EYE_SMOOTH_ALPHA : 0.14F;
+        state[0] = Mth.lerp(smoothAlpha, state[0], desiredNormX);
+        state[1] = Mth.lerp(smoothAlpha, state[1], desiredNormY);
 
-        applyPupilOffset(leftPupil, state[0], state[1]);
-        applyPupilOffset(rightPupil, state[0], state[1]);
+        float normX = state[0];
+        float normY = state[1];
+
+        // 驱动虹膜整块平滑滑动（含高光）+ 瞳孔二次视差微移
+        float irisDx = normX * irisMaxX;
+        float irisDy = normY >= 0.0F ? (normY * irisMaxUpY) : (normY * irisMaxDownY);
+        float pupilDx = normX * pupilMaxX;
+        float pupilDy = normY >= 0.0F ? (normY * pupilMaxUpY) : (normY * pupilMaxDownY);
+
+        applyEyeBoneOffset(leftIris, irisDx, irisDy);
+        applyEyeBoneOffset(rightIris, irisDx, irisDy);
+        applyEyeBoneOffset(leftPupil, pupilDx, pupilDy);
+        applyEyeBoneOffset(rightPupil, pupilDx, pupilDy);
+
+        // 眉眼微表情联动：仰视微抬眉，低头注视玩家时眉眼柔和微垂（叠加在当前关键帧之上，不破坏眨眼）
+        float browDy = normY >= 0.0F ? (normY * 0.10F) : (normY * 0.08F);
+        if (Math.abs(browDy) > 0.002F) {
+            CoreGeoBone leftEyebrow = this.getAnimationProcessor().getBone("LeftEyebrow");
+            CoreGeoBone rightEyebrow = this.getAnimationProcessor().getBone("RightEyebrow");
+            if (leftEyebrow != null) {
+                leftEyebrow.setPosY(leftEyebrow.getPosY() + browDy);
+            }
+            if (rightEyebrow != null) {
+                rightEyebrow.setPosY(rightEyebrow.getPosY() + browDy);
+            }
+        }
+        if (normY < -0.25F) {
+            // 俯视玩家时上眼睑轻柔微垂最多 7%，眼神更温柔自然（正在眨眼时绝不干扰）
+            float lidSoftMul = 1.0F + (normY + 0.25F) * 0.095F;
+            CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
+            CoreGeoBone rightEyelid = this.getAnimationProcessor().getBone("RightEyelid");
+            if (leftEyelid != null && leftEyelid.getScaleY() > 0.85F) {
+                leftEyelid.setScaleY(leftEyelid.getScaleY() * lidSoftMul);
+            }
+            if (rightEyelid != null && rightEyelid.getScaleY() > 0.85F) {
+                rightEyelid.setScaleY(rightEyelid.getScaleY() * lidSoftMul);
+            }
+        }
+
+        // 将注视专注度反馈给次级物理引擎，驱动鼠耳微竖与尾巴欢快律动（-normX 还原为正值偏右）
+        smoother.setGazeEngagement(matchedTarget ? 1.0F : 0.0F, -normX);
+    }
+
+    /**
+     * 通用驱动带 3 节兽尾（{@code Tail1}/{@code Tail2}/{@code Tail3}）与双耳（{@code LeftEar}/{@code RightEar}）骨骼的模型。
+     */
+    private void applyProceduralTailAndEars(GiantessClientPoseSmoother s) {
+        CoreGeoBone tail1 = this.getAnimationProcessor().getBone("Tail1");
+        if (tail1 != null && tail1.getInitialSnapshot() != null) {
+            BoneSnapshot init = tail1.getInitialSnapshot();
+            tail1.setRotX(init.getRotX() + s.getTail1PitchDeg() * Mth.DEG_TO_RAD);
+            tail1.setRotY(init.getRotY() + s.getTail1YawDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone tail2 = this.getAnimationProcessor().getBone("Tail2");
+        if (tail2 != null && tail2.getInitialSnapshot() != null) {
+            BoneSnapshot init = tail2.getInitialSnapshot();
+            tail2.setRotX(init.getRotX() + s.getTail2PitchDeg() * Mth.DEG_TO_RAD);
+            tail2.setRotY(init.getRotY() + s.getTail2YawDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone tail3 = this.getAnimationProcessor().getBone("Tail3");
+        if (tail3 != null && tail3.getInitialSnapshot() != null) {
+            BoneSnapshot init = tail3.getInitialSnapshot();
+            tail3.setRotX(init.getRotX() + s.getTail3PitchDeg() * Mth.DEG_TO_RAD);
+            tail3.setRotY(init.getRotY() + s.getTail3YawDeg() * Mth.DEG_TO_RAD);
+            tail3.setRotZ(init.getRotZ() + s.getTail3RollDeg() * Mth.DEG_TO_RAD);
+        }
+
+        CoreGeoBone leftEar = this.getAnimationProcessor().getBone("LeftEar");
+        if (leftEar != null && leftEar.getInitialSnapshot() != null) {
+            BoneSnapshot init = leftEar.getInitialSnapshot();
+            leftEar.setRotX(init.getRotX() + s.getEarLeftPitchDeg() * Mth.DEG_TO_RAD);
+            leftEar.setRotZ(init.getRotZ() + s.getEarLeftRollDeg() * Mth.DEG_TO_RAD);
+        }
+        CoreGeoBone rightEar = this.getAnimationProcessor().getBone("RightEar");
+        if (rightEar != null && rightEar.getInitialSnapshot() != null) {
+            BoneSnapshot init = rightEar.getInitialSnapshot();
+            rightEar.setRotX(init.getRotX() + s.getEarRightPitchDeg() * Mth.DEG_TO_RAD);
+            rightEar.setRotZ(init.getRotZ() + s.getEarRightRollDeg() * Mth.DEG_TO_RAD);
+        }
+    }
+
+    private static Vec3 resolveLiveEyePosition(
+            GiantessDummyEntity animatable,
+            GiantessClientPoseSmoother smoother,
+            float partialTick
+    ) {
+        GiantessObbRig obbRig = animatable.getObbRig();
+        if (obbRig.isInitialized()) {
+            var currBoxes = obbRig.getCurrentBoxes();
+            var prevBoxes = obbRig.getPreviousBoxes();
+            for (int i = 0; i < currBoxes.size(); i++) {
+                OrientedBox curr = currBoxes.get(i);
+                if ("head".equals(curr.partId) || curr.region == OrientedBox.BodyRegion.HEAD) {
+                    OrientedBox prev = (prevBoxes.size() == currBoxes.size()
+                            && prevBoxes.get(i).partId.equals(curr.partId)) ? prevBoxes.get(i) : curr;
+                    Vec3 headCenter = prev.center.lerp(curr.center, partialTick);
+                    Vec3 fwd = prev.axisZ.scale(-1.0D).lerp(curr.axisZ.scale(-1.0D), partialTick);
+                    Vec3 up = prev.axisY.lerp(curr.axisY, partialTick);
+                    return headCenter
+                            .add(fwd.scale(curr.hz * 0.90D))
+                            .add(up.scale(curr.hy * 0.08D));
+                }
+            }
+        }
+        // 回退路径：按当前骨盆起伏补偿双眼高度，保证坐姿/单膝/趴卧时高度依然贴近真实头位
+        double pelvisShiftBlocks = smoother.get(GiantessClientPoseSmoother.CH_PELVIS_OFFSET)
+                / 16.0D * animatable.getGiantessScale();
+        return animatable.getEyePosition(partialTick).add(0.0D, pelvisShiftBlocks, 0.0D);
     }
 
     @Nullable
@@ -566,40 +777,144 @@ public class GiantessDummyModel extends GeoModel<GiantessDummyEntity> {
         if (localPlayer == null || !localPlayer.isAlive() || localPlayer.isSpectator()) {
             return null;
         }
-        double maxDist = Math.max(24.0D, animatable.getGiantessScale() * 6.0D);
+        double maxDist = Math.max(28.0D, animatable.getGiantessScale() * 7.0D);
         if (localPlayer.distanceToSqr(animatable) > maxDist * maxDist) {
             return null;
         }
         return localPlayer;
     }
 
-    private static void applyPupilOffset(@Nullable CoreGeoBone pupil, float dx, float dy) {
-        if (pupil == null) {
+    private static void applyEyeBoneOffset(@Nullable CoreGeoBone bone, float dx, float dy) {
+        if (bone == null) {
             return;
         }
-        BoneSnapshot init = pupil.getInitialSnapshot();
+        BoneSnapshot init = bone.getInitialSnapshot();
         if (init == null) {
             return;
         }
-        pupil.setPosX(init.getOffsetX() + dx);
-        pupil.setPosY(init.getOffsetY() + dy);
+        bone.setPosX(init.getOffsetX() + dx);
+        bone.setPosY(init.getOffsetY() + dy);
+    }
+
+    /**
+     * 按当前已烘焙模型的眼白（{@code LeftEyelid}）、虹膜（{@code LeftEyesBase}）与瞳孔（{@code LeftPupil}）
+     * 真实方块包围盒自动测算安全滑动行程，无需针对任何特定角色 ID 硬编码参数。
+     */
+    private EyeTrackBounds resolveEyeTrackBounds(@Nullable CoreGeoBone leftIris, @Nullable CoreGeoBone leftPupil) {
+        BakedGeoModel model = this.activeBakedModel;
+        if (model == null) {
+            return DEFAULT_EYE_BOUNDS;
+        }
+        EyeTrackBounds cached = this.eyeBoundsCache.get(model);
+        if (cached != null) {
+            return cached;
+        }
+
+        CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
+        float[] scleraBox = measureBoneBoundsPx(leftEyelid);
+        float[] irisBox = measureBoneBoundsPx(leftIris);
+        float[] pupilBox = measureBoneBoundsPx(leftPupil);
+
+        float irisMaxX = DEFAULT_EYE_BOUNDS.irisMaxX();
+        float irisMaxUpY = DEFAULT_EYE_BOUNDS.irisMaxUpY();
+        float irisMaxDownY = DEFAULT_EYE_BOUNDS.irisMaxDownY();
+        float pupilMaxX = DEFAULT_EYE_BOUNDS.pupilMaxX();
+        float pupilMaxUpY = DEFAULT_EYE_BOUNDS.pupilMaxUpY();
+        float pupilMaxDownY = DEFAULT_EYE_BOUNDS.pupilMaxDownY();
+        float closedScaleY = DEFAULT_EYE_BOUNDS.closedEyelidScaleY();
+
+        if (scleraBox != null) {
+            float scleraHeight = scleraBox[3] - scleraBox[2];
+            closedScaleY = scleraHeight >= 1.85F ? 0.0F : 0.05F;
+            if (irisBox != null) {
+                float marginX = Math.min(irisBox[0] - scleraBox[0], scleraBox[1] - irisBox[1]);
+                float marginUp = scleraBox[3] - irisBox[3];
+                float marginDown = irisBox[2] - scleraBox[2];
+                if (marginX > 0.04F) {
+                    irisMaxX = Mth.clamp(marginX * 0.88F, 0.14F, 0.40F);
+                }
+                if (marginUp > 0.005F) {
+                    irisMaxUpY = Mth.clamp(marginUp * 0.72F, 0.015F, 0.12F);
+                }
+                if (marginDown > 0.005F) {
+                    irisMaxDownY = Mth.clamp(marginDown * 0.72F, 0.012F, 0.10F);
+                }
+            }
+        }
+        if (irisBox != null && pupilBox != null) {
+            float pMarginX = Math.min(pupilBox[0] - irisBox[0], irisBox[1] - pupilBox[1]);
+            float pMarginUp = irisBox[3] - pupilBox[3];
+            float pMarginDown = pupilBox[2] - irisBox[2];
+            if (pMarginX > 0.04F) {
+                pupilMaxX = Mth.clamp(pMarginX * 0.42F, 0.08F, 0.22F);
+            }
+            if (pMarginUp > 0.02F) {
+                pupilMaxUpY = Mth.clamp(pMarginUp * 0.56F, 0.06F, 0.28F);
+            }
+            if (pMarginDown > 0.02F) {
+                pupilMaxDownY = Mth.clamp(pMarginDown * 0.58F, 0.08F, 0.30F);
+            }
+        }
+
+        EyeTrackBounds computed = new EyeTrackBounds(
+                irisMaxX, irisMaxUpY, irisMaxDownY,
+                pupilMaxX, pupilMaxUpY, pupilMaxDownY,
+                closedScaleY
+        );
+        this.eyeBoundsCache.put(model, computed);
+        return computed;
+    }
+
+    @Nullable
+    private static float[] measureBoneBoundsPx(@Nullable CoreGeoBone coreBone) {
+        if (!(coreBone instanceof GeoBone geoBone) || geoBone.getCubes().isEmpty()) {
+            return null;
+        }
+        float minX = Float.POSITIVE_INFINITY;
+        float maxX = Float.NEGATIVE_INFINITY;
+        float minY = Float.POSITIVE_INFINITY;
+        float maxY = Float.NEGATIVE_INFINITY;
+        boolean any = false;
+        for (GeoCube cube : geoBone.getCubes()) {
+            if (cube == null || cube.quads() == null) {
+                continue;
+            }
+            for (GeoQuad quad : cube.quads()) {
+                if (quad == null || quad.vertices() == null) {
+                    continue;
+                }
+                for (GeoVertex v : quad.vertices()) {
+                    if (v == null || v.position() == null) {
+                        continue;
+                    }
+                    float xPx = v.position().x() * 16.0F;
+                    float yPx = v.position().y() * 16.0F;
+                    if (xPx < minX) minX = xPx;
+                    if (xPx > maxX) maxX = xPx;
+                    if (yPx < minY) minY = yPx;
+                    if (yPx > maxY) maxY = yPx;
+                    any = true;
+                }
+            }
+        }
+        return any ? new float[]{minX, maxX, minY, maxY} : null;
     }
 
     /**
      * 睡眠态温柔闭眼：
-     * - 优先识别双侧缩放式眼睑（如艾琳及常见二次元精模的 {@code LeftEyelid}/{@code RightEyelid}），
-     *   将其纵向压扁至闭合线并轻降眉毛，避免误前推 {@code Eyelid} 父骨导致眼球凸出；
+     * - 优先识别双侧缩放式眼睑（如二次元精模的 {@code LeftEyelid}/{@code RightEyelid}），
+     *   按眼眶高度自动将其纵向压扁至闭合线并轻降眉毛，避免误前推 {@code Eyelid} 父骨导致眼球凸出；
      * - 否则回退为单片闭眼贴片逻辑（如内置秦弦的 {@code eyelids}）。
      */
     private void applyClosedEyesPose(SkeletonRigProfile rig, String modelId) {
         CoreGeoBone leftEyelid = this.getAnimationProcessor().getBone("LeftEyelid");
         CoreGeoBone rightEyelid = this.getAnimationProcessor().getBone("RightEyelid");
         if (leftEyelid != null || rightEyelid != null) {
-            boolean isShalin = GiantessModelCatalog.MODEL_SHALIN.equals(modelId)
-                    || GiantessModelCatalog.MODEL_SHALIN_BASE.equals(modelId)
-                    || "pack:shalin/shalin".equals(modelId)
-                    || "pack:shalin/shalin_base".equals(modelId);
-            float closedScaleY = isShalin ? 0.0F : 0.05F;
+            EyeTrackBounds bounds = this.resolveEyeTrackBounds(
+                    this.getAnimationProcessor().getBone("LeftEyesBase"),
+                    this.getAnimationProcessor().getBone("LeftPupil")
+            );
+            float closedScaleY = bounds.closedEyelidScaleY();
             if (leftEyelid != null) {
                 leftEyelid.setScaleY(closedScaleY);
             }

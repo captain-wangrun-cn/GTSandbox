@@ -36,6 +36,7 @@ import work.wstudio.gtsandbox.item.SurvivalControllerItem;
 import work.wstudio.gtsandbox.modelpack.ModelPackRegistry;
 import work.wstudio.gtsandbox.network.ModNetwork;
 import work.wstudio.gtsandbox.registry.ModEntities;
+import work.wstudio.gtsandbox.registry.ModSounds;
 
 /**
  * GTSandbox 模组主入口：负责注册物品、实体、创造栏、网络通道与配置。
@@ -95,6 +96,7 @@ public class Gtsandbox {
         // 2. 将各类延迟注册器挂载到 Mod 事件总线
         ITEMS.register(modEventBus);
         ModEntities.register(modEventBus);
+        ModSounds.register(modEventBus);
         CREATIVE_MODE_TABS.register(modEventBus);
 
         // 3. 注册服务端/游戏内事件监听

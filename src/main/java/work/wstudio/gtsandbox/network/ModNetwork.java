@@ -224,6 +224,7 @@ public final class ModNetwork {
         nextPacketId = AddonNetworkPackets.registerAll(CHANNEL, nextPacketId);
         nextPacketId = PoseStudioPackets.registerAll(CHANNEL, nextPacketId);
         nextPacketId = AcousticSoundPackets.registerAll(CHANNEL, nextPacketId);
+        nextPacketId = EntitySquashPackets.registerAll(CHANNEL, nextPacketId);
     }
 
     public static void sendThrowLaunchTo(ServerPlayer player, int giantessEntityId,

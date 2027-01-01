@@ -474,8 +474,16 @@ public final class StompImpactPhysics {
         if (state.is(Blocks.COBBLESTONE)) {
             return Blocks.GRAVEL.defaultBlockState();
         }
+        if (state.is(Blocks.MOSSY_COBBLESTONE)) {
+            return rng.nextFloat() < 0.55F
+                    ? Blocks.COBBLESTONE.defaultBlockState()
+                    : Blocks.GRAVEL.defaultBlockState();
+        }
         if (state.is(Blocks.DEEPSLATE)) {
             return Blocks.COBBLED_DEEPSLATE.defaultBlockState();
+        }
+        if (state.is(Blocks.COBBLED_DEEPSLATE)) {
+            return Blocks.GRAVEL.defaultBlockState();
         }
         if (state.is(Blocks.GRANITE) || state.is(Blocks.DIORITE) || state.is(Blocks.ANDESITE)
                 || state.is(Blocks.TUFF) || state.is(Blocks.CALCITE) || state.is(Blocks.DRIPSTONE_BLOCK)) {
@@ -483,11 +491,32 @@ public final class StompImpactPhysics {
                     ? Blocks.GRAVEL.defaultBlockState()
                     : Blocks.COBBLESTONE.defaultBlockState();
         }
-        if (state.is(Blocks.SANDSTONE)) {
+        if (state.is(Blocks.BLACKSTONE) || state.is(Blocks.BASALT) || state.is(Blocks.SMOOTH_BASALT)) {
+            return Blocks.COBBLESTONE.defaultBlockState();
+        }
+        if (state.is(Blocks.NETHERRACK)) {
+            return Blocks.GRAVEL.defaultBlockState();
+        }
+        if (state.is(Blocks.SANDSTONE) || state.is(Blocks.CHISELED_SANDSTONE) || state.is(Blocks.CUT_SANDSTONE)) {
             return Blocks.SAND.defaultBlockState();
         }
-        if (state.is(Blocks.RED_SANDSTONE)) {
+        if (state.is(Blocks.RED_SANDSTONE) || state.is(Blocks.CHISELED_RED_SANDSTONE) || state.is(Blocks.CUT_RED_SANDSTONE)) {
             return Blocks.RED_SAND.defaultBlockState();
+        }
+        if (state.is(Blocks.PRISMARINE_BRICKS) || state.is(Blocks.DARK_PRISMARINE)) {
+            return Blocks.PRISMARINE.defaultBlockState();
+        }
+        if (state.is(Blocks.ICE)) {
+            return Blocks.PACKED_ICE.defaultBlockState();
+        }
+        if (state.is(Blocks.PACKED_ICE)) {
+            return Blocks.ICE.defaultBlockState();
+        }
+        if (state.is(Blocks.BLUE_ICE)) {
+            return Blocks.PACKED_ICE.defaultBlockState();
+        }
+        if (state.is(Blocks.CLAY)) {
+            return Blocks.MUD.defaultBlockState();
         }
         if (state.is(Blocks.STONE_BRICKS)) {
             return Blocks.CRACKED_STONE_BRICKS.defaultBlockState();

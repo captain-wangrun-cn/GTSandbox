@@ -45,7 +45,13 @@ public enum GiantessBoneSlot {
     HAIR_BACK("hair_back", "后发", false),
     HAIR_SIDE_LEFT("hair_side_left", "左侧发", false),
     HAIR_SIDE_RIGHT("hair_side_right", "右侧发", false),
-    HAIR_BANGS("hair_bangs", "刘海", false);
+    HAIR_BANGS("hair_bangs", "刘海", false),
+
+    // ==================== 可选扩展细节槽位（4，缺骨模型自动静默跳过） ====================
+    BREAST("breast", "胸部", false),
+    VULVA("vulva", "耻丘", false),
+    VULVA_LEFT("vulva_left", "左瓣", false),
+    VULVA_RIGHT("vulva_right", "右瓣", false);
 
     private final String canonicalName;
     private final String displayName;

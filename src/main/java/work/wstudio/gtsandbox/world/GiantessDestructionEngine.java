@@ -298,6 +298,14 @@ public final class GiantessDestructionEngine {
 
     private static final Object QUEUE_LOCK = new Object();
     private static final Map<ResourceKey<Level>, DimensionQueue> DIMENSION_QUEUES = new HashMap<>();
+    /** 冲击震波在坚硬方块表面留下的短暂原版裂纹反馈（带自动清理，避免残留） */
+    private record ActiveCrackOverlay(ResourceKey<Level> dimension, BlockPos pos, int breakerId, long expireTick) {
+    }
+    private static final List<ActiveCrackOverlay> ACTIVE_CRACKS = new ArrayList<>();
+    private static final int MAX_ACTIVE_CRACKS = 48;
+    private static final int CRACK_LIFETIME_TICKS = 110;
+    private static final int SHOCKWAVE_GLASS_BUDGET = 28;
+    private static int nextCrackBreakerId = -71000;
 
     private GiantessDestructionEngine() {
     }
@@ -996,6 +1004,14 @@ public final class GiantessDestructionEngine {
             spawnCataclysmPlume(level, footPos, clampedScale, false);
         }
 
+        // 5.5 冲击波外环震碎脆弱玻璃/冰面（低开销采样，关闭建筑保护或非保护冰面时生效）
+        if (mode.isAtLeast(DestructionLevel.FOOTPRINT) && clampedScale >= 6.0F) {
+            planShockwaveFragileShatter(
+                    level, footPos, Math.max(halfW, halfL) + rimWidth, clampedScale,
+                    protect, seed, MAX_OPS_PER_FOOTPRINT, planned, seenPos
+            );
+        }
+
         if (planned.isEmpty()) {
             return;
         }
@@ -1152,6 +1168,13 @@ public final class GiantessDestructionEngine {
 
         if (mode == DestructionLevel.CATACLYSM && (heavy || clampedScale >= 18.0F)) {
             spawnCataclysmPlume(level, center, clampedScale, false);
+        }
+
+        if (mode.isAtLeast(DestructionLevel.FOOTPRINT) && clampedScale >= 6.0F) {
+            planShockwaveFragileShatter(
+                    level, center, clampedRadius + rimWidth, clampedScale,
+                    protect, seed, MAX_OPS_PER_FOOTPRINT, planned, seenPos
+            );
         }
 
         if (planned.isEmpty()) {
@@ -1805,6 +1828,7 @@ public final class GiantessDestructionEngine {
         if (server == null) {
             return;
         }
+        tickCrackOverlays(server);
 
         int budget = Mth.clamp(maxBlocksPerTick, MIN_BLOCKS_PER_TICK, MAX_BLOCKS_PER_TICK);
         List<ResourceKey<Level>> dims;
@@ -2260,6 +2284,10 @@ public final class GiantessDestructionEngine {
                                 tieDist(distSq, y), (rng.nextInt(4) == 0), false, null, null
                         ), budgetLimit);
                         carved++;
+                    } else if (rng.nextInt(3) == 0) {
+                        // 坚硬岩层/阻挡层无法替换形态时，施加短暂原版裂纹贴图体现受力阻挡
+                        int stage = Mth.clamp(Math.round(3.0F + (float) (remainingEnergy * 1.4D)), 3, 7);
+                        registerCrackOverlay(level, cursor.immutable(), stage);
                     }
                 }
                 break;
@@ -3340,6 +3368,114 @@ public final class GiantessDestructionEngine {
         for (ServerPlayer player : level.players()) {
             if (player.distanceToSqr(x, y, z) <= maxDistSqr) {
                 level.sendParticles(player, particle, true, x, y, z, count, dx, dy, dz, speed);
+            }
+        }
+    }
+
+    // ==================== 8. 冲击波外环震碎与阻挡裂纹视觉反馈 ====================
+
+    /**
+     * 在脚掌/重击外围冲击波环内低开销震碎少量脆弱玻璃（需关闭建筑保护）与表层薄冰，强化震荡波真实感。
+     */
+    private static void planShockwaveFragileShatter(
+            ServerLevel level,
+            Vec3 center,
+            double innerRadius,
+            float scale,
+            boolean protect,
+            long seed,
+            int maxTotalOps,
+            List<BlockOp> planned,
+            Set<Long> seenPos
+    ) {
+        if (planned.size() >= maxTotalOps) {
+            return;
+        }
+        double outerRadius = Math.min(innerRadius + Mth.clamp(scale * 0.24D, 2.5D, 16.0D), innerRadius + 16.0D);
+        int rays = Mth.clamp(Math.round(8.0F + scale * 0.12F), 8, 22);
+        int minY = Math.max(level.getMinBuildHeight() + MIN_BEDROCK_BUFFER, Mth.floor(center.y) - 1);
+        int maxY = Math.min(level.getMaxBuildHeight() - 1, Mth.floor(center.y) + Mth.clamp(Mth.ceil(scale * 0.20F), 3, 8));
+        RandomSource rng = RandomSource.create(seed ^ 0x517CC1B727220A95L);
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        int added = 0;
+
+        for (int i = 0; i < rays && added < SHOCKWAVE_GLASS_BUDGET && planned.size() < maxTotalOps; i++) {
+            double angle = (TWO_PI * i) / rays + (rng.nextDouble() - 0.5D) * 0.22D;
+            double dist = Mth.lerp(rng.nextDouble(), innerRadius + 0.5D, outerRadius);
+            int wx = Mth.floor(center.x + Math.cos(angle) * dist);
+            int wz = Mth.floor(center.z + Math.sin(angle) * dist);
+            if (!level.hasChunk(SectionPos.blockToSectionCoord(wx), SectionPos.blockToSectionCoord(wz))) {
+                continue;
+            }
+            for (int wy = minY; wy <= maxY && added < SHOCKWAVE_GLASS_BUDGET && planned.size() < maxTotalOps; wy++) {
+                cursor.set(wx, wy, wz);
+                BlockState state = level.getBlockState(cursor);
+                if (state.isAir()) {
+                    continue;
+                }
+                boolean shatterable = state.is(Blocks.ICE) || (!protect && isFragileGlass(state));
+                if (!shatterable) {
+                    continue;
+                }
+                double distSq = dist * dist;
+                if (tryAddOp(planned, seenPos, new BlockOp(
+                        cursor.immutable(), Blocks.AIR.defaultBlockState(), OpType.BREAK,
+                        tieDist(distSq, wy), true, false, null, null
+                ), maxTotalOps)) {
+                    added++;
+                }
+            }
+        }
+    }
+
+    /** 为受力受阻的坚硬方块发送短暂原版破坏裂纹贴图（仅展示裂痕，不真正破坏方块）。 */
+    private static void registerCrackOverlay(ServerLevel level, BlockPos pos, int stage) {
+        int clampedStage = Mth.clamp(stage, 1, 8);
+        long expireTick = level.getGameTime() + CRACK_LIFETIME_TICKS;
+        int breakerId;
+        synchronized (QUEUE_LOCK) {
+            if (ACTIVE_CRACKS.size() >= MAX_ACTIVE_CRACKS) {
+                ActiveCrackOverlay oldest = ACTIVE_CRACKS.remove(0);
+                ServerLevel oldLevel = level.getServer().getLevel(oldest.dimension());
+                if (oldLevel != null) {
+                    oldLevel.destroyBlockProgress(oldest.breakerId(), oldest.pos(), -1);
+                }
+            }
+            breakerId = nextCrackBreakerId--;
+            if (nextCrackBreakerId < -79000) {
+                nextCrackBreakerId = -71000;
+            }
+            ACTIVE_CRACKS.add(new ActiveCrackOverlay(level.dimension(), pos, breakerId, expireTick));
+        }
+        level.destroyBlockProgress(breakerId, pos, clampedStage);
+    }
+
+    /** 定时清理到期的方块裂纹贴图，防止客户端永久残留裂痕。 */
+    private static void tickCrackOverlays(MinecraftServer server) {
+        List<ActiveCrackOverlay> expired = null;
+        synchronized (QUEUE_LOCK) {
+            if (ACTIVE_CRACKS.isEmpty()) {
+                return;
+            }
+            var it = ACTIVE_CRACKS.iterator();
+            while (it.hasNext()) {
+                ActiveCrackOverlay entry = it.next();
+                ServerLevel lvl = server.getLevel(entry.dimension());
+                if (lvl == null || lvl.getGameTime() >= entry.expireTick()) {
+                    if (expired == null) {
+                        expired = new ArrayList<>();
+                    }
+                    expired.add(entry);
+                    it.remove();
+                }
+            }
+        }
+        if (expired != null) {
+            for (ActiveCrackOverlay entry : expired) {
+                ServerLevel lvl = server.getLevel(entry.dimension());
+                if (lvl != null) {
+                    lvl.destroyBlockProgress(entry.breakerId(), entry.pos(), -1);
+                }
             }
         }
     }

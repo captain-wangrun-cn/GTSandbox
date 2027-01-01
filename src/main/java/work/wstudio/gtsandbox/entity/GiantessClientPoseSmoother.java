@@ -73,7 +73,19 @@ public final class GiantessClientPoseSmoother {
     public static final int CH_R_HAND_Y = 43;
     public static final int CH_R_HAND_Z = 44;
 
-    private static final int CHANNEL_COUNT = 45;
+    // ==================== 可选脚掌俯仰与扩展细节骨通道（10） ====================
+    public static final int CH_L_FOOT_ACTION_PITCH = 45;
+    public static final int CH_R_FOOT_ACTION_PITCH = 46;
+    public static final int CH_BREAST_X = 47;
+    public static final int CH_BREAST_Y = 48;
+    public static final int CH_BREAST_Z = 49;
+    public static final int CH_VULVA_X = 50;
+    public static final int CH_VULVA_Y = 51;
+    public static final int CH_VULVA_Z = 52;
+    public static final int CH_VULVA_LEFT_Z = 53;
+    public static final int CH_VULVA_RIGHT_Z = 54;
+
+    private static final int CHANNEL_COUNT = 55;
 
     /**
      * 主骨骼临界阻尼自然频率（rad/s）：
@@ -121,6 +133,23 @@ public final class GiantessClientPoseSmoother {
     private final SecondarySpring bangsPitch = new SecondarySpring();
     private final SecondarySpring skirtPitch = new SecondarySpring();
     private final SecondarySpring skirtRoll = new SecondarySpring();
+
+    // 灵动 3 节鼠尾与双耳次级弹簧链（60~240Hz 满帧有机律动 + 姿态自适应 + 转身/步态惯性拖尾）
+    private final SecondarySpring tail1Pitch = new SecondarySpring();
+    private final SecondarySpring tail1Yaw = new SecondarySpring();
+    private final SecondarySpring tail2Pitch = new SecondarySpring();
+    private final SecondarySpring tail2Yaw = new SecondarySpring();
+    private final SecondarySpring tail3Pitch = new SecondarySpring();
+    private final SecondarySpring tail3Yaw = new SecondarySpring();
+    private final SecondarySpring tail3Roll = new SecondarySpring();
+    private final SecondarySpring earLeftPitch = new SecondarySpring();
+    private final SecondarySpring earLeftRoll = new SecondarySpring();
+    private final SecondarySpring earRightPitch = new SecondarySpring();
+    private final SecondarySpring earRightRoll = new SecondarySpring();
+
+    private float secondaryTimeSec = 0.0F;
+    private float gazeEngagement = 0.0F;
+    private float gazeAttentionYawNorm = 0.0F;
 
     private static final class SecondarySpring {
         float val = 0.0F;
@@ -214,6 +243,17 @@ public final class GiantessClientPoseSmoother {
         this.bangsPitch.reset();
         this.skirtPitch.reset();
         this.skirtRoll.reset();
+        this.tail1Pitch.reset();
+        this.tail1Yaw.reset();
+        this.tail2Pitch.reset();
+        this.tail2Yaw.reset();
+        this.tail3Pitch.reset();
+        this.tail3Yaw.reset();
+        this.tail3Roll.reset();
+        this.earLeftPitch.reset();
+        this.earLeftRoll.reset();
+        this.earRightPitch.reset();
+        this.earRightRoll.reset();
     }
 
     private void readChannelsInto(GiantessDummyEntity e, float[] out) {
@@ -276,6 +316,17 @@ public final class GiantessClientPoseSmoother {
         out[CH_R_HAND_X] = e.getRightHandRotXDeg();
         out[CH_R_HAND_Y] = e.getRightHandRotYDeg();
         out[CH_R_HAND_Z] = e.getRightHandRotZDeg();
+
+        out[CH_L_FOOT_ACTION_PITCH] = e.getLeftFootActionPitchDeg();
+        out[CH_R_FOOT_ACTION_PITCH] = e.getRightFootActionPitchDeg();
+        out[CH_BREAST_X] = e.getBreastRotXDeg();
+        out[CH_BREAST_Y] = e.getBreastRotYDeg();
+        out[CH_BREAST_Z] = e.getBreastRotZDeg();
+        out[CH_VULVA_X] = e.getVulvaRotXDeg();
+        out[CH_VULVA_Y] = e.getVulvaRotYDeg();
+        out[CH_VULVA_Z] = e.getVulvaRotZDeg();
+        out[CH_VULVA_LEFT_Z] = e.getVulvaLeftRotZDeg();
+        out[CH_VULVA_RIGHT_Z] = e.getVulvaRightRotZDeg();
     }
 
     // ==================== 模型画廊演示动画预设（纯客户端预览实体驱动） ====================
@@ -402,11 +453,18 @@ public final class GiantessClientPoseSmoother {
         this.lastHeadYawDeg = curHeadRelYaw;
         this.lastPelvisPx = this.smoothVal[CH_PELVIS_OFFSET];
 
-        this.advanceSecondary(dtSec, scale, rawFwd, rawSide, rawVert, rawYawVel, rawHeadYawVel);
+        int posture = entity.getPosture();
+        boolean sleeping = entity.areEyesClosed() || posture == GiantessDummyEntity.POSTURE_CURL_SLEEP;
+        boolean holding = entity.getGrabState() != GiantessDummyEntity.GRAB_IDLE;
+        float seedOffset = (entity.getId() & 0x3FF) * 0.71F;
+        this.advanceSecondary(dtSec, scale, rawFwd, rawSide, rawVert, rawYawVel, rawHeadYawVel,
+                posture, sleeping, holding, seedOffset);
     }
 
     private void advanceSecondary(float dtSec, float scale, float rawFwd, float rawSide, float rawVert,
-                                  float rawYawVel, float rawHeadYawVel) {
+                                  float rawYawVel, float rawHeadYawVel,
+                                  int posture, boolean sleeping, boolean holding, float seedOffset) {
+        this.secondaryTimeSec += dtSec;
         float velAlpha = 1.0F - (float) Math.exp(-16.0F * dtSec);
         this.filteredFwdVel = Mth.lerp(velAlpha, this.filteredFwdVel, rawFwd);
         this.filteredSideVel = Mth.lerp(velAlpha, this.filteredSideVel, rawSide);
@@ -472,6 +530,122 @@ public final class GiantessClientPoseSmoother {
                 -7.5F, 7.5F);
         this.skirtPitch.step(skTargetPitch, 64.0F * freqMul, 10.2F * freqMul, dtSec, 13.0F);
         this.skirtRoll.step(skTargetRoll, 64.0F * freqMul, 10.2F * freqMul, dtSec, 8.5F);
+
+        // ==================== 3 节灵动鼠尾：有机多频闲时 S 波 + 偶发俏皮甩尾 + 姿态绕侧 + 运动惯性 ====================
+        // GeckoLib 右手系 (+Z=后, +X=右, +Y=上)：+rotX 向下垂，-rotX 向上翘；+rotY 向右摆，-rotY 向左摆
+        float t = this.secondaryTimeSec + seedOffset;
+        float speedAbs = Math.abs(this.filteredFwdVel);
+        float moveFactor = Mth.clamp(speedAbs * 0.85F, 0.0F, 1.0F);
+        float lively = sleeping ? 0.22F : (1.0F + this.gazeEngagement * 0.34F + (holding ? 0.22F : 0.0F));
+        float tailFreqMul = Mth.lerp(sizeT, 1.0F, 0.76F);
+
+        // 非公倍数多谐波 + 周期性俏皮尾尖轻甩包络（绝不机械往复！）
+        float waveRate = sleeping ? 0.42F : (0.95F + this.gazeEngagement * 0.28F + moveFactor * 0.42F);
+        float ph = t * waveRate;
+        float flickCycle = (t * 0.19F) % 1.0F;
+        float flickEnv = (!sleeping && flickCycle > 0.72F && flickCycle < 0.92F)
+                ? Mth.sin(((flickCycle - 0.72F) / 0.20F) * Mth.PI)
+                : 0.0F;
+        float flickSign = (Math.sin(t * 0.63F) >= 0.0D) ? 1.0F : -1.0F;
+        float tipFlick = flickEnv * flickSign * Mth.sin(t * 14.5F) * 14.0F * (1.0F - moveFactor * 0.5F);
+
+        // 姿态自适应基准弧度（坐姿/卧姿自然绕到身侧，避免僵直戳地）
+        float baseP1 = 22.0F;
+        float baseP2 = -15.5F;
+        float baseP3 = -21.0F;
+        float baseY1 = 0.0F;
+        float baseY2 = 0.0F;
+        float baseY3 = 0.0F;
+        if (posture == GiantessDummyEntity.POSTURE_SITTING) {
+            baseP1 = 6.0F;
+            baseP2 = -10.0F;
+            baseP3 = -18.0F;
+            baseY1 = 30.0F;
+            baseY2 = 26.0F;
+            baseY3 = 28.0F;
+        } else if (posture == GiantessDummyEntity.POSTURE_CURL_SLEEP) {
+            baseP1 = 10.0F;
+            baseP2 = -4.0F;
+            baseP3 = -8.0F;
+            baseY1 = 36.0F;
+            baseY2 = 34.0F;
+            baseY3 = 36.0F;
+        } else if (posture == GiantessDummyEntity.POSTURE_LYING) {
+            baseP1 = 8.0F;
+            baseP2 = -12.0F;
+            baseP3 = -18.0F;
+            baseY1 = 22.0F;
+            baseY2 = 20.0F;
+            baseY3 = 24.0F;
+        } else if (posture == GiantessDummyEntity.POSTURE_KNEELING) {
+            baseP1 = 15.0F;
+            baseP2 = -14.0F;
+            baseP3 = -20.0F;
+            baseY1 = 14.0F;
+            baseY2 = 14.0F;
+            baseY3 = 16.0F;
+        }
+
+        // 开心/注视玩家时尾巴微微抬高更有精神；行走时自然向后舒展平衡
+        float engageLift = sleeping ? 4.0F : -(this.gazeEngagement * 5.5F + (holding ? 3.5F : 0.0F));
+        float runStream = -Mth.clamp(this.filteredFwdVel * 7.5F, -6.0F, 13.0F);
+        float vertDrag = Mth.clamp(this.filteredVertVel * 6.5F, -14.0F, 14.0F);
+        float turnTrail = Mth.clamp(this.filteredYawVel * 0.22F + this.filteredSideVel * 7.5F, -26.0F, 26.0F);
+
+        // 三节行波相位递延（Tail1 -> Tail2 -> Tail3），形成丝滑流畅的 S 形鞭摆
+        float sway1 = (Mth.sin(ph * 1.45F) * 14.0F + Mth.sin(ph * 2.55F + 0.9F) * 4.5F) * lively;
+        float sway2 = (Mth.sin(ph * 1.45F - 0.85F) * 21.0F + Mth.sin(ph * 2.55F + 0.1F) * 7.5F) * lively + tipFlick * 0.45F;
+        float sway3 = (Mth.sin(ph * 1.45F - 1.70F) * 28.0F + Mth.sin(ph * 2.55F - 0.8F) * 10.5F) * lively + tipFlick;
+
+        float bob1 = (Mth.sin(ph * 0.92F + 0.4F) * 4.5F + Mth.sin(ph * 2.10F) * 2.0F) * lively;
+        float bob2 = (Mth.sin(ph * 0.92F - 0.65F) * 7.5F + Mth.sin(ph * 2.10F - 0.7F) * 3.5F) * lively - Math.abs(tipFlick) * 0.25F;
+        float bob3 = (Mth.sin(ph * 0.92F - 1.45F) * 11.0F + Mth.sin(ph * 2.10F - 1.5F) * 5.0F) * lively - Math.abs(tipFlick) * 0.45F;
+
+        float t1PitchTarget = Mth.clamp(baseP1 + engageLift + runStream + vertDrag * 0.55F + bob1 - torsoPitch * 0.20F, -18.0F, 42.0F);
+        float t1YawTarget = Mth.clamp(baseY1 + sway1 + turnTrail * 0.65F, -48.0F, 48.0F);
+        float t2PitchTarget = Mth.clamp(baseP2 - engageLift * 0.35F + runStream * 0.30F + vertDrag * 0.75F + bob2, -38.0F, 26.0F);
+        float t2YawTarget = Mth.clamp(baseY2 + sway2 + turnTrail * 0.95F, -58.0F, 58.0F);
+        float t3PitchTarget = Mth.clamp(baseP3 - engageLift * 0.45F + vertDrag * 0.95F + bob3, -46.0F, 32.0F);
+        float t3YawTarget = Mth.clamp(baseY3 + sway3 + turnTrail * 1.25F, -68.0F, 68.0F);
+        float t3RollTarget = Mth.clamp((sway3 - sway1) * 0.32F + turnTrail * 0.35F, -24.0F, 24.0F);
+
+        this.tail1Pitch.step(t1PitchTarget, 48.0F * tailFreqMul, 7.6F * tailFreqMul, dtSec, 44.0F);
+        this.tail1Yaw.step(t1YawTarget, 42.0F * tailFreqMul, 6.8F * tailFreqMul, dtSec, 50.0F);
+        this.tail2Pitch.step(t2PitchTarget, 40.0F * tailFreqMul, 6.4F * tailFreqMul, dtSec, 40.0F);
+        this.tail2Yaw.step(t2YawTarget, 34.0F * tailFreqMul, 5.6F * tailFreqMul, dtSec, 60.0F);
+        this.tail3Pitch.step(t3PitchTarget, 34.0F * tailFreqMul, 5.4F * tailFreqMul, dtSec, 48.0F);
+        this.tail3Yaw.step(t3YawTarget, 28.0F * tailFreqMul, 4.8F * tailFreqMul, dtSec, 70.0F);
+        this.tail3Roll.step(t3RollTarget, 32.0F * tailFreqMul, 5.8F * tailFreqMul, dtSec, 26.0F);
+
+        // ==================== 灵动板状鼠耳：非对称轻抖 + 注视微竖 + 步态惯性微弹 ====================
+        // GeckoLib 右手系：LeftEar(-X) +rotZ 向外压 / -rotZ 竖起；RightEar(+X) -rotZ 向外压 / +rotZ 竖起；-rotX 向前倾听
+        float earPerkPitch = sleeping ? 6.5F : (-this.gazeEngagement * 4.2F - (holding ? 2.0F : 0.0F));
+        float earBouncePitch = Mth.clamp(this.filteredFwdVel * 3.2F + this.filteredVertVel * 3.8F, -8.0F, 10.0F);
+        float earTurnTilt = Mth.clamp(this.filteredHeadYawVel * 0.045F + this.gazeAttentionYawNorm * 2.4F, -6.0F, 6.0F);
+
+        // 左耳、右耳错峰俏皮微抖（自然非对称，像小动物听见动静一样灵动）
+        float leftTwitchCycle = (t * 0.21F + 0.13F) % 1.0F;
+        float leftTwitch = (!sleeping && leftTwitchCycle > 0.78F && leftTwitchCycle < 0.89F)
+                ? Mth.sin(((leftTwitchCycle - 0.78F) / 0.11F) * Mth.PI * 2.0F) * 6.2F
+                : 0.0F;
+        float rightTwitchCycle = (t * 0.17F + 0.57F) % 1.0F;
+        float rightTwitch = (!sleeping && rightTwitchCycle > 0.82F && rightTwitchCycle < 0.92F)
+                ? Mth.sin(((rightTwitchCycle - 0.82F) / 0.10F) * Mth.PI * 2.0F) * 5.2F
+                : 0.0F;
+
+        float breathEar = Mth.sin(t * 1.35F) * 1.2F;
+        float sleepDroop = sleeping ? 7.5F : 0.0F;
+        float gazePerkRoll = sleeping ? 0.0F : (this.gazeEngagement * 3.2F);
+
+        float lEarPitchTarget = Mth.clamp(earPerkPitch + earBouncePitch + breathEar * 0.6F + leftTwitch * 0.28F, -12.0F, 14.0F);
+        float rEarPitchTarget = Mth.clamp(earPerkPitch + earBouncePitch + breathEar * 0.6F + rightTwitch * 0.28F, -12.0F, 14.0F);
+        float lEarRollTarget = Mth.clamp(sleepDroop - gazePerkRoll + breathEar + leftTwitch - earTurnTilt * 0.45F, -12.0F, 14.0F);
+        float rEarRollTarget = Mth.clamp(-sleepDroop + gazePerkRoll - breathEar - rightTwitch - earTurnTilt * 0.45F, -14.0F, 12.0F);
+
+        this.earLeftPitch.step(lEarPitchTarget, 78.0F * freqMul, 9.4F * freqMul, dtSec, 15.0F);
+        this.earLeftRoll.step(lEarRollTarget, 84.0F * freqMul, 9.0F * freqMul, dtSec, 16.0F);
+        this.earRightPitch.step(rEarPitchTarget, 78.0F * freqMul, 9.4F * freqMul, dtSec, 15.0F);
+        this.earRightRoll.step(rEarRollTarget, 84.0F * freqMul, 9.0F * freqMul, dtSec, 16.0F);
     }
 
     private static float resolveChannelOmega(int channel, boolean leftLegStance, boolean rightLegStance) {
@@ -530,6 +704,27 @@ public final class GiantessClientPoseSmoother {
         return this.skirtRoll.val;
     }
 
+    public void setGazeEngagement(float engagement, float attentionYawNorm) {
+        float target = Mth.clamp(engagement, 0.0F, 1.0F);
+        this.gazeEngagement = Mth.lerp(0.14F, this.gazeEngagement, target);
+        this.gazeAttentionYawNorm = Mth.lerp(0.16F, this.gazeAttentionYawNorm, Mth.clamp(attentionYawNorm, -1.0F, 1.0F));
+    }
+
+    public float getTail1PitchDeg() { return this.tail1Pitch.val; }
+    public float getTail1YawDeg() { return this.tail1Yaw.val; }
+    public float getTail2PitchDeg() { return this.tail2Pitch.val; }
+    public float getTail2YawDeg() { return this.tail2Yaw.val; }
+    public float getTail3PitchDeg() { return this.tail3Pitch.val; }
+    public float getTail3YawDeg() { return this.tail3Yaw.val; }
+    public float getTail3RollDeg() { return this.tail3Roll.val; }
+
+    public float getEarLeftPitchDeg() { return this.earLeftPitch.val; }
+    public float getEarLeftRollDeg() { return this.earLeftRoll.val; }
+    public float getEarRightPitchDeg() { return this.earRightPitch.val; }
+    public float getEarRightRollDeg() { return this.earRightRoll.val; }
+
+    public float getSecondaryTimeSec() { return this.secondaryTimeSec; }
+
     private static final float ACTION_BLEND_SECONDS = 0.42F;
     private static final float REST_BLEND_SECONDS = 0.92F;
     private int showcaseMode = -1;
@@ -561,9 +756,13 @@ public final class GiantessClientPoseSmoother {
             float forward = demoMode == DEMO_RUN ? 1.85F : demoMode == DEMO_WALK ? 0.78F : 0.0F;
             float vertical = (this.smoothVal[CH_PELVIS_OFFSET] - oldHeight) / dt;
             float side = (this.smoothVal[CH_PELVIS_SHIFT_X] - oldShift) / dt;
+            int demoPosture = demoMode == DEMO_SIT ? GiantessDummyEntity.POSTURE_SITTING
+                    : demoMode == DEMO_SLEEP ? GiantessDummyEntity.POSTURE_CURL_SLEEP
+                    : GiantessDummyEntity.POSTURE_STANDING;
             this.advanceSecondary(dt, GiantessDummyEntity.DEFAULT_SCALE, forward * blend,
                     Mth.clamp(side * 0.08F, -2, 2), Mth.clamp(vertical * 0.09F, -2.5F, 2.5F),
-                    0, Mth.clamp((this.showcaseYaw() - oldYaw) / dt, -160, 160));
+                    0, Mth.clamp((this.showcaseYaw() - oldYaw) / dt, -160, 160),
+                    demoPosture, demoMode == DEMO_SLEEP, false, 0.0F);
         }
     }
 

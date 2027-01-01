@@ -57,6 +57,8 @@ public final class GiantessActionPlayer {
         public float leftFootRoll;
         public float rightFootYaw;
         public float rightFootRoll;
+        public float leftFootPitch;
+        public float rightFootPitch;
 
         public float leftHandX;
         public float leftHandY;
@@ -64,6 +66,15 @@ public final class GiantessActionPlayer {
         public float rightHandX;
         public float rightHandY;
         public float rightHandZ;
+
+        public float breastX;
+        public float breastY;
+        public float breastZ;
+        public float vulvaX;
+        public float vulvaY;
+        public float vulvaZ;
+        public float vulvaLeftZ;
+        public float vulvaRightZ;
 
         /** 将另一个 {@link LayerState} 的全部通道复制到当前缓冲。 */
         void copyFrom(LayerState src) {
@@ -104,6 +115,8 @@ public final class GiantessActionPlayer {
             this.leftFootRoll = src.leftFootRoll;
             this.rightFootYaw = src.rightFootYaw;
             this.rightFootRoll = src.rightFootRoll;
+            this.leftFootPitch = src.leftFootPitch;
+            this.rightFootPitch = src.rightFootPitch;
 
             this.leftHandX = src.leftHandX;
             this.leftHandY = src.leftHandY;
@@ -111,6 +124,15 @@ public final class GiantessActionPlayer {
             this.rightHandX = src.rightHandX;
             this.rightHandY = src.rightHandY;
             this.rightHandZ = src.rightHandZ;
+
+            this.breastX = src.breastX;
+            this.breastY = src.breastY;
+            this.breastZ = src.breastZ;
+            this.vulvaX = src.vulvaX;
+            this.vulvaY = src.vulvaY;
+            this.vulvaZ = src.vulvaZ;
+            this.vulvaLeftZ = src.vulvaLeftZ;
+            this.vulvaRightZ = src.vulvaRightZ;
         }
     }
 
@@ -373,12 +395,26 @@ public final class GiantessActionPlayer {
         applyBone(state, clip, GiantessBoneSlot.RIGHT_FOOT, globalW, additive);
         applyBone(state, clip, GiantessBoneSlot.LEFT_HAND, globalW, additive);
         applyBone(state, clip, GiantessBoneSlot.RIGHT_HAND, globalW, additive);
+        applyBone(state, clip, GiantessBoneSlot.BREAST, globalW, additive);
+        applyBone(state, clip, GiantessBoneSlot.VULVA, globalW, additive);
+        applyBone(state, clip, GiantessBoneSlot.VULVA_LEFT, globalW, additive);
+        applyBone(state, clip, GiantessBoneSlot.VULVA_RIGHT, globalW, additive);
 
         // Layer 2：基础解剖安全限位，防止肘膝反折
         state.leftArmLowX = Mth.clamp(state.leftArmLowX, 0.0F, 145.0F);
         state.rightArmLowX = Mth.clamp(state.rightArmLowX, 0.0F, 145.0F);
         state.leftLegLowX = Mth.clamp(state.leftLegLowX, -152.0F, 0.0F);
         state.rightLegLowX = Mth.clamp(state.rightLegLowX, -152.0F, 0.0F);
+        state.leftFootPitch = Mth.clamp(state.leftFootPitch, -75.0F, 75.0F);
+        state.rightFootPitch = Mth.clamp(state.rightFootPitch, -75.0F, 75.0F);
+        state.breastX = Mth.clamp(state.breastX, -28.0F, 28.0F);
+        state.breastY = Mth.clamp(state.breastY, -18.0F, 18.0F);
+        state.breastZ = Mth.clamp(state.breastZ, -20.0F, 20.0F);
+        state.vulvaX = Mth.clamp(state.vulvaX, -25.0F, 25.0F);
+        state.vulvaY = Mth.clamp(state.vulvaY, -15.0F, 15.0F);
+        state.vulvaZ = Mth.clamp(state.vulvaZ, -15.0F, 15.0F);
+        state.vulvaLeftZ = Mth.clamp(state.vulvaLeftZ, -50.0F, 50.0F);
+        state.vulvaRightZ = Mth.clamp(state.vulvaRightZ, -50.0F, 50.0F);
     }
 
     private void clearActiveClipState() {
@@ -477,12 +513,14 @@ public final class GiantessActionPlayer {
             }
             case LEFT_FOOT -> {
                 if (f.hasRot()) {
+                    s.leftFootPitch = blend(s.leftFootPitch, f.rotX(), w, additive);
                     s.leftFootYaw = blend(s.leftFootYaw, f.rotY(), w, additive);
                     s.leftFootRoll = blend(s.leftFootRoll, f.rotZ(), w, additive);
                 }
             }
             case RIGHT_FOOT -> {
                 if (f.hasRot()) {
+                    s.rightFootPitch = blend(s.rightFootPitch, f.rotX(), w, additive);
                     s.rightFootYaw = blend(s.rightFootYaw, f.rotY(), w, additive);
                     s.rightFootRoll = blend(s.rightFootRoll, f.rotZ(), w, additive);
                 }
@@ -499,6 +537,30 @@ public final class GiantessActionPlayer {
                     s.rightHandX = blend(s.rightHandX, f.rotX(), w, additive);
                     s.rightHandY = blend(s.rightHandY, f.rotY(), w, additive);
                     s.rightHandZ = blend(s.rightHandZ, f.rotZ(), w, additive);
+                }
+            }
+            case BREAST -> {
+                if (f.hasRot()) {
+                    s.breastX = blend(s.breastX, f.rotX(), w, additive);
+                    s.breastY = blend(s.breastY, f.rotY(), w, additive);
+                    s.breastZ = blend(s.breastZ, f.rotZ(), w, additive);
+                }
+            }
+            case VULVA -> {
+                if (f.hasRot()) {
+                    s.vulvaX = blend(s.vulvaX, f.rotX(), w, additive);
+                    s.vulvaY = blend(s.vulvaY, f.rotY(), w, additive);
+                    s.vulvaZ = blend(s.vulvaZ, f.rotZ(), w, additive);
+                }
+            }
+            case VULVA_LEFT -> {
+                if (f.hasRot()) {
+                    s.vulvaLeftZ = blend(s.vulvaLeftZ, f.rotZ(), w, additive);
+                }
+            }
+            case VULVA_RIGHT -> {
+                if (f.hasRot()) {
+                    s.vulvaRightZ = blend(s.vulvaRightZ, f.rotZ(), w, additive);
                 }
             }
             default -> {

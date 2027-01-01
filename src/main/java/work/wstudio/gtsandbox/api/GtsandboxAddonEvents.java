@@ -1,7 +1,11 @@
 package work.wstudio.gtsandbox.api;
 
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.eventbus.ListenerList;
 import net.minecraftforge.eventbus.api.Event;
@@ -11,6 +15,8 @@ import org.jetbrains.annotations.Nullable;
 import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueSet;
 import work.wstudio.gtsandbox.api.model.AddonModelDefinition;
 import work.wstudio.gtsandbox.api.sound.GiantessSoundSet;
+import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.entity.GiantessVisionSystem;
 
 /**
  * GTSandbox 双端扩展包注册与运行时事件集（通过 {@code MinecraftForge.EVENT_BUS} 分发）。
@@ -245,6 +251,132 @@ public final class GtsandboxAddonEvents {
 
         public boolean isStrideRun() {
             return this.strideRun;
+        }
+    }
+
+    /**
+     * 巨大娘服务端每 tick 生命周期扩展事件（仅服务端派发）。
+     * <p>供角色逻辑扩展包按 {@link #getModelId()} 挂载专属 AI 反应、自主情绪动作播放、
+     * 视野事件响应（{@link #getVisionEvent()}）与性格化行为，而无需修改主模组核心代码。</p>
+     */
+    public static final class GiantessServerTickEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        private final ServerLevel level;
+        private final GiantessDummyEntity giantess;
+        private final String modelId;
+        @Nullable
+        private final GiantessVisionSystem.VisionEvent visionEvent;
+
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public GiantessServerTickEvent() {
+            this(null, null, "", null);
+        }
+
+        public GiantessServerTickEvent(
+                @Nullable ServerLevel level,
+                @Nullable GiantessDummyEntity giantess,
+                String modelId,
+                @Nullable GiantessVisionSystem.VisionEvent visionEvent
+        ) {
+            this.level = level;
+            this.giantess = giantess;
+            this.modelId = modelId != null ? modelId : "";
+            this.visionEvent = visionEvent;
+        }
+
+        public ServerLevel getLevel() {
+            return this.level;
+        }
+
+        public GiantessDummyEntity getGiantess() {
+            return this.giantess;
+        }
+
+        /** 已规范化的当前模型 ID（如 {@code pack:shalin/shalin}）。 */
+        public String getModelId() {
+            return this.modelId;
+        }
+
+        /** 本 tick 视觉系统消费到的最新认知事件（无事件时为 {@code null}）。 */
+        @Nullable
+        public GiantessVisionSystem.VisionEvent getVisionEvent() {
+            return this.visionEvent;
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
+        }
+    }
+
+    /**
+     * 玩家普通右键交互巨大娘扩展事件（在控制器与倒地喂食之后派发，双端均会调用以保证交互返回值一致）。
+     * <p>供角色扩展包实现投喂偏好食物、抚摸安抚、道具互动等专属逻辑；若扩展包消费了本次交互，
+     * 请调用 {@link #setInteractionResult(InteractionResult)} 设为非 {@code PASS} 值。</p>
+     */
+    public static final class GiantessInteractEvent extends Event {
+        private static final ListenerList LISTENERS =
+                new ListenerList(EventListenerHelper.getListenerList(Event.class));
+
+        private final GiantessDummyEntity giantess;
+        private final String modelId;
+        private final Player player;
+        private final InteractionHand hand;
+        private final ItemStack heldItem;
+        private InteractionResult interactionResult = InteractionResult.PASS;
+
+        /** 供 Forge EventBus 构造监听器列表使用。 */
+        public GiantessInteractEvent() {
+            this(null, "", null, InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+
+        public GiantessInteractEvent(
+                @Nullable GiantessDummyEntity giantess,
+                String modelId,
+                @Nullable Player player,
+                InteractionHand hand,
+                ItemStack heldItem
+        ) {
+            this.giantess = giantess;
+            this.modelId = modelId != null ? modelId : "";
+            this.player = player;
+            this.hand = hand;
+            this.heldItem = heldItem != null ? heldItem : ItemStack.EMPTY;
+        }
+
+        public GiantessDummyEntity getGiantess() {
+            return this.giantess;
+        }
+
+        public String getModelId() {
+            return this.modelId;
+        }
+
+        public Player getPlayer() {
+            return this.player;
+        }
+
+        public InteractionHand getHand() {
+            return this.hand;
+        }
+
+        public ItemStack getHeldItem() {
+            return this.heldItem;
+        }
+
+        public InteractionResult getInteractionResult() {
+            return this.interactionResult;
+        }
+
+        public void setInteractionResult(InteractionResult result) {
+            this.interactionResult = result != null ? result : InteractionResult.PASS;
+        }
+
+        @Override
+        public ListenerList getListenerList() {
+            return LISTENERS;
         }
     }
 }

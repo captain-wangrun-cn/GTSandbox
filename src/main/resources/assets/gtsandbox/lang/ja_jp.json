@@ -667,5 +667,8 @@
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][モデルパック] data/gtsandbox/models フォルダ：§f%s",
   "gtsandbox.command.modelpack.folder_hover": "クリックして data/gtsandbox/models のパスをコピー",
   "gtsandbox.gui.gallery.filter.model_pack": "パック",
-  "gtsandbox.gui.gallery.filter.addon": "拡張"
+  "gtsandbox.gui.gallery.filter.addon": "拡張",
+  "gtsandbox.model.shalin_nsfw.name": "シャリン（素体・成人）",
+  "gtsandbox.model.shalin_nsfw.desc": "シャリン素体の成人向け検証版：胸当てとショートパンツを除去し、乳首と陰部はシンプルなデカール。",
+  "gtsandbox.model.shalin_nsfw.rig_summary": "内蔵 16/16 2-Bone IK＋足首接地＋髪/耳/尻尾アニメ"
 }

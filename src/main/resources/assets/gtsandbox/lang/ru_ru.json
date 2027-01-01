@@ -667,5 +667,8 @@
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][Пакеты моделей] Каталог data/gtsandbox/models: §f%s",
   "gtsandbox.command.modelpack.folder_hover": "Нажмите, чтобы скопировать путь к data/gtsandbox/models",
   "gtsandbox.gui.gallery.filter.model_pack": "Пакеты",
-  "gtsandbox.gui.gallery.filter.addon": "Аддоны"
+  "gtsandbox.gui.gallery.filter.addon": "Аддоны",
+  "gtsandbox.model.shalin_nsfw.name": "Шалин (база · взрослый)",
+  "gtsandbox.model.shalin_nsfw.desc": "Взрослый вариант базового тела Шалин: без топа и шорт, соски и вульва — простые наклейки.",
+  "gtsandbox.model.shalin_nsfw.rig_summary": "Встроенный 16/16 2-костный IK + опора на лодыжку + анимация волос/ушей/хвоста"
 }

@@ -17,9 +17,12 @@
         "modelpack.json",
         "geo/shalin.geo.json",
         "geo/shalin_base.geo.json",
+        "geo/shalin_base_nsfw.geo.json",
         "textures/shalin.png",
+        "textures/shalin_nsfw.png",
         "animations/shalin.animation.json",
-        "dialogues/shalin.json"
+        "dialogues/shalin.json",
+        "sounds/shalin.json"
       ]
     },
     {

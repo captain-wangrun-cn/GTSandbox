@@ -722,6 +722,10 @@ public final class FootstepSafetyAvoidance {
             return WEIGHT_FRIENDLY;
         }
         StompDamageRules.Category category = StompDamageRules.classify(living, giantess);
+        // 仅避友方模式：玩家已明确打开该分类的踩踏伤害开关时，不再把该目标当作受保护分类刻意避让
+        if (mode == AvoidanceMode.ALLY_ONLY && StompDamageRules.canDamageCategory(category)) {
+            return 0;
+        }
         return switch (category) {
             case OWNER -> WEIGHT_OWNER;
             case OTHER_PLAYER -> WEIGHT_OTHER_PLAYER;

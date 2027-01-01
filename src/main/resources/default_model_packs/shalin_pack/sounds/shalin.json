@@ -1,0 +1,34 @@
+{
+  "slots": {
+    "voice_surprise": {
+      "sound": "gtsandbox:shalin.voice.surprise",
+      "volumeMultiplier": 1.0,
+      "pitchMultiplier": 1.0,
+      "keepFallbackLayer": false
+    },
+    "voice_happy": {
+      "sound": "gtsandbox:shalin.voice.happy",
+      "volumeMultiplier": 1.0,
+      "pitchMultiplier": 1.0,
+      "keepFallbackLayer": false
+    },
+    "voice_hurt": {
+      "sound": "gtsandbox:shalin.voice.hurt",
+      "volumeMultiplier": 1.0,
+      "pitchMultiplier": 1.0,
+      "keepFallbackLayer": false
+    },
+    "voice_sob": {
+      "sound": "gtsandbox:shalin.voice.sob",
+      "volumeMultiplier": 1.0,
+      "pitchMultiplier": 1.0,
+      "keepFallbackLayer": false
+    },
+    "voice_relief": {
+      "sound": "gtsandbox:shalin.voice.relief",
+      "volumeMultiplier": 1.0,
+      "pitchMultiplier": 1.0,
+      "keepFallbackLayer": false
+    }
+  }
+}

@@ -481,6 +481,11 @@ public final class GiantessStompFeedback {
         // 陆地冲击波环：脚下采样方块碎屑 + 向外扩散的尘浪与低空烟尘
         BlockState groundState = sampleGroundState(level, footPos);
         BlockParticleOption blockDust = new BlockParticleOption(ParticleTypes.BLOCK, groundState);
+        boolean isSnowOrIce = groundState.is(Blocks.SNOW) || groundState.is(Blocks.SNOW_BLOCK)
+                || groundState.is(Blocks.POWDER_SNOW) || groundState.is(Blocks.ICE)
+                || groundState.is(Blocks.PACKED_ICE) || groundState.is(Blocks.BLUE_ICE);
+        boolean isHardSurface = !isSnowOrIce
+                && groundState.getDestroySpeed(level, BlockPos.containing(footPos.x, footPos.y - 0.25D, footPos.z)) >= 1.5F;
 
         int ringPoints = Mth.clamp(Math.round((8.0F + sizeFactor * 6.0F) * (isStrideRun ? 1.25F : 1.0F)), 8, 16);
         int debrisPerPoint = isStrideRun ? 2 : 1;
@@ -509,13 +514,29 @@ public final class GiantessStompFeedback {
             // 沿足缘径向扩散的冲击尘环（~4~8 颗）
             if ((i & 1) == 0) {
                 double radialSpeed = (0.09D + sizeFactor * 0.20D) * paceBoost;
+                ParticleOptions ringParticle = isSnowOrIce ? ParticleTypes.SNOWFLAKE : ParticleTypes.POOF;
                 spawnLongRangeParticles(
-                        level, ParticleTypes.POOF,
+                        level, ringParticle,
                         px, py + 0.06D, pz,
                         0,
                         cos * radialSpeed,
                         0.035D + sizeFactor * 0.065D,
                         sin * radialSpeed,
+                        1.0D,
+                        maxViewDistSqr
+                );
+            }
+
+            // 坚硬石面/金属/砖石重踏时额外迸发少量贴地火星碎屑，区分松软泥土的闷尘手感
+            if (isHardSurface && (scale >= 6.0F || isStrideRun) && (i % 4) == 0) {
+                double sparkSpeed = (0.14D + sizeFactor * 0.22D) * paceBoost;
+                spawnLongRangeParticles(
+                        level, ParticleTypes.CRIT,
+                        px, py + 0.08D, pz,
+                        0,
+                        cos * sparkSpeed,
+                        0.08D + sizeFactor * 0.14D,
+                        sin * sparkSpeed,
                         1.0D,
                         maxViewDistSqr
                 );

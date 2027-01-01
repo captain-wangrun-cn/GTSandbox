@@ -301,68 +301,69 @@ public final class ActionClipCatalog {
     }
 
     /**
-     * 3. 无力倒地 / 蜷缩喘息循环动作（{@value #CLIP_INCAPACITATED}）：
-     * 骨盆压低贴地并略侧靠左髋、躯干前伏微倾、双腿自然微蜷、左臂虚撑地面/右臂无力垂落、
-     * 头部低垂并伴随 3 秒周期的柔和胸腹起伏与喘息律动，所有关节均在解剖安全区间内。
+     * 3. 无力倒地 / 侧躺喘息循环动作（{@value #CLIP_INCAPACITATED}）：
+     * 整副身躯真正侧倒贴合地面（左侧髋/肩/手臂自然压地、双腿无力微蜷前放草面、右臂松弛搭于身前、
+     * 头部低垂侧靠、双目闭合并伴随 3.5 秒周期的柔和虚弱胸腹喘息）；
+     * 运行时由实体根据当前模型真实 {@code torsoPivotY} 与横截厚度自动校准贴地高度，避免高腿模型浮空。
      */
     private static ActionClip buildIncapacitatedClip() {
-        // 呼气谷底：全身沉降贴地、双肩微塌、头部低垂
+        // 呼气谷底：全身泄力侧倒贴地、双肩微沉、头颊低垂
         PoseKeyframe exhaleRest = incapacitatedFrame(
                 0, "smoothstep",
-                0.6F, -9.50F, 0.8F, -10.5F, 8.0F, 18.5F,
-                -36.5F, -10.5F, 13.0F,
-                30.0F, -14.0F, 18.0F,
-                76.0F, -18.0F, -22.0F, -112.0F,
-                57.0F, 16.0F, 14.0F, -127.0F,
-                56.5F, 14.0F, -18.0F, 38.0F,
-                38.0F, -24.0F, 12.0F, 71.0F
+                0.0F, -7.70F, 0.0F, -8.0F, 0.0F, 84.0F,
+                -10.0F, -6.0F, -4.0F,
+                16.0F, -18.0F, -18.0F,
+                36.0F, 6.0F, 8.0F, -62.0F,
+                52.0F, 18.0F, -8.0F, -84.0F,
+                68.0F, 12.0F, -6.0F, 54.0F,
+                48.0F, -36.0F, 16.0F, 72.0F
         );
-        // 吸气峰值：胸腔轻抬、头部略微抬起、支撑肘轻伸
+        // 吸气峰值：胸腔与上侧肩背微抬，头部极轻上扬，骨盆稳稳贴地绝不悬浮
         PoseKeyframe inhalePeak = incapacitatedFrame(
-                22, "smoothstep",
-                0.55F, -9.25F, 0.75F, -9.0F, 7.5F, 17.5F,
-                -31.0F, -9.0F, 11.5F,
-                22.0F, -10.0F, 14.5F,
-                75.5F, -17.5F, -21.5F, -111.0F,
-                59.0F, 15.5F, 14.5F, -124.0F,
-                51.0F, 13.0F, -17.5F, 30.0F,
-                33.0F, -22.5F, 11.5F, 64.0F
+                26, "smoothstep",
+                0.0F, -7.62F, 0.0F, -7.5F, 0.0F, 83.2F,
+                -7.0F, -5.0F, -6.5F,
+                13.0F, -16.0F, -16.0F,
+                35.5F, 6.0F, 8.0F, -61.5F,
+                50.5F, 17.5F, -7.5F, -82.0F,
+                66.5F, 12.0F, -6.0F, 52.0F,
+                45.5F, -34.5F, 14.5F, 69.0F
         );
-        // 吸气后短暂微顿，肩背轻颤
+        // 吸气后短暂微顿
         PoseKeyframe inhaleHold = incapacitatedFrame(
-                32, "ease_in",
-                0.58F, -9.32F, 0.78F, -9.4F, 7.8F, 17.8F,
-                -32.5F, -9.5F, 12.0F,
-                24.5F, -11.5F, 15.5F,
-                75.8F, -17.8F, -21.8F, -111.5F,
-                58.5F, 15.8F, 14.2F, -125.0F,
-                52.8F, 13.5F, -17.8F, 33.0F,
-                34.5F, -23.0F, 11.8F, 66.5F
+                38, "ease_in",
+                0.0F, -7.65F, 0.0F, -7.7F, 0.0F, 83.5F,
+                -8.0F, -5.4F, -5.6F,
+                14.2F, -16.8F, -16.8F,
+                35.7F, 6.0F, 8.0F, -61.7F,
+                51.0F, 17.7F, -7.7F, -82.8F,
+                67.0F, 12.0F, -6.0F, 52.8F,
+                46.5F, -35.0F, 15.0F, 70.2F
         );
         // 缓缓泄力吐气回落
         PoseKeyframe exhaleDrop = incapacitatedFrame(
-                50, "ease_out",
-                0.60F, -9.46F, 0.80F, -10.2F, 8.0F, 18.3F,
-                -35.8F, -10.2F, 12.8F,
-                29.0F, -13.5F, 17.5F,
-                76.0F, -18.0F, -22.0F, -112.0F,
-                57.2F, 16.0F, 14.0F, -126.5F,
-                55.8F, 14.0F, -18.0F, 37.0F,
-                37.4F, -23.8F, 12.0F, 70.2F
+                58, "ease_out",
+                0.0F, -7.69F, 0.0F, -7.9F, 0.0F, 83.9F,
+                -9.6F, -5.9F, -4.3F,
+                15.6F, -17.7F, -17.7F,
+                36.0F, 6.0F, 8.0F, -62.0F,
+                51.8F, 18.0F, -8.0F, -83.8F,
+                67.8F, 12.0F, -6.0F, 53.8F,
+                47.7F, -35.8F, 15.8F, 71.7F
         );
-        PoseKeyframe end = new PoseKeyframe(60, "smoothstep", exhaleRest.bones());
+        PoseKeyframe end = new PoseKeyframe(70, "smoothstep", exhaleRest.bones());
 
         return new ActionClip(
                 CLIP_INCAPACITATED,
                 ActionClip.CURRENT_VERSION,
                 "无力倒地喘息",
-                60,
+                70,
                 true,
                 ActionClip.BlendMode.OVERRIDE,
                 true,
                 true,
-                12,
                 14,
+                16,
                 List.of(exhaleRest, inhalePeak, inhaleHold, exhaleDrop, end),
                 new JsonArray(),
                 new JsonArray()

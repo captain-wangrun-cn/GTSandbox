@@ -24,9 +24,12 @@ import net.minecraft.world.item.alchemy.PotionUtils;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 
+import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueDispatcher;
+import work.wstudio.gtsandbox.api.dialogue.GiantessDialogueTrigger;
 import work.wstudio.gtsandbox.api.pose.ActionClipCatalog;
 import work.wstudio.gtsandbox.api.sound.GiantessSoundResolver;
 import work.wstudio.gtsandbox.api.sound.GiantessSoundSlot;
+import work.wstudio.gtsandbox.network.AcousticSoundPackets;
 
 /**
  * 巨大娘不死保护与紧急缩尺守护模块（纯服务端权威，零客户端引用）：
@@ -64,21 +67,8 @@ public final class GiantessSurvivalGuard {
         // 允许管理员 /kill 或创造模式外挂级强制指令以外的常规伤害全部受不死守护
         boolean isVoid = source.is(DamageTypes.FELL_OUT_OF_WORLD);
         boolean isEnvironmental = isEnvironmentalDamage(source);
-
-        // 吃痛情绪语音（受冷却节流）
-        if (this.hurtVoiceCooldown <= 0 && amount >= 2.0F) {
-            this.hurtVoiceCooldown = 30;
-            GiantessSoundResolver.playScaled(
-                    giantess.level(),
-                    giantess.getModelPreset(),
-                    GiantessSoundSlot.VOICE_HURT,
-                    giantess.getX(), giantess.getEyeY(), giantess.getZ(),
-                    SoundSource.NEUTRAL,
-                    SoundEvents.PLAYER_HURT,
-                    0.55F, 1.05F,
-                    giantess.getGiantessScale(),
-                    true
-            );
+        if (amount >= 1.0F) {
+            giantess.markHurtNow();
         }
 
         // 已处于倒地休眠态：吸收非虚空致命伤，避免反复触发死亡；虚空则紧急拉升
@@ -91,7 +81,12 @@ public final class GiantessSurvivalGuard {
                 this.tryEmergencyShrink(giantess, source, true);
                 return true;
             }
-            // 倒地状态受击时保持 1.0F 血量，不再死亡
+            // 倒地状态受击时保持 1.0F 血量，不再死亡；仅在节奏允许时偶发轻痛反应
+            if (amount >= 2.0F) {
+                this.playSurvivalVoice(giantess, null, GiantessDialogueTrigger.SURVIVAL_HURT,
+                        GiantessSoundSlot.VOICE_HURT, SoundEvents.PLAYER_HURT, 0.55F, 1.05F,
+                        giantess.getGiantessScale(), AcousticSoundPackets.PRIORITY_VOICE_ACTION);
+            }
             if (giantess.getHealth() <= 1.5F) {
                 giantess.setHealth(1.0F);
                 return true;
@@ -99,7 +94,7 @@ public final class GiantessSurvivalGuard {
             return false;
         }
 
-        // 预判是否致命（或虚空直接触发紧急保命）
+        // 预判是否致命（先判致命再播吃痛，杜绝致命一击同时叠播 VOICE_HURT 与 VOICE_SOB！）
         boolean wouldBeFatal = (giantess.getHealth() - amount) <= 1.0F;
         if (isVoid) {
             this.tryEmergencyShrink(giantess, source, true);
@@ -112,6 +107,14 @@ public final class GiantessSurvivalGuard {
             }
             this.enterIncapacitated(giantess, true);
             return true;
+        }
+
+        // 非致命受击：通过统一语音调度器节流播报吃痛反应
+        if (this.hurtVoiceCooldown <= 0 && amount >= 2.0F) {
+            this.hurtVoiceCooldown = 40;
+            this.playSurvivalVoice(giantess, null, GiantessDialogueTrigger.SURVIVAL_HURT,
+                    GiantessSoundSlot.VOICE_HURT, SoundEvents.PLAYER_HURT, 0.55F, 1.05F,
+                    giantess.getGiantessScale(), AcousticSoundPackets.PRIORITY_VOICE_ACTION);
         }
         return false;
     }
@@ -174,6 +177,9 @@ public final class GiantessSurvivalGuard {
         giantess.stopMovement();
         giantess.setIncapacitated(true);
         giantess.getActionPlayer().playById(ActionClipCatalog.CLIP_INCAPACITATED, true, false);
+        this.playSurvivalVoice(giantess, null, GiantessDialogueTrigger.SURVIVAL_INCAPACITATED,
+                GiantessSoundSlot.VOICE_SOB, null, 0.85F, 1.0F,
+                giantess.getGiantessScale(), AcousticSoundPackets.PRIORITY_VOICE_CRITICAL);
 
         if (giantess.level() instanceof ServerLevel sl) {
             sl.sendParticles(
@@ -204,17 +210,9 @@ public final class GiantessSurvivalGuard {
         if (giantess.getActionPlayer().isPlayingClip(ActionClipCatalog.CLIP_INCAPACITATED)) {
             giantess.getActionPlayer().stop(false);
         }
-        GiantessSoundResolver.playScaled(
-                giantess.level(),
-                giantess.getModelPreset(),
-                GiantessSoundSlot.VOICE_RELIEF,
-                giantess.getX(), giantess.getEyeY(), giantess.getZ(),
-                SoundSource.NEUTRAL,
-                SoundEvents.EXPERIENCE_ORB_PICKUP,
-                0.70F, 1.05F,
-                giantess.getGiantessScale(),
-                true
-        );
+        this.playSurvivalVoice(giantess, helper, GiantessDialogueTrigger.SURVIVAL_REVIVED,
+                GiantessSoundSlot.VOICE_RELIEF, SoundEvents.EXPERIENCE_ORB_PICKUP, 0.70F, 1.05F,
+                giantess.getGiantessScale(), AcousticSoundPackets.PRIORITY_VOICE_CRITICAL);
         if (giantess.level() instanceof ServerLevel sl) {
             sl.sendParticles(
                     ParticleTypes.HEART,
@@ -268,10 +266,15 @@ public final class GiantessSurvivalGuard {
         }
         if (nextHp >= giantess.getMaxHealth() * AUTO_REVIVE_HEALTH_RATIO) {
             this.revive(giantess, player);
-        } else if (player instanceof ServerPlayer sp) {
-            int pct = Mth.clamp(Math.round((nextHp / giantess.getMaxHealth()) * 100.0F), 1, 100);
-            sp.displayClientMessage(
-                    Component.translatable("gtsandbox.message.survival.fed_progress", pct), true);
+        } else {
+            this.playSurvivalVoice(giantess, player, GiantessDialogueTrigger.SURVIVAL_FED,
+                    GiantessSoundSlot.VOICE_HAPPY, null, 0.85F, 1.0F,
+                    giantess.getGiantessScale(), AcousticSoundPackets.PRIORITY_VOICE_ACTION);
+            if (player instanceof ServerPlayer sp) {
+                int pct = Mth.clamp(Math.round((nextHp / giantess.getMaxHealth()) * 100.0F), 1, 100);
+                sp.displayClientMessage(
+                        Component.translatable("gtsandbox.message.survival.fed_progress", pct), true);
+            }
         }
         return InteractionResult.CONSUME;
     }
@@ -291,6 +294,9 @@ public final class GiantessSurvivalGuard {
             giantess.setGiantessScale(nextScale);
         }
         this.emergencyShrinkCooldown = EMERGENCY_SHRINK_COOLDOWN_TICKS;
+        this.playSurvivalVoice(giantess, null, GiantessDialogueTrigger.SURVIVAL_SHRINK,
+                GiantessSoundSlot.VOICE_SURPRISE, null, 0.90F, 1.0F,
+                nextScale, AcousticSoundPackets.PRIORITY_VOICE_CRITICAL);
 
         // 授予短时护盾与环境抗性
         giantess.setHealth(Math.max(giantess.getHealth(), giantess.getMaxHealth() * 0.35F));
@@ -324,6 +330,40 @@ public final class GiantessSurvivalGuard {
                 giantess.getUUID(), String.format(java.util.Locale.ROOT, "%.2f", curScale),
                 String.format(java.util.Locale.ROOT, "%.2f", nextScale));
         return true;
+    }
+
+    private void playSurvivalVoice(
+            GiantessDummyEntity giantess,
+            @org.jetbrains.annotations.Nullable Player target,
+            GiantessDialogueTrigger trigger,
+            GiantessSoundSlot fallbackSlot,
+            @org.jetbrains.annotations.Nullable net.minecraft.sounds.SoundEvent vanillaFallback,
+            float volume,
+            float pitch,
+            float scale,
+            int priority
+    ) {
+        String modelId = giantess.getModelPreset();
+        if (GiantessDialogueDispatcher.hasConfiguredTrigger(modelId, trigger)) {
+            GiantessDialogueDispatcher.tryTrigger(giantess, modelId, target, trigger);
+            return;
+        }
+        if (!GiantessDialogueDispatcher.tryAcquireFallbackVoiceSlot(giantess, trigger)) {
+            return;
+        }
+        GiantessSoundResolver.playScaled(
+                giantess.level(),
+                modelId,
+                fallbackSlot,
+                giantess.getX(), giantess.getEyeY(), giantess.getZ(),
+                SoundSource.NEUTRAL,
+                vanillaFallback,
+                volume, pitch,
+                scale,
+                true,
+                giantess.getId(),
+                priority
+        );
     }
 
     private void rescueFromVoid(GiantessDummyEntity giantess) {

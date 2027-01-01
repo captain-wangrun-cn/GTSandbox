@@ -154,6 +154,18 @@ public final class SkeletonBoneMapper {
         map.put(GiantessBoneSlot.HAIR_BANGS, new String[]{
                 "hairbangs", "bangs", "fronthair", "hairfront"
         });
+        map.put(GiantessBoneSlot.BREAST, new String[]{
+                "breast", "breasts", "chest", "bust", "boob", "boobs", "oppai"
+        });
+        map.put(GiantessBoneSlot.VULVA, new String[]{
+                "vulva", "groin", "crotch", "pelvisdetail"
+        });
+        map.put(GiantessBoneSlot.VULVA_LEFT, new String[]{
+                "vulvaleft", "leftvulva", "labialeft", "leftlabia"
+        });
+        map.put(GiantessBoneSlot.VULVA_RIGHT, new String[]{
+                "vulvaright", "rightvulva", "labiaright", "rightlabia"
+        });
 
         return map;
     }

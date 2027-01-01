@@ -248,9 +248,86 @@ public final class StompDamageRules {
 
     private static final float BASE_SCALE = 10.0F;                 // 基准参考体型（10x = 20 格高）
     private static final double REF_FOOT_AREA = 7.84D;             // 10x 基准单脚底接触面积 (2.8 × 2.8 格²)
-    private static final double BASE_PRESSURE_DAMAGE = 18.0D;      // 基准满压强踩踏伤害（10x 步行约 20.7 HP）
-    private static final double FOOT_EDGE_PAD = 0.12D;             // 脚底边缘轻微接触容差（格）
-    private static final float MAX_STOMP_DAMAGE = 500.0F;          // 单脚单次伤害安全上限
+    private static final double REF_TARGET_VOLUME = 0.65D;         // 参考标准人形目标体积 (0.6² × 1.8)
+    private static final double BASE_IMPACT_DAMAGE = 26.0D;        // 10x 满覆盖标准步行基准伤害（约 29.9 HP）
+    private static final double FOOT_EDGE_PAD = 0.45D;             // 脚底边缘接触容差（补偿下落前 1 tick OBB 微推）
+    private static final float MAX_STOMP_DAMAGE = 2000.0F;         // 物理动能踩踏单次伤害安全上限（有限非无穷）
+    private static final double MIN_SQUASH_COVERAGE = 0.10D;       // 触发明显压扁形变的最低脚底覆盖比
+    /** 压迫接触伤害冷却表（防止脚底 OBB 持续压顶时每 tick 疯狂扣血，单位：ms） */
+    private static final java.util.Map<java.util.UUID, Long> UNDERFOOT_CRUSH_COOLDOWN = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long UNDERFOOT_CRUSH_INTERVAL_MS = 450L;
+
+    /**
+     * 实时脚底 OBB 压顶挤压判定（由 {@code GiantessObbCollisionManager} 在把地面目标从脚底弹出之前调用）：
+     * 解决脚掌下落途中或大体型脚底贴地瞬间，OBB 防穿透先把玩家滑出脚印导致落脚事件漏判的问题。
+     */
+    public static void applyUnderfootObbCrush(
+            ServerLevel level,
+            GiantessDummyEntity giantess,
+            LivingEntity target,
+            OrientedBox footObb,
+            double penetrationDepth
+    ) {
+        if (level == null || giantess == null || target == null || footObb == null
+                || target == giantess
+                || target instanceof GiantessDummyEntity
+                || target instanceof ArmorStand
+                || target == giantess.getGrabbedEntity()
+                || !giantess.isAlive()
+                || !target.isAlive()
+                || target.isSpectator()) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        Long lastMs = UNDERFOOT_CRUSH_COOLDOWN.get(target.getUUID());
+        if (lastMs != null && (nowMs - lastMs) < UNDERFOOT_CRUSH_INTERVAL_MS) {
+            return;
+        }
+        UNDERFOOT_CRUSH_COOLDOWN.put(target.getUUID(), nowMs);
+
+        float scale = Math.max(1.0F, giantess.getGiantessScale());
+        double volumeMass = Math.pow(scale / BASE_SCALE, 3.0D);
+        double footArea = Math.max(0.04D, 4.0D * footObb.hx * footObb.hz);
+        double footAreaNorm = Math.max(0.04D, footArea / REF_FOOT_AREA);
+        double speed = Math.max(1.0D, 1.0D + giantess.getDeltaMovement().horizontalDistance() * 1.6D);
+        double pressure = (volumeMass * speed) / footAreaNorm;
+        double kineticEnergy = volumeMass * speed * speed;
+        double impactIntensity = 0.45D * pressure + 0.55D * kineticEnergy;
+        double coverage = Mth.clamp(0.45D + penetrationDepth * 1.2D, 0.45D, 1.0D);
+
+        float squashRatio = computeSquashRatio(impactIntensity, coverage, scale);
+        int squashTicks = computeSquashDuration(impactIntensity, coverage);
+        Vec3 impactPos = new Vec3(target.getX(), target.getY(), target.getZ());
+
+        Category category = classify(target, giantess);
+        boolean globalDamageActive = enableStompDamage && damageMultiplier > 0.001F && hasAnyCategoryEnabled();
+        boolean canHarmTarget = globalDamageActive
+                && canDamageCategory(category)
+                && !target.isInvulnerable();
+
+        if (!canHarmTarget) {
+            StompSquashState.applySquash(level, target, squashRatio, squashTicks, false, impactPos);
+            return;
+        }
+
+        double sizeFactor = computeTargetSizeFactor(target);
+        double rawDamage = impactIntensity * (0.35D + 0.65D * coverage)
+                * BASE_IMPACT_DAMAGE * sizeFactor * damageMultiplier;
+        float finalDamage = (float) Mth.clamp(rawDamage, 1.0D, MAX_STOMP_DAMAGE);
+        DamageSource source = level.damageSources().mobAttack(giantess);
+        if (hurtStompTarget(target, source, finalDamage)) {
+            boolean killed = !target.isAlive();
+            float appliedSquash = killed ? Math.max(squashRatio, 0.88F) : squashRatio;
+            StompSquashState.applySquash(level, target, appliedSquash, squashTicks, killed, impactPos);
+            dispatchStompEntityEvent(
+                    level, giantess, target, GtsandboxAddonEvents.StompKind.FOOTSTEP, impactPos,
+                    scale, (float) Math.hypot(footObb.hx, footObb.hz),
+                    finalDamage, killed, giantess.isInWater(), false
+            );
+        } else {
+            StompSquashState.applySquash(level, target, squashRatio, squashTicks, false, impactPos);
+        }
+    }
 
     /**
      * 巨足踩实瞬间按体积质量（scale³）、真实脚掌 OBB 接触面积与落脚冲击力度结算伤害与轻微径向推离。
@@ -303,10 +380,10 @@ public final class StompDamageRules {
             double kineticBoost,
             GtsandboxAddonEvents.StompKind stompKind
     ) {
-        if (!enableStompDamage || damageMultiplier <= 0.001F || !hasAnyCategoryEnabled()
-                || giantess == null || !giantess.isAlive()) {
+        if (giantess == null || !giantess.isAlive()) {
             return;
         }
+        boolean globalDamageActive = enableStompDamage && damageMultiplier > 0.001F && hasAnyCategoryEnabled();
 
         // 1. 解析本次落脚对应的实际脚掌 OBB 投影尺寸与总面积（无独立脚掌时回退脚印半径）
         FootFootprint footprint = resolveFootFootprint(giantess, footPos, footR);
@@ -323,18 +400,20 @@ public final class StompDamageRules {
             return;
         }
 
-        // 2. 计算质量（∝ 体积 scale³）、落脚冲击力度（步态 + 下坠速度 + 水体缓冲）与单位面积压强 (P = F / A)
+        // 2. 计算四维物理量：质量 (∝ scale³)、等效冲击速度 (步态 + 下坠 + 动能倍率)、动能 (∝ m·v²) 与压强 (P = F / A)
         double volumeMass = Math.pow(Math.max(1.0F, scale) / BASE_SCALE, 3.0D);
-        double paceForce = isStrideRun ? 1.85D : (isJog ? 1.32D : 1.0D);
+        double paceSpeed = isStrideRun ? 1.80D : (isJog ? 1.35D : 1.0D);
         double fallSpeed = Math.abs(Math.min(0.0D, giantess.getDeltaMovement().y));
-        double fallBoost = 1.0D + Mth.clamp(fallSpeed * 1.4D, 0.0D, 1.2D);
+        double fallBoost = 1.0D + Mth.clamp(fallSpeed * 1.35D, 0.0D, 1.25D);
         double clampedKinetic = Mth.clamp(kineticBoost, 0.45D, 3.6D);
         double waterDamp = isWater ? 0.50D : 1.0D;
-        double impactForceMul = paceForce * fallBoost * clampedKinetic * waterDamp;
+        double effectiveSpeed = paceSpeed * fallBoost * Math.sqrt(clampedKinetic);
+        double kineticEnergy = volumeMass * effectiveSpeed * effectiveSpeed * waterDamp;
 
         double footArea = Math.max(0.04D, 4.0D * footprint.hx * footprint.hz);
         double footAreaNorm = Math.max(0.04D, footArea / REF_FOOT_AREA);
-        double pressure = (volumeMass * impactForceMul) / footAreaNorm;
+        double pressure = (volumeMass * effectiveSpeed * waterDamp) / footAreaNorm;
+        double impactIntensity = 0.45D * pressure + 0.55D * kineticEnergy;
 
         DamageSource source = level.damageSources().mobAttack(giantess);
         Entity grabbed = giantess.getGrabbedEntity();
@@ -346,13 +425,7 @@ public final class StompDamageRules {
                     || target instanceof ArmorStand
                     || target == grabbed
                     || !target.isAlive()
-                    || target.isSpectator()
-                    || target.isInvulnerable()) {
-                continue;
-            }
-
-            Category category = classify(target, giantess);
-            if (!canDamageCategory(category)) {
+                    || target.isSpectator()) {
                 continue;
             }
 
@@ -383,13 +456,35 @@ public final class StompDamageRules {
             double edgeRatio = Mth.clamp(Math.hypot(normU, normV), 0.0D, 1.0D);
             double centerFocus = Mth.lerp(edgeRatio, 1.15D, 0.75D);
 
-            // 伤害 = 单位压强 × 接触覆盖比权重 × 基准系数 × 脚心集中系数 × 伤害倍率设置
-            double rawDamage = pressure * (0.25D + 0.75D * coverageRatio)
-                    * BASE_PRESSURE_DAMAGE * centerFocus * damageMultiplier;
+            // 计算压扁形变强度与持续时间（免伤或未开伤害时同样触发全年龄压扁，但不会致死）
+            float squashRatio = computeSquashRatio(impactIntensity, coverageRatio, scale);
+            int squashTicks = computeSquashDuration(impactIntensity, coverageRatio);
+
+            Category category = classify(target, giantess);
+            boolean canHarmTarget = globalDamageActive
+                    && canDamageCategory(category)
+                    && !target.isInvulnerable();
+
+            if (!canHarmTarget) {
+                // 免伤开启 / 伤害关闭：只扁一会不死，随后弹性回弹
+                if (coverageRatio >= MIN_SQUASH_COVERAGE) {
+                    StompSquashState.applySquash(level, target, squashRatio, squashTicks, false, footPos);
+                }
+                continue;
+            }
+
+            // 物理伤害 = (压强 + 动能) × 覆盖率 × 脚心集中 × 目标体格抗压系数 × 伤害倍率
+            double sizeFactor = computeTargetSizeFactor(target);
+            double rawDamage = impactIntensity * (0.28D + 0.72D * coverageRatio)
+                    * BASE_IMPACT_DAMAGE * centerFocus * sizeFactor * damageMultiplier;
             float finalDamage = (float) Mth.clamp(rawDamage, 1.0D, MAX_STOMP_DAMAGE);
 
-            if (target.hurt(source, finalDamage)) {
+            if (hurtStompTarget(target, source, finalDamage)) {
                 boolean killed = !target.isAlive();
+                if (killed || coverageRatio >= MIN_SQUASH_COVERAGE) {
+                    float appliedSquash = killed ? Math.max(squashRatio, 0.88F) : squashRatio;
+                    StompSquashState.applySquash(level, target, appliedSquash, squashTicks, killed, footPos);
+                }
                 if (!killed) {
                     double horizDist = Math.hypot(dx, dz);
                     applyStompKnockback(target, dx, dz, horizDist, scale, isStrideRun);
@@ -399,6 +494,8 @@ public final class StompDamageRules {
                         scale, (float) Math.hypot(footprint.hx, footprint.hz),
                         finalDamage, killed, isWater, isStrideRun
                 );
+            } else if (coverageRatio >= MIN_SQUASH_COVERAGE) {
+                StompSquashState.applySquash(level, target, squashRatio, squashTicks, false, footPos);
             }
         }
     }
@@ -457,8 +554,12 @@ public final class StompDamageRules {
         }
 
         double volumeMass = Math.pow(Math.max(1.0F, scale) / BASE_SCALE, 3.0D);
+        double waterDamp = isWater ? 0.65D : 1.0D;
+        double effectiveSpeed = Mth.clamp(forceMultiplier, 0.7D, 3.2D) * 1.25D;
+        double kineticEnergy = volumeMass * effectiveSpeed * effectiveSpeed * waterDamp;
         double footAreaNorm = Math.max(0.18D, (Math.PI * impactRadius * impactRadius) / REF_FOOT_AREA);
-        double pressure = (volumeMass * forceMultiplier * (isWater ? 0.65D : 1.0D)) / Math.max(0.35D, Math.sqrt(footAreaNorm));
+        double pressure = (volumeMass * effectiveSpeed * waterDamp) / Math.max(0.35D, Math.sqrt(footAreaNorm));
+        double impactIntensity = 0.42D * pressure + 0.58D * kineticEnergy;
         DamageSource source = level.damageSources().mobAttack(giantess);
         Entity grabbed = giantess.getGrabbedEntity();
 
@@ -468,37 +569,43 @@ public final class StompDamageRules {
                     || target instanceof ArmorStand
                     || target == grabbed
                     || !target.isAlive()
-                    || target.isSpectator()
-                    || target.isInvulnerable()) {
+                    || target.isSpectator()) {
                 continue;
-            }
-
-            boolean isExplicitTarget = priorityTarget != null && target.getUUID().equals(priorityTarget.getUUID());
-            Category category = classify(target, giantess);
-            if (isExplicitTarget && !(target instanceof Player)) {
-                // 明确指认的非玩家目标在总开关开启时必定受击（即使未开启友好/中立误伤）
-                if (!enableStompDamage && damageMultiplier <= 0.001F) {
-                    continue;
-                }
-            } else {
-                if (!enableStompDamage || damageMultiplier <= 0.001F || !canDamageCategory(category)) {
-                    continue;
-                }
             }
 
             double dx = target.getX() - impactPos.x;
             double dz = target.getZ() - impactPos.z;
             double horizDist = Math.hypot(dx, dz);
             double edgeRatio = Mth.clamp(horizDist / Math.max(0.5D, impactRadius + target.getBbWidth() * 0.5D), 0.0D, 1.0D);
+            boolean isExplicitTarget = priorityTarget != null && target.getUUID().equals(priorityTarget.getUUID());
             if (edgeRatio >= 1.0D && !isExplicitTarget) {
                 continue;
             }
 
+            double coverageApprox = isExplicitTarget ? 1.0D : Mth.clamp(1.0D - edgeRatio * 0.85D, 0.15D, 1.0D);
+            float squashRatio = computeSquashRatio(impactIntensity * 1.25D, coverageApprox, scale);
+            int squashTicks = computeSquashDuration(impactIntensity * 1.25D, coverageApprox);
+
+            Category category = classify(target, giantess);
+            boolean categoryAllowed = (isExplicitTarget && !(target instanceof Player))
+                    ? (enableStompDamage || damageMultiplier > 0.001F)
+                    : (enableStompDamage && damageMultiplier > 0.001F && canDamageCategory(category));
+            boolean canHarmTarget = categoryAllowed
+                    && !target.isInvulnerable();
+
+            if (!canHarmTarget) {
+                StompSquashState.applySquash(level, target, squashRatio, squashTicks, false, impactPos);
+                continue;
+            }
+
             double focus = isExplicitTarget ? 1.35D : Mth.lerp(edgeRatio, 1.25D, 0.55D);
-            double rawDamage = pressure * BASE_PRESSURE_DAMAGE * focus * effectiveMult;
-            float finalDamage = (float) Mth.clamp(rawDamage, isExplicitTarget ? 8.0D : 2.0D, MAX_STOMP_DAMAGE * 1.5F);
-            if (target.hurt(source, finalDamage)) {
+            double sizeFactor = computeTargetSizeFactor(target);
+            double rawDamage = impactIntensity * BASE_IMPACT_DAMAGE * focus * sizeFactor * effectiveMult;
+            float finalDamage = (float) Mth.clamp(rawDamage, isExplicitTarget ? 8.0D : 2.0D, MAX_STOMP_DAMAGE);
+            if (hurtStompTarget(target, source, finalDamage)) {
                 boolean killed = !target.isAlive();
+                float appliedSquash = killed ? Math.max(squashRatio, 0.90F) : squashRatio;
+                StompSquashState.applySquash(level, target, appliedSquash, squashTicks, killed, impactPos);
                 if (!killed) {
                     applyStompKnockback(target, dx, dz, horizDist, scale, true);
                 }
@@ -506,8 +613,35 @@ public final class StompDamageRules {
                         level, giantess, target, stompKind, impactPos,
                         scale, impactRadius, finalDamage, killed, isWater, true
                 );
+            } else {
+                StompSquashState.applySquash(level, target, squashRatio, squashTicks, false, impactPos);
             }
         }
+    }
+
+    /**
+     * 目标体格抗压系数：小体型生物（鸡/兔）更脆弱，巨型 Boss（劫掠兽/监守者等）具备一定结构抗压。
+     */
+    private static double computeTargetSizeFactor(LivingEntity target) {
+        double w = Math.max(0.2D, target.getBbWidth());
+        double h = Math.max(0.2D, target.getBbHeight());
+        double targetVolume = w * w * h;
+        return Mth.clamp(Math.pow(REF_TARGET_VOLUME / Math.max(0.05D, targetVolume), 0.18D), 0.55D, 1.25D);
+    }
+
+    /** 根据物理冲击强度、脚底覆盖率与巨大娘体型计算压扁程度 [0.35, 0.94]。 */
+    private static float computeSquashRatio(double impactIntensity, double coverageRatio, float scale) {
+        double scaleFactor = Mth.clamp((scale - 2.0D) / 8.0D, 0.15D, 1.0D);
+        double energyTerm = Mth.clamp(Math.log1p(Math.max(0.0D, impactIntensity) * 2.2D) / 1.85D, 0.20D, 1.0D);
+        double raw = 0.35D + 0.59D * energyTerm * (0.45D + 0.55D * coverageRatio) * (0.65D + 0.35D * scaleFactor);
+        return (float) Mth.clamp(raw, 0.35D, 0.94F);
+    }
+
+    /** 根据冲击强度与覆盖率计算非致死压扁持续时长（tick）。 */
+    private static int computeSquashDuration(double impactIntensity, double coverageRatio) {
+        double t = Mth.clamp(Math.log1p(Math.max(0.0D, impactIntensity)) / 2.2D, 0.0D, 1.0D);
+        double span = StompSquashState.MAX_SQUASH_TICKS - StompSquashState.MIN_SQUASH_TICKS;
+        return (int) Math.round(StompSquashState.MIN_SQUASH_TICKS + span * t * (0.5D + 0.5D * coverageRatio));
     }
 
     private static void dispatchStompEntityEvent(
@@ -536,6 +670,22 @@ public final class StompDamageRules {
                 isWater,
                 isStrideRun
         ));
+    }
+
+    /**
+     * 结算一次踩踏伤害。创造模式玩家的 {@code abilities.invulnerable} 会让原版 {@link LivingEntity#hurt} 直接返回 false，
+     * 因此在该玩家所属分类的伤害开关已明确放行时，临时解除创造无敌完成结算，随后立即还原（不触发能力同步）。
+     */
+    private static boolean hurtStompTarget(LivingEntity target, DamageSource source, float amount) {
+        if (target instanceof Player player && player.getAbilities().invulnerable) {
+            player.getAbilities().invulnerable = false;
+            try {
+                return target.hurt(source, amount);
+            } finally {
+                player.getAbilities().invulnerable = true;
+            }
+        }
+        return target.hurt(source, amount);
     }
 
     /**
@@ -578,6 +728,9 @@ public final class StompDamageRules {
 
         double maxMatchDist = Math.max(2.0D, footR * 2.4D);
         if (bestFoot != null && bestDistSq <= maxMatchDist * maxMatchDist) {
+            // 优先锁定独立脚掌，并以 footPos 为中心（落脚瞬间 OBB 仍处于上一帧过渡位）
+            double centerX = Mth.lerp(0.35D, footPos.x, bestFoot.center.x);
+            double centerZ = Mth.lerp(0.35D, footPos.z, bestFoot.center.z);
             // 取脚掌 OBB 的水平局部 X/Z 轴在 XZ 平面的投影，构造精确朝向的脚印矩形
             double ux = bestFoot.axisX.x;
             double uz = bestFoot.axisX.z;
@@ -595,7 +748,7 @@ public final class StompDamageRules {
                         + bestFoot.hy * Math.abs(bestFoot.axisY.x * vx + bestFoot.axisY.z * vz)
                         + bestFoot.hz * Math.abs(bestFoot.axisZ.x * vx + bestFoot.axisZ.z * vz);
                 return new FootFootprint(
-                        bestFoot.center.x, bestFoot.center.z,
+                        centerX, centerZ,
                         ux, uz, vx, vz,
                         Math.max(0.25D, hx), Math.max(0.25D, hz)
                 );

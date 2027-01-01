@@ -88,6 +88,10 @@
   "gtsandbox.bone.hair_bangs": "Bangs",
   "gtsandbox.bone.left_hand": "Left Wrist",
   "gtsandbox.bone.right_hand": "Right Wrist",
+  "gtsandbox.bone.breast": "Breast",
+  "gtsandbox.bone.vulva": "Vulva",
+  "gtsandbox.bone.vulva_left": "Left Labia",
+  "gtsandbox.bone.vulva_right": "Right Labia",
   "gtsandbox.gui.pose_studio.title": "Pose Studio",
   "gtsandbox.gui.pose_studio.tip": "Open pose & action editor (freeze movement, tweak twist DoFs, import/export JSON)",
   "gtsandbox.gui.pose_studio.mirror": "Mirror L/R",
@@ -712,5 +716,16 @@
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][Model Packs] data/gtsandbox/models directory: §f%s",
   "gtsandbox.command.modelpack.folder_hover": "Click to copy data/gtsandbox/models directory path",
   "gtsandbox.gui.gallery.filter.model_pack": "Packs",
-  "gtsandbox.gui.gallery.filter.addon": "Addons"
+  "gtsandbox.gui.gallery.filter.addon": "Addons",
+  "gtsandbox.command.voice.played": "§b[GTSandbox][Acoustics] Played voice %s at %sx scale",
+  "gtsandbox.command.voice.unknown": "§c[GTSandbox][Acoustics] Unknown Shalin voice key: %s",
+  "subtitles.gtsandbox.shalin.dialogue": "Shalin speaks",
+  "subtitles.gtsandbox.shalin.voice.surprise": "Shalin gasps",
+  "subtitles.gtsandbox.shalin.voice.happy": "Shalin giggles",
+  "subtitles.gtsandbox.shalin.voice.hurt": "Shalin winces",
+  "subtitles.gtsandbox.shalin.voice.sob": "Shalin sobs",
+  "subtitles.gtsandbox.shalin.voice.relief": "Shalin sighs in relief",
+  "gtsandbox.model.shalin_nsfw.name": "Shalin (Base · Adult)",
+  "gtsandbox.model.shalin_nsfw.desc": "Adult verification variant of Shalin's base body: top and shorts removed, nipples and vulva drawn as simple decals.",
+  "gtsandbox.model.shalin_nsfw.rig_summary": "Built-in 16/16 2-bone IK + ankle grounding + hair/ear/tail anims"
 }

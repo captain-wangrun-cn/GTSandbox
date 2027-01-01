@@ -1,0 +1,226 @@
+{
+  "shalin.voice.surprise": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.surprise",
+    "sounds": [
+      "gtsandbox:shalin/voice/surprise_01",
+      "gtsandbox:shalin/voice/surprise_02"
+    ]
+  },
+  "shalin.voice.happy": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.happy",
+    "sounds": [
+      "gtsandbox:shalin/voice/happy_01",
+      "gtsandbox:shalin/voice/happy_02"
+    ]
+  },
+  "shalin.voice.hurt": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.hurt",
+    "sounds": [
+      "gtsandbox:shalin/voice/hurt_01",
+      "gtsandbox:shalin/voice/hurt_02"
+    ]
+  },
+  "shalin.voice.sob": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.sob",
+    "sounds": [
+      "gtsandbox:shalin/voice/sob_01",
+      "gtsandbox:shalin/voice/sob_02"
+    ]
+  },
+  "shalin.voice.relief": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.relief",
+    "sounds": [
+      "gtsandbox:shalin/voice/relief_01",
+      "gtsandbox:shalin/voice/relief_02",
+      "gtsandbox:shalin/voice/relief_03"
+    ]
+  },
+  "shalin.voice.surprise_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.surprise",
+    "sounds": [ "gtsandbox:shalin/voice/surprise_01" ]
+  },
+  "shalin.voice.surprise_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.surprise",
+    "sounds": [ "gtsandbox:shalin/voice/surprise_02" ]
+  },
+  "shalin.voice.happy_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.happy",
+    "sounds": [ "gtsandbox:shalin/voice/happy_01" ]
+  },
+  "shalin.voice.happy_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.happy",
+    "sounds": [ "gtsandbox:shalin/voice/happy_02" ]
+  },
+  "shalin.voice.hurt_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.hurt",
+    "sounds": [ "gtsandbox:shalin/voice/hurt_01" ]
+  },
+  "shalin.voice.hurt_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.hurt",
+    "sounds": [ "gtsandbox:shalin/voice/hurt_02" ]
+  },
+  "shalin.voice.sob_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.sob",
+    "sounds": [ "gtsandbox:shalin/voice/sob_01" ]
+  },
+  "shalin.voice.sob_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.sob",
+    "sounds": [ "gtsandbox:shalin/voice/sob_02" ]
+  },
+  "shalin.voice.relief_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.relief",
+    "sounds": [ "gtsandbox:shalin/voice/relief_01" ]
+  },
+  "shalin.voice.relief_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.relief",
+    "sounds": [ "gtsandbox:shalin/voice/relief_02" ]
+  },
+  "shalin.voice.relief_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.voice.relief",
+    "sounds": [ "gtsandbox:shalin/voice/relief_03" ]
+  },
+  "shalin.dialogue.grab_hold_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/grab_hold_01" ]
+  },
+  "shalin.dialogue.grab_hold_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/grab_hold_02" ]
+  },
+  "shalin.dialogue.grab_hold_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/grab_hold_03" ]
+  },
+  "shalin.dialogue.pickup_single_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/pickup_single_01" ]
+  },
+  "shalin.dialogue.pickup_single_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/pickup_single_02" ]
+  },
+  "shalin.dialogue.pickup_single_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/pickup_single_03" ]
+  },
+  "shalin.dialogue.place_down_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_down_01" ]
+  },
+  "shalin.dialogue.place_down_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_down_02" ]
+  },
+  "shalin.dialogue.place_down_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_down_03" ]
+  },
+  "shalin.dialogue.place_down_04": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_down_04" ]
+  },
+  "shalin.dialogue.place_shoulder_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_shoulder_01" ]
+  },
+  "shalin.dialogue.place_shoulder_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_shoulder_02" ]
+  },
+  "shalin.dialogue.place_shoulder_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/place_shoulder_03" ]
+  },
+  "shalin.dialogue.throw_prepare_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/throw_prepare_01" ]
+  },
+  "shalin.dialogue.throw_prepare_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/throw_prepare_02" ]
+  },
+  "shalin.dialogue.throw_prepare_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/throw_prepare_03" ]
+  },
+  "shalin.dialogue.throw_launch_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/throw_launch_01" ]
+  },
+  "shalin.dialogue.throw_launch_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/throw_launch_02" ]
+  },
+  "shalin.dialogue.stomp_attack_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/stomp_attack_01" ]
+  },
+  "shalin.dialogue.stomp_attack_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/stomp_attack_02" ]
+  },
+  "shalin.dialogue.stomp_attack_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/stomp_attack_03" ]
+  },
+  "shalin.dialogue.palm_slam_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/palm_slam_01" ]
+  },
+  "shalin.dialogue.palm_slam_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/palm_slam_02" ]
+  },
+  "shalin.dialogue.follow_start_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/follow_start_01" ]
+  },
+  "shalin.dialogue.follow_start_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/follow_start_02" ]
+  },
+  "shalin.dialogue.follow_start_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/follow_start_03" ]
+  },
+  "shalin.dialogue.follow_stop_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/follow_stop_01" ]
+  },
+  "shalin.dialogue.follow_stop_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/follow_stop_02" ]
+  },
+  "shalin.dialogue.posture_change_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/posture_change_01" ]
+  },
+  "shalin.dialogue.posture_change_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/posture_change_02" ]
+  },
+  "shalin.dialogue.posture_change_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/posture_change_03" ]
+  },
+  "shalin.dialogue.vision_spotted_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/vision_spotted_01" ]
+  },
+  "shalin.dialogue.vision_spotted_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/vision_spotted_02" ]
+  },
+  "shalin.dialogue.vision_spotted_03": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/vision_spotted_03" ]
+  },
+  "shalin.dialogue.vision_lost_01": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/vision_lost_01" ]
+  },
+  "shalin.dialogue.vision_lost_02": {
+    "subtitle": "subtitles.gtsandbox.shalin.dialogue",
+    "sounds": [ "gtsandbox:shalin/dialogue/vision_lost_02" ]
+  }
+}

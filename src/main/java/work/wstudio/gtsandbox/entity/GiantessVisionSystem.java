@@ -74,9 +74,9 @@ public final class GiantessVisionSystem {
     public static final int MEMORY_RETAIN_TICKS = 100;
     public static final int MEMORY_FORGET_TICKS = 200;
 
-    /** 主人丢失触发阈值、重新发现冷却与张望搜索持续时间 */
-    private static final int OWNER_LOST_TRIGGER_TICKS = 35;
-    private static final int OWNER_SPOTTED_COOLDOWN_TICKS = 40;
+    /** 主人丢失触发阈值（7 秒真实失联才判定丢失）、重新发现冷却（8 秒）与张望搜索持续时间 */
+    private static final int OWNER_LOST_TRIGGER_TICKS = 140;
+    private static final int OWNER_SPOTTED_COOLDOWN_TICKS = 160;
     private static final int OWNER_LOST_SEARCH_DURATION_TICKS = 120;
 
     /** 认知事件节流与队列上限 */
@@ -127,6 +127,7 @@ public final class GiantessVisionSystem {
     public enum LookTargetReason {
         UNDERFOOT,
         OWNER,
+        NEARBY_CURIOSITY,
         NEW_ENTITY,
         PERIPHERAL_CHECK,
         LOST_OWNER_SEARCH,
@@ -407,8 +408,9 @@ public final class GiantessVisionSystem {
         this.syncTrackedOwner(giantess.getOwnerUuid());
         this.decrementCooldowns();
 
-        // 1. 闭眼或蜷缩睡觉时暂停视野感知，仅保留既有短期记忆自然老化
+        // 1. 闭眼、蜷缩睡觉或无力倒地时暂停视野感知，仅保留既有短期记忆自然老化
         boolean eyesClosed = giantess.areEyesClosed()
+                || giantess.isIncapacitated()
                 || giantess.getPosture() == GiantessDummyEntity.POSTURE_CURL_SLEEP;
         if (eyesClosed) {
             this.handleEyesClosed(currentTick);
@@ -436,8 +438,8 @@ public final class GiantessVisionSystem {
             this.pruneExpiredMemories(currentTick);
         }
 
-        // 3. 检测主人丢失事件（离开视野超过短阈值后进入疑惑张望）
-        this.updateOwnerLostState();
+        // 3. 检测主人丢失事件（真正离开视野且不在紧贴脚边近距感知圈内，超过阈值后才进入疑惑张望）
+        this.updateOwnerLostState(giantess);
 
         // 4. 低成本每 15 tick 采样视野内显著兴趣方块（蛋糕/篝火/村庄钟/发光方块）
         if (this.ticksSincePoiScan >= POI_SCAN_INTERVAL_TICKS) {
@@ -796,9 +798,22 @@ public final class GiantessVisionSystem {
         return prev != null && prev.lastKnownPos.distanceToSqr(currentPos) > 0.04D;
     }
 
-    private void updateOwnerLostState() {
+    private void updateOwnerLostState(GiantessDummyEntity giantess) {
         if (!this.ownerEverSeen || this.ownerVisible || this.ownerLostFired) {
             return;
+        }
+        // 玩家紧贴在巨娘脚边或身旁（只是短暂绕到裙摆/小腿背面）时，仍可凭近身动静感知存在，绝不误报“主人丢了”
+        if (this.trackedOwnerUuid != null) {
+            Player owner = giantess.level().getPlayerByUUID(this.trackedOwnerUuid);
+            if (owner != null && owner.isAlive() && !owner.isSpectator()) {
+                double closePresenceDist = Math.max(4.5D, giantess.getGiantessScale() * 1.15D);
+                double dx = owner.getX() - giantess.getX();
+                double dz = owner.getZ() - giantess.getZ();
+                if (dx * dx + dz * dz <= closePresenceDist * closePresenceDist) {
+                    this.ownerTicksSinceSeen = Math.min(this.ownerTicksSinceSeen, OWNER_LOST_TRIGGER_TICKS / 2);
+                    return;
+                }
+            }
         }
         if (this.ownerTicksSinceSeen >= OWNER_LOST_TRIGGER_TICKS) {
             this.ownerLostFired = true;
@@ -888,23 +903,48 @@ public final class GiantessVisionSystem {
         SeenEntityRecord underfootTarget = findBestVisible(rec -> rec.underfootDanger());
         if (underfootTarget != null) {
             return new VisionLookTarget(
-                    underfootTarget.lastKnownPos(),
+                    stabilizeUnderfootGazePos(giantess, underfootTarget.lastKnownPos()),
                     LookTargetReason.UNDERFOOT,
                     underfootTarget.entityUuid(),
                     1.0F,
-                    1.35F
+                    1.45F
             );
         }
 
-        // 2. 看见主人 -> 温柔注视主人
+        // 2. 看见主人 -> 温柔低头注视主人
         SeenEntityRecord ownerTarget = findBestVisible(SeenEntityRecord::owner);
         if (ownerTarget != null) {
             return new VisionLookTarget(
-                    ownerTarget.lastKnownPos(),
+                    stabilizeUnderfootGazePos(giantess, ownerTarget.lastKnownPos()),
                     LookTargetReason.OWNER,
                     ownerTarget.entityUuid(),
-                    0.90F,
-                    1.10F
+                    0.92F,
+                    1.30F
+            );
+        }
+
+        // 2.5 看见任意在视野（含余光）内的玩家 -> 即使尚未认领也会自然转头低头注视玩家
+        SeenEntityRecord visiblePlayer = findBestVisible(SeenEntityRecord::player);
+        if (visiblePlayer != null) {
+            return new VisionLookTarget(
+                    stabilizeUnderfootGazePos(giantess, visiblePlayer.lastKnownPos()),
+                    LookTargetReason.OWNER,
+                    visiblePlayer.entityUuid(),
+                    0.88F,
+                    1.25F
+            );
+        }
+
+        // 2.8 近身听觉/存在感好奇：巨娘眼高远高于玩家，平视时脚前 1.8*scale 内的玩家会落在视锥下方盲区；
+        // 感知到身前/脚边有玩家站立、走动或跳跃时，主动低头循声看过去，再由真实视锥接管持续注视
+        Player nearbyPlayer = findNearbyCuriosityPlayer(giantess);
+        if (nearbyPlayer != null) {
+            return new VisionLookTarget(
+                    stabilizeUnderfootGazePos(giantess, nearbyPlayer.getEyePosition()),
+                    LookTargetReason.NEARBY_CURIOSITY,
+                    nearbyPlayer.getUUID(),
+                    0.84F,
+                    1.20F
             );
         }
 
@@ -954,9 +994,95 @@ public final class GiantessVisionSystem {
             }
         }
 
-        // 7. 视野空旷 -> 偶尔自然轻扫地平线
+        // 7. 视野空旷 -> 生动自然地低头打量脚下与周围地面，偶尔抬头望远
         Vec3 horizonPos = this.computeHorizonScanGaze(giantess, frustum);
-        return new VisionLookTarget(horizonPos, LookTargetReason.HORIZON_SCAN, null, 0.20F, 0.45F);
+        return new VisionLookTarget(horizonPos, LookTargetReason.HORIZON_SCAN, null, 0.20F, 0.65F);
+    }
+
+    /**
+     * 感知脚边或身前近距范围内的玩家（解决高大体型平视时脚下玩家落在视锥下盲区而从不低头的问题）。
+     */
+    @Nullable
+    private static Player findNearbyCuriosityPlayer(GiantessDummyEntity giantess) {
+        Level level = giantess.level();
+        Entity grabbed = giantess.getGrabbedEntity();
+        float scale = giantess.getGiantessScale();
+        double frontRadius = Math.max(8.5D, scale * 1.95D);
+        double rearAudibleRadius = Math.max(5.5D, scale * 1.25D);
+        double maxVerticalDiff = Math.max(6.0D, scale * 1.45D);
+
+        Player best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        float bodyYaw = giantess.yBodyRot;
+        for (Player player : level.players()) {
+            if (!isTrackableLiving(player, giantess, grabbed)) {
+                continue;
+            }
+            double dy = Math.abs(player.getY() - giantess.getY());
+            if (dy > maxVerticalDiff) {
+                continue;
+            }
+            double dx = player.getX() - giantess.getX();
+            double dz = player.getZ() - giantess.getZ();
+            double horizDist = Math.hypot(dx, dz);
+            if (horizDist > frontRadius) {
+                continue;
+            }
+
+            float yawToPlayer = horizDist > 1.0E-3D
+                    ? (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F
+                    : bodyYaw;
+            float relYaw = Math.abs(Mth.wrapDegrees(yawToPlayer - bodyYaw));
+            boolean inFrontOrSide = relYaw <= 125.0F;
+            boolean activeBehind = horizDist <= rearAudibleRadius
+                    && (player.getDeltaMovement().horizontalDistanceSqr() > 0.002D
+                    || !player.onGround()
+                    || player.isShiftKeyDown()
+                    || giantess.isOwner(player));
+            if (!inFrontOrSide && !activeBehind) {
+                continue;
+            }
+
+            double score = (giantess.isOwner(player) ? 100.0D : 20.0D) - horizDist;
+            if (score > bestScore) {
+                bestScore = score;
+                best = player;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 当玩家紧贴在巨娘脚下正中心极近距离时，将水平注视方向柔化到身体前方安全扇区内，
+     * 既保持温柔低头直视脚边，又避免跨过脚心瞬间因 atan2 跳变导致剧烈甩头。
+     */
+    private static Vec3 stabilizeUnderfootGazePos(GiantessDummyEntity giantess, Vec3 rawPos) {
+        double dx = rawPos.x - giantess.getX();
+        double dz = rawPos.z - giantess.getZ();
+        double horizDist = Math.hypot(dx, dz);
+        double minStableHoriz = Math.max(1.2D, giantess.getGiantessScale() * 0.24D);
+        if (horizDist >= minStableHoriz) {
+            return rawPos;
+        }
+        float rad = giantess.yBodyRot * Mth.DEG_TO_RAD;
+        double fwdX = -Mth.sin(rad);
+        double fwdZ = Mth.cos(rad);
+        double blend = Mth.clamp(horizDist / minStableHoriz, 0.0D, 1.0D);
+        double dirX = fwdX * (1.0D - blend * 0.65D) + (horizDist > 1.0E-4D ? (dx / horizDist) * blend * 0.65D : 0.0D);
+        double dirZ = fwdZ * (1.0D - blend * 0.65D) + (horizDist > 1.0E-4D ? (dz / horizDist) * blend * 0.65D : 0.0D);
+        double len = Math.hypot(dirX, dirZ);
+        if (len > 1.0E-4D) {
+            dirX /= len;
+            dirZ /= len;
+        } else {
+            dirX = fwdX;
+            dirZ = fwdZ;
+        }
+        return new Vec3(
+                giantess.getX() + dirX * minStableHoriz,
+                rawPos.y,
+                giantess.getZ() + dirZ * minStableHoriz
+        );
     }
 
     @Nullable
@@ -1006,15 +1132,23 @@ public final class GiantessVisionSystem {
 
     private Vec3 computeHorizonScanGaze(GiantessDummyEntity giantess, FrustumGeometry frustum) {
         if (this.horizonHoldTicks <= 0) {
-            this.horizonTargetYawOffset = (giantess.getRandom().nextFloat() * 2.0F - 1.0F) * 42.0F;
-            this.horizonTargetPitchDeg = -6.0F + giantess.getRandom().nextFloat() * 20.0F;
-            this.horizonHoldTicks = 90 + giantess.getRandom().nextInt(80);
+            this.horizonTargetYawOffset = (giantess.getRandom().nextFloat() * 2.0F - 1.0F) * 52.0F;
+            // 巨娘天然习惯俯视身下与身前的小世界：35% 好奇看脚前地面，45% 轻扫中距地面，仅 20% 偶尔抬头远眺
+            float roll = giantess.getRandom().nextFloat();
+            if (roll < 0.35F) {
+                this.horizonTargetPitchDeg = 34.0F + giantess.getRandom().nextFloat() * 24.0F;
+            } else if (roll < 0.80F) {
+                this.horizonTargetPitchDeg = 12.0F + giantess.getRandom().nextFloat() * 22.0F;
+            } else {
+                this.horizonTargetPitchDeg = -6.0F + giantess.getRandom().nextFloat() * 16.0F;
+            }
+            this.horizonHoldTicks = 36 + giantess.getRandom().nextInt(44);
         } else {
             this.horizonHoldTicks--;
         }
         float yaw = giantess.yBodyRot + this.horizonTargetYawOffset;
         Vec3 dir = Vec3.directionFromRotation(this.horizonTargetPitchDeg, yaw);
-        double gazeDist = Math.max(12.0D, giantess.getGiantessScale() * 1.6D);
+        double gazeDist = Math.max(10.0D, giantess.getGiantessScale() * 1.4D);
         return frustum.eyePos().add(dir.scale(gazeDist));
     }
 

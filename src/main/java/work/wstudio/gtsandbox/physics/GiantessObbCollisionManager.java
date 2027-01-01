@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 
 import work.wstudio.gtsandbox.entity.ColossalTerrainSampler;
 import work.wstudio.gtsandbox.entity.GiantessDummyEntity;
+import work.wstudio.gtsandbox.world.StompDamageRules;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -1021,6 +1022,18 @@ public final class GiantessObbCollisionManager {
 
                 Vec3 appliedPush = findSafeEjectionPush(level, entity, eBox, obb, contact, push);
                 if (appliedPush != null) {
+                    // 服务端脚掌从上方压向贴地生物/玩家时，在弹出逃逸前先触发实时踩踏/压扁结算，避免 OBB 提前滑开导致踩不伤
+                    if (!level.isClientSide
+                            && level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                            && obb.region == OrientedBox.BodyRegion.FOOT
+                            && entity instanceof net.minecraft.world.entity.LivingEntity living
+                            && (push.y < 0.0D || contact.normal().y < -0.25D)
+                            && entity.onGround()) {
+                        StompDamageRules.applyUnderfootObbCrush(serverLevel, giantess, living, obb, contact.depth());
+                        if (!living.isAlive()) {
+                            break;
+                        }
+                    }
                     entity.setPos(
                             entity.getX() + appliedPush.x,
                             entity.getY() + appliedPush.y,

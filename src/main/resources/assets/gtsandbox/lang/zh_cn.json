@@ -88,6 +88,10 @@
   "gtsandbox.bone.hair_bangs": "刘海",
   "gtsandbox.bone.left_hand": "左手腕",
   "gtsandbox.bone.right_hand": "右手腕",
+  "gtsandbox.bone.breast": "胸部",
+  "gtsandbox.bone.vulva": "耻丘",
+  "gtsandbox.bone.vulva_left": "左瓣",
+  "gtsandbox.bone.vulva_right": "右瓣",
   "gtsandbox.gui.pose_studio.title": "Pose Studio 摆拍编辑器",
   "gtsandbox.gui.pose_studio.tip": "打开动作与摆拍编辑器（冻结移动、调节扭转自由度与导入导出 JSON）",
   "gtsandbox.gui.pose_studio.mirror": "左右镜像",
@@ -712,5 +716,16 @@
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][模型包] data/gtsandbox/models 目录：§f%s",
   "gtsandbox.command.modelpack.folder_hover": "点击复制 data/gtsandbox/models 目录路径",
   "gtsandbox.gui.gallery.filter.model_pack": "模型包",
-  "gtsandbox.gui.gallery.filter.addon": "扩展包"
+  "gtsandbox.gui.gallery.filter.addon": "扩展包",
+  "gtsandbox.command.voice.played": "§b[GTSandbox][声学测试] 已播放语音 %s（按 %sx 尺度）",
+  "gtsandbox.command.voice.unknown": "§c[GTSandbox][声学测试] 未找到沙林语音键：%s",
+  "subtitles.gtsandbox.shalin.dialogue": "沙林：说话声",
+  "subtitles.gtsandbox.shalin.voice.surprise": "沙林：惊呼",
+  "subtitles.gtsandbox.shalin.voice.happy": "沙林：开心轻笑",
+  "subtitles.gtsandbox.shalin.voice.hurt": "沙林：吃痛轻哼",
+  "subtitles.gtsandbox.shalin.voice.sob": "沙林：委屈抽泣",
+  "subtitles.gtsandbox.shalin.voice.relief": "沙林：松了口气",
+  "gtsandbox.model.shalin_nsfw.name": "沙林（素体·成人）",
+  "gtsandbox.model.shalin_nsfw.desc": "沙林素体成人验证版：去抹胸短裤，乳首与阴部为简约贴花",
+  "gtsandbox.model.shalin_nsfw.rig_summary": "内置 16/16 双段 IK + 脚踝贴地 + 发丝/耳尾动画"
 }

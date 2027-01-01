@@ -667,5 +667,8 @@
   "gtsandbox.command.modelpack.folder": "§6[GTSandbox][모델 팩] data/gtsandbox/models 폴더: §f%s",
   "gtsandbox.command.modelpack.folder_hover": "클릭하여 data/gtsandbox/models 경로 복사",
   "gtsandbox.gui.gallery.filter.model_pack": "팩",
-  "gtsandbox.gui.gallery.filter.addon": "애드온"
+  "gtsandbox.gui.gallery.filter.addon": "애드온",
+  "gtsandbox.model.shalin_nsfw.name": "샤린 (누드 · 성인)",
+  "gtsandbox.model.shalin_nsfw.desc": "샤린 누드 베이스 성인 검증판: 브라와 반바지를 제거하고 젖꼭지와 음부는 간단한 데칼로 추가.",
+  "gtsandbox.model.shalin_nsfw.rig_summary": "내장 16/16 2-Bone IK + 발목 접지 + 머리/귀/꼬리 애니"
 }
